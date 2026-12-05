@@ -1,0 +1,124 @@
+import { z } from "zod";
+
+export const uuidV7Schema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "UUIDv7 inválido.");
+export const dateCivilSchema = z.string().refine((value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}, "Data civil inválida (AAAA-MM-DD).");
+export const utcTimestampSchema = z.string().refine((value) => {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString() === value;
+}, "Use data e hora ISO-8601 em UTC.");
+export const centavosSchema = z.number().int().safe().nonnegative();
+export const flagSchema = z.union([z.literal(0), z.literal(1)]);
+export const pinSchema = z.string().regex(/^\d{6}$/, "Informe o PIN de seis dígitos.");
+export const roleSchema = z.enum(["SUPER_ADMIN", "PATRAO", "DIRETOR_CAMPEIRO", "TESOUREIRO", "SECRETARIA", "JUIZ_CHEFE", "JUIZ", "NARRADOR", "MIDIA"]);
+export const statusRodeioSchema = z.enum(["RASCUNHO", "INSCRICOES_ABERTAS", "EM_ANDAMENTO", "ENCERRADO", "CANCELADO_CHUVA", "ARQUIVADO"]);
+export const statusPagamentoSchema = z.enum(["PENDENTE", "PAGO", "PARCIAL", "CANCELADO", "ESTORNADO", "CONVERTIDO_CREDITO"]);
+export const modoAvaliacaoSchema = z.enum(["ACUMULATIVO_FORCAS", "ELIMINACAO_DIRETA"]);
+export const tipoMotorSchema = z.enum(["TIRO_DE_LACO", "VACA_PARADA", "GINETEADA", "REDEAS", "PALETEADA", "TEMPO_DESTREZA"]);
+export const resultadoBinarioSchema = z.enum(["POSITIVA", "NEGATIVA", "REPETICAO", "FALTA", "WO"]);
+export const metodoPagamentoSchema = z.enum(["PIX", "CARTAO_CREDITO", "CARTAO_DEBITO", "DINHEIRO", "CREDITO"]);
+export const codigoCurtoSchema = z.string().regex(/^[A-HJ-NP-Z2-9]{4}$/, "Código de pré-fila inválido.");
+export const modeloCobrancaSchema = z.enum(["SPLIT_COM_PISO", "PACOTE_EVENTO", "CORTESIA"]);
+export const mutationSchema = z.object({ client_mutation_id: uuidV7Schema }).strict();
+export const cpfSchema = z.string().refine((cpf) => {
+  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
+  const digits = [...cpf].map(Number);
+  const digit = (size: number) => {
+    const sum = digits.slice(0, size).reduce((total, number, i) => total + number * (size + 1 - i), 0);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return digit(9) === digits[9] && digit(10) === digits[10];
+}, "CPF inválido.");
+const nomeSchema = z.string().trim().min(1, "Informe o nome.").max(200);
+const count = z.number().int().safe().nonnegative();
+const positiveCount = count.positive();
+const percent = z.number().finite().min(0).max(100);
+export const tiroDeLacoConfigSchema = z.object({
+  modo_avaliacao: modoAvaliacaoSchema,
+  armadas_por_volta: positiveCount,
+  voltas_classificatorias: positiveCount,
+  forcas: z.array(z.object({ nome: nomeSchema, min_armadas: count, max_armadas: count }).strict()),
+  eliminacao_direta: z.object({ min_armadas_por_volta_para_seguir: positiveCount, volta_corte_recompra: count }).strict().optional(),
+  desempate: z.enum(["MATA_MATA_MORTE_SUBITA", "REDUCAO_RAIA"]),
+  permite_acordo_racha: z.boolean(),
+  premiacao: z.object({ tipo: z.enum(["VALOR_FIXO", "PERCENTUAL_ARRECADADO"]), percentual_pote: percent.optional(), valores_fixos_centavos: z.record(centavosSchema).optional(), distribuicao_percentual: z.record(percent).optional() }).strict(),
+}).strict().superRefine((v, ctx) => {
+  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+  if (v.modo_avaliacao === "ELIMINACAO_DIRETA" && !v.eliminacao_direta) issue(["eliminacao_direta"], "Configure a eliminação direta.");
+  if (v.modo_avaliacao === "ACUMULATIVO_FORCAS" && v.eliminacao_direta) issue(["eliminacao_direta"], "Configuração incompatível com forças.");
+  if (v.modo_avaliacao === "ACUMULATIVO_FORCAS" && v.forcas.length === 0) issue(["forcas"], "Informe as faixas de forças.");
+  const names = new Set<string>();
+  const ranges = [...v.forcas].sort((a, b) => a.min_armadas - b.min_armadas);
+  for (const [i, f] of ranges.entries()) {
+    const prior = ranges[i - 1];
+    if (names.has(f.nome) || f.min_armadas > f.max_armadas || (prior && prior.max_armadas >= f.min_armadas)) issue(["forcas"], "Forças duplicadas, invertidas ou sobrepostas.");
+    names.add(f.nome);
+  }
+  const p = v.premiacao;
+  if (p.tipo === "VALOR_FIXO" && (!p.valores_fixos_centavos || Object.keys(p.valores_fixos_centavos).length === 0)) issue(["premiacao"], "Informe valores fixos em centavos.");
+  if (p.tipo === "PERCENTUAL_ARRECADADO" && (p.percentual_pote === undefined || !p.distribuicao_percentual || Math.abs(Object.values(p.distribuicao_percentual).reduce((a, b) => a + b, 0) - 100) > 1e-8)) issue(["premiacao"], "Informe o pote e uma distribuição de 100%.");
+});
+export type TiroDeLacoConfig = z.infer<typeof tiroDeLacoConfigSchema>;
+export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
+export const canchaEventTypeSchema = z.enum([
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_REVISADO", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN",
+]);
+export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
+// The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
+export type JsonValue = null | string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
+export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([z.null(), z.string(), z.number().finite(), z.boolean(), z.array(jsonValueSchema), z.record(jsonValueSchema)]));
+function hasCredential(value: JsonValue): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(hasCredential);
+  return Object.entries(value).some(([key, child]) => /^(pin|pin_cancha_hash|password|password_hash|senha|jwt_secret|hub_sync_token)$/i.test(key) || hasCredential(child));
+}
+const eventPayloadSchema = z.record(jsonValueSchema).refine((value) => !hasCredential(value), "Credenciais não podem integrar o stream de eventos.");
+export const canchaEventEnvelopeSchema = mutationSchema.extend({
+  seq: positiveCount.optional(), device_id: z.string().min(1).max(200), tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema, cancha_id: uuidV7Schema.optional(), event_type: canchaEventTypeSchema, actor_user_id: uuidV7Schema, occurred_at: utcTimestampSchema, payload: eventPayloadSchema,
+}).strict();
+export type CanchaEventEnvelope = z.infer<typeof canchaEventEnvelopeSchema>;
+export const syncBatchSchema = z.array(canchaEventEnvelopeSchema).min(1);
+export const consentimentoLgpdSchema = z.object({ responsavel_legal_nome: nomeSchema, responsavel_legal_cpf: cpfSchema, responsavel_legal_telefone: z.string().min(1).max(30).optional(), consentimento_lgpd_em: utcTimestampSchema, consentimento_lgpd_versao: z.string().trim().min(1), mascarar_nome_publico: flagSchema.default(0) }).strict();
+export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
+export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), termo_aceite_versao: z.string().trim().min(1) }).strict();
+export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
+export const homologacaoPinSchema = mutationSchema.extend({ pin: pinSchema }).strict();
+export const revisaoJulgamentoSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), resultado_binario: resultadoBinarioSchema }).strict();
+export const publicCompetidorDTOSchema = z.object({ id: uuidV7Schema, nomeExibicao: nomeSchema, entidadeNome: nomeSchema.nullable(), cidadeUf: z.string().nullable() }).strict();
+export type PublicCompetidorDTO = z.infer<typeof publicCompetidorDTOSchema>;
+export function formatPublicDisplayName(nome: string, apelidoCancha: string | null, isMenor: boolean, mascararNomePublico: boolean): string {
+  const base = (apelidoCancha?.trim() || nome).trim();
+  if (!isMenor || !mascararNomePublico) return base;
+  const [first = "", ...parts] = base.split(/\s+/);
+  return [first, ...parts.map((part) => `${part.charAt(0).toUpperCase()}.`)].join(" ");
+}
+export function sanitizePublicCompetidor(input: { id: string; nome: string; apelido_cancha: string | null; isMenor: boolean; mascarar_nome_publico: 0 | 1; entidadeNome: string | null; cidadeUf: string | null }): PublicCompetidorDTO {
+  return publicCompetidorDTOSchema.parse({ id: input.id, nomeExibicao: formatPublicDisplayName(input.nome, input.apelido_cancha, input.isMenor, input.mascarar_nome_publico === 1), entidadeNome: input.entidadeNome, cidadeUf: input.cidadeUf });
+}
+
+// Context is server-owned; never accept the event date or age requirement from an untrusted request.
+export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdade: boolean; exigeResponsavel: boolean; tamanhoEquipe: number; permiteTurboSimplificado: boolean }) {
+  const date = dateCivilSchema.parse(context.dataInicio);
+  const size = z.number().int().min(1).max(10).parse(context.tamanhoEquipe);
+  return z.array(membroInscricaoSchema).length(size).superRefine((members, ctx) => {
+    const cpfs = new Set<string>();
+    for (const [i, member] of members.entries()) {
+      const add = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, path], message });
+      if (cpfs.has(member.cpf)) add("cpf", "Competidor duplicado na equipe.");
+      cpfs.add(member.cpf);
+      if (!member.data_nascimento) {
+        if (context.exigeIdade || context.exigeResponsavel || !context.permiteTurboSimplificado) add("data_nascimento", "Informe a data de nascimento.");
+        continue;
+      }
+      if (member.data_nascimento > date) { add("data_nascimento", "Nascimento posterior ao rodeio."); continue; }
+      const years = Number(date.slice(0, 4)) - Number(member.data_nascimento.slice(0, 4));
+      const age = years - (date.slice(5) < member.data_nascimento.slice(5) ? 1 : 0);
+      if ((age < 18 || context.exigeResponsavel) && !member.consentimento) add("consentimento", "Menor de idade exige consentimento do responsável legal.");
+    }
+  });
+}

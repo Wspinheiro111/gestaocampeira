@@ -1,0 +1,139 @@
+"""Independent SQL smoke tests. Not a substitute for LibSQL/Drizzle/seed or typecheck."""
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SQL = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'packages/db/drizzle/0000_initial.sql'
+NOW = '2026-12-04T00:00:00.000Z'
+
+def uid(n):
+    return f'018f7f11-0000-7000-8000-{n:012x}'
+
+def run():
+    passed = 0
+    with tempfile.TemporaryDirectory() as directory:
+        db = sqlite3.connect(Path(directory)/'check.db')
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA synchronous=FULL')
+        db.execute('PRAGMA foreign_keys=ON')
+        db.execute('PRAGMA busy_timeout=5000')
+        db.execute('PRAGMA recursive_triggers=ON')
+        def ok(label, condition):
+            nonlocal passed
+            assert condition, label
+            passed += 1
+            print('PASS', label)
+        def fail(label, statement, params=()):
+            nonlocal passed
+            try:
+                db.execute(statement, params)
+            except sqlite3.IntegrityError as exc:
+                passed += 1
+                print('PASS', label, '|', exc)
+            else:
+                raise AssertionError(f'Operação deveria falhar: {label}')
+        statements = [s.strip() for s in SQL.read_text().split('--> statement-breakpoint') if s.strip()]
+        with db:
+            for statement in statements:
+                db.execute(statement)
+        print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
+        ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
+        ok('25 tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == 25)
+        ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
+        for n in (1,2):
+            db.execute('INSERT INTO tenants (id,nome_entidade,slug,cidade,uf,created_at,updated_at) VALUES (?,?,?,?,?,?,?)', (uid(n),'Teste',f'teste-{n}','Santo Ângelo','RS',NOW,NOW))
+        fail('moeda fracionária rejeitada', 'UPDATE tenants SET piso_minimo_rodeio_centavos=1.5 WHERE id=?',(uid(1),))
+        db.execute('INSERT INTO usuarios (id,tenant_id,nome,role,created_at) VALUES (?,?,?,?,?)',(uid(3),uid(1),'Diretor','DIRETOR_CAMPEIRO',NOW))
+        db.execute('INSERT INTO rodeios (id,tenant_id,nome,slug,local_parque,cidade,uf,data_inicio,data_fim,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',(uid(4),uid(1),'Teste','rodeio','Parque','Santo Ângelo','RS','2026-12-14','2026-12-16',NOW,NOW))
+        cancha_sql='INSERT INTO canchas (id,tenant_id,rodeio_id,nome,codigo,created_at) VALUES (?,?,?,?,?,?)'
+        db.execute(cancha_sql,(uid(5),uid(1),uid(4),'Cancha','C1',NOW))
+        fail('cancha de outro tenant rejeitada',cancha_sql,(uid(6),uid(2),uid(4),'Cancha','C2',NOW))
+        db.execute('INSERT INTO modalidades (id,tenant_id,rodeio_id,cancha_padrao_id,nome,tipo_motor,config_regras_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',(uid(7),uid(1),uid(4),uid(5),'Individual','TIRO_DE_LACO','{}',NOW,NOW))
+        for n,birth in [(8,'2000-01-01'),(9,'2016-01-01')]:
+            db.execute('INSERT INTO competidores (id,cpf,nome,data_nascimento,created_at,updated_at) VALUES (?,?,?,?,?,?)',(uid(n),f'0000000000{n}','Teste',birth,NOW,NOW))
+        inscription_sql='INSERT INTO inscricoes (id,client_mutation_id,tenant_id,rodeio_id,modalidade_id,codigo_formacao,valor_devido_centavos,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)'
+        db.execute(inscription_sql,(uid(10),uid(11),uid(1),uid(4),uid(7),'ON-0001',1000,NOW,NOW))
+        fail('idempotência: UUID repetido',inscription_sql,(uid(12),uid(11),uid(1),uid(4),uid(7),'ON-0002',1000,NOW,NOW))
+        fail('UUIDv4 rejeitado',inscription_sql,(uid(12),uid(13).replace('7000','4000'),uid(1),uid(4),uid(7),'ON-0002',1000,NOW,NOW))
+        member_sql='INSERT INTO inscricao_membros (id,inscricao_id,competidor_id,ordem_na_equipe) VALUES (?,?,?,?)'
+        db.execute(member_sql,(uid(14),uid(10),uid(8),1))
+        fail('menor sem consentimento bloqueado no vínculo',member_sql,(uid(15),uid(10),uid(9),2))
+        db.execute('UPDATE competidores SET responsavel_legal_nome=?, responsavel_legal_cpf=?, consentimento_lgpd_em=?, consentimento_lgpd_versao=? WHERE id=?',('Responsável de teste','11144477735',NOW,'1',uid(9)))
+        db.execute(member_sql,(uid(15),uid(10),uid(9),2))
+        ok('menor com campos de consentimento aceito',db.execute('SELECT count(*) FROM inscricao_membros').fetchone()[0]==2)
+        db.execute('INSERT INTO voltas_baterias (id,tenant_id,modalidade_id,cancha_id,numero_volta,created_at) VALUES (?,?,?,?,?,?)',(uid(16),uid(1),uid(7),uid(5),1,NOW))
+        judging_sql='INSERT INTO julgamentos (id,client_mutation_id,tenant_id,rodeio_id,cancha_id,volta_id,inscricao_id,competidor_id,resultado_binario,device_id,occurred_at,created_at,is_superseded,conflict_review_required) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+        base=(uid(1),uid(4),uid(5),uid(16),uid(10),uid(8),'POSITIVA','tablet',NOW,NOW)
+        db.execute(judging_sql,(uid(17),uid(18),*base,0,0))
+        fail('duas armadas ativas para mesma tentativa',judging_sql,(uid(19),uid(20),*base,0,0))
+        db.execute(judging_sql,(uid(19),uid(20),*base,1,1))
+        ok('conflito preservado sem duplicar tentativa ativa',db.execute('SELECT count(*) FROM julgamentos WHERE is_superseded=0').fetchone()[0]==1)
+        fail('resultado original imutável','UPDATE julgamentos SET resultado_binario=\'NEGATIVA\' WHERE id=?',(uid(17),))
+        fail('julgamento substituído não reativa','UPDATE julgamentos SET is_superseded=0 WHERE id=?',(uid(19),))
+        fail('julgamento sem exclusão física','DELETE FROM julgamentos WHERE id=?',(uid(17),))
+        fail('inscrição sem exclusão física','DELETE FROM inscricoes WHERE id=?',(uid(10),))
+        audit_sql='INSERT INTO audit_logs (id,tenant_id,rodeio_id,entidade_alvo,registro_id,acao,usuario_id,pin_verificado,motivo,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+        audit=(uid(21),uid(1),uid(4),'volta',uid(16),'HOMOLOGAR',uid(3),1,'Auditoria de teste',NOW)
+        db.execute(audit_sql,audit)
+        fail('auditoria sem atualização','UPDATE audit_logs SET motivo=\'Alterado\' WHERE id=?',(uid(21),))
+        fail('auditoria sem exclusão','DELETE FROM audit_logs WHERE id=?',(uid(21),))
+        fail('auditoria sem REPLACE',audit_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'),audit)
+        db.execute('INSERT INTO homologacao_pin (id,client_mutation_id,tenant_id,rodeio_id,volta_id,usuario_id,audit_log_id,acao,verificado_em) VALUES (?,?,?,?,?,?,?,?,?)',(uid(22),uid(23),uid(1),uid(4),uid(16),uid(3),uid(21),'HOMOLOGAR_VOLTA',NOW))
+        fail('evidência PIN imutável','UPDATE homologacao_pin SET acao=\'ACORDO_RACHA\' WHERE id=?',(uid(22),))
+        # Tests independent of the recursive trigger configuration of a remote server.
+        db.commit()
+        db.execute('PRAGMA recursive_triggers=OFF')
+        fail('auditoria sem REPLACE com recursive_triggers OFF',audit_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'),audit)
+        fail('inscricao sem REPLACE por chave alternativa',inscription_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'),(uid(99),uid(98),uid(1),uid(4),uid(7),'ON-0001',1000,NOW,NOW))
+        fail('julgamento sem REPLACE por tentativa ativa',judging_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'),(uid(99),uid(98),*base,0,0))
+        fail('rodeio nao muda de tenant com descendentes','UPDATE rodeios SET tenant_id=? WHERE id=?',(uid(2),uid(4)))
+        fail('usuario nao muda de tenant','UPDATE usuarios SET tenant_id=? WHERE id=?',(uid(2),uid(3)))
+        db.execute('INSERT INTO usuarios (id,tenant_id,nome,role,created_at) VALUES (?,?,?,?,?)',(uid(90),uid(2),'Outro diretor','DIRETOR_CAMPEIRO',NOW))
+        fail('auditoria com ator de outro tenant',audit_sql,(uid(91),uid(1),uid(4),'volta',uid(16),'HOMOLOGAR',uid(90),1,'Teste',NOW))
+        fail('pre-voo com ator de outro tenant','INSERT INTO preflight_checklists (id,tenant_id,rodeio_id,executado_por,executado_em) VALUES (?,?,?,?,?)',(uid(92),uid(1),uid(4),uid(90),NOW))
+        fail('pre-voo em tenant incorreto','INSERT INTO preflight_checklists (id,tenant_id,rodeio_id,executado_em) VALUES (?,?,?,?)',(uid(92),uid(2),uid(4),NOW))
+        fail('usuario sem REPLACE para trocar tenant','INSERT OR REPLACE INTO usuarios (id,tenant_id,nome,role,created_at) VALUES (?,?,?,?,?)',(uid(3),uid(2),'Ator indevido','DIRETOR_CAMPEIRO',NOW))
+        db.execute(inscription_sql,(uid(93),uid(94),uid(1),uid(4),uid(7),'ON-0003',1000,NOW,NOW))
+        fail('inscricao sem UPDATE OR REPLACE por codigo','UPDATE OR REPLACE inscricoes SET codigo_formacao=? WHERE id=?',('ON-0001',uid(93)))
+        ok('inscricoes originais preservadas',db.execute('SELECT count(*) FROM inscricoes').fetchone()[0]==2)
+        ok('auditoria original preservada',db.execute('SELECT motivo FROM audit_logs WHERE id=?',(uid(21),)).fetchone()[0]=='Auditoria de teste')
+        # Escopos indiretos e integridade do histórico de cancha.
+        db.execute('INSERT INTO rodeios (id,tenant_id,nome,slug,local_parque,cidade,uf,data_inicio,data_fim,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',(uid(100),uid(2),'Outro rodeio','outro','Parque','Santo Ângelo','RS','2026-12-14','2026-12-16',NOW,NOW))
+        db.execute(cancha_sql,(uid(101),uid(2),uid(100),'Outra cancha','C1',NOW))
+        fail('ponteiro de cancha rejeita volta alheia','UPDATE canchas SET volta_ativa_id=? WHERE id=?',(uid(16),uid(101)))
+        db.execute('UPDATE canchas SET volta_ativa_id=? WHERE id=?',(uid(16),uid(5)))
+        ok('ponteiro de cancha aceita a própria volta',db.execute('SELECT volta_ativa_id FROM canchas WHERE id=?',(uid(5),)).fetchone()[0]==uid(16))
+        credit_sql='INSERT INTO creditos_competidores (id,tenant_id,competidor_id,rodeio_origem_id,valor_centavos,created_at) VALUES (?,?,?,?,?,?)'
+        fail('credito de rodeio de outro tenant rejeitado',credit_sql,(uid(102),uid(2),uid(8),uid(4),1000,NOW))
+        db.execute(credit_sql,(uid(102),uid(1),uid(8),uid(4),1000,NOW))
+        fail('credito vinculado a inscricao sem o competidor rejeitado','UPDATE creditos_competidores SET utilizado=1,utilizado_inscricao_id=? WHERE id=?',(uid(93),uid(102)))
+        db.execute('UPDATE creditos_competidores SET utilizado=1,utilizado_inscricao_id=? WHERE id=?',(uid(10),uid(102)))
+        ok('credito vinculado a inscricao do proprio competidor',db.execute('SELECT utilizado FROM creditos_competidores WHERE id=?',(uid(102),)).fetchone()[0]==1)
+        fail('integrante com julgamento nao pode ser removido','DELETE FROM inscricao_membros WHERE id=?',(uid(14),))
+        fail('integrante com julgamento nao pode ser substituido por REPLACE',member_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'),(uid(14),uid(10),uid(9),1))
+        fail('integrante com julgamento nao pode mudar de inscricao','UPDATE inscricao_membros SET inscricao_id=? WHERE id=?',(uid(93),uid(14)))
+        fail('supersessao nao aponta para a propria armada','UPDATE julgamentos SET is_superseded=1,superseded_by=? WHERE id=?',(uid(17),uid(17)))
+        ok('julgamento original ainda ativo',db.execute('SELECT is_superseded FROM julgamentos WHERE id=?',(uid(17),)).fetchone()[0]==0)
+        # O resgate é vinculado à mesma modalidade/rodeio/categoria.
+        db.execute('INSERT INTO modalidades (id,tenant_id,rodeio_id,cancha_padrao_id,nome,tipo_motor,config_regras_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',(uid(103),uid(2),uid(100),uid(101),'Individual','TIRO_DE_LACO','{}',NOW,NOW))
+        db.execute(inscription_sql,(uid(104),uid(105),uid(2),uid(100),uid(103),'ON-0001',1000,NOW,NOW))
+        db.execute('INSERT INTO pre_inscricoes_fila (id,tenant_id,rodeio_id,modalidade_id,codigo_curto,payload_membros_json,expira_em,created_at) VALUES (?,?,?,?,?,?,?,?)',(uid(106),uid(1),uid(4),uid(7),'A7K2','[]',NOW,NOW))
+        fail('pre-fila nao resgata inscricao de outro tenant','UPDATE pre_inscricoes_fila SET inscricao_gerada_id=? WHERE id=?',(uid(104),uid(106)))
+        db.execute('UPDATE pre_inscricoes_fila SET inscricao_gerada_id=?,status=\'RESGATADA\' WHERE id=?',(uid(10),uid(106)))
+        ok('resgate de pre-fila do proprio escopo aceito',db.execute('SELECT status FROM pre_inscricoes_fila WHERE id=?',(uid(106),)).fetchone()[0]=='RESGATADA')
+        # Correção legítima: desativa versão antiga, cria substituta, liga versões.
+        db.execute('UPDATE julgamentos SET is_superseded=1 WHERE id=?',(uid(17),))
+        db.execute(judging_sql,(uid(107),uid(108),*base,0,0))
+        db.execute('UPDATE julgamentos SET superseded_by=? WHERE id=?',(uid(107),uid(17)))
+        ok('supersessao legitima preserva original e nova versao',db.execute('SELECT count(*) FROM julgamentos WHERE is_superseded=0').fetchone()[0]==1 and db.execute('SELECT superseded_by FROM julgamentos WHERE id=?',(uid(17),)).fetchone()[0]==uid(107))
+        fail('vinculo de supersessao registrado nao pode ser removido','UPDATE julgamentos SET superseded_by=NULL WHERE id=?',(uid(17),))
+        fail('ciclo de supersessao rejeitado','UPDATE julgamentos SET is_superseded=1,superseded_by=? WHERE id=?',(uid(17),uid(107)))
+        ok('foreign_key_check sem violações',db.execute('PRAGMA foreign_key_check').fetchall()==[])
+        ok('integrity_check ok',db.execute('PRAGMA integrity_check').fetchone()[0]=='ok')
+        db.close()
+    print(f'{passed} verificações SQLite aprovadas; não equivalem a pnpm test.')
+
+if __name__ == '__main__':
+    run()

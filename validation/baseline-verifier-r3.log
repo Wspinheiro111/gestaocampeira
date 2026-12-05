@@ -1,0 +1,4 @@
+PASS estrutura equivalente com triggers separados
+PASS divergencia de default detectada
+PASS divergencia de CHECK detectada
+Apenas testes do comparador; nenhuma migration/snapshot real foi gerada pelo Drizzle Kit.

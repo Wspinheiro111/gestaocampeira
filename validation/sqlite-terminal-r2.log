@@ -1,0 +1,35 @@
+SQLite 3.46.1 | 139 instruções da migration aplicadas
+PASS WAL, FULL, FK, busy_timeout e recursive_triggers
+PASS 25 tabelas de domínio
+PASS 2 views sem duplicação de armazenamento
+PASS moeda fracionária rejeitada | CHECK constraint failed: piso_minimo_rodeio_centavos IS NULL OR typeof(piso_minimo_rodeio_centavos) = 'integer'
+PASS cancha de outro tenant rejeitada | Vínculo fora do tenant, rodeio ou cancha
+PASS idempotência: UUID repetido | Registro protegido: chave ja existente
+PASS UUIDv4 rejeitado | CHECK constraint failed: length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'
+PASS menor sem consentimento bloqueado no vínculo | Consentimento LGPD ou data de nascimento obrigatórios
+PASS menor com campos de consentimento aceito
+PASS duas armadas ativas para mesma tentativa | Registro protegido: chave ja existente
+PASS conflito preservado sem duplicar tentativa ativa
+PASS resultado original imutável | Conteúdo original imutável
+PASS julgamento substituído não reativa | Julgamento substituído não pode ser reativado
+PASS julgamento sem exclusão física | Registro protegido: exclusão física proibida
+PASS inscrição sem exclusão física | Registro protegido: exclusão física proibida
+PASS auditoria sem atualização | Registro imutável
+PASS auditoria sem exclusão | Registro protegido: exclusão física proibida
+PASS auditoria sem REPLACE | Registro protegido: chave ja existente
+PASS evidência PIN imutável | Registro imutável
+PASS auditoria sem REPLACE com recursive_triggers OFF | Registro protegido: chave ja existente
+PASS inscricao sem REPLACE por chave alternativa | Registro protegido: chave ja existente
+PASS julgamento sem REPLACE por tentativa ativa | Registro protegido: chave ja existente
+PASS rodeio nao muda de tenant com descendentes | Identidade ou escopo do registro imutavel
+PASS usuario nao muda de tenant | Identidade ou escopo do registro imutavel
+PASS auditoria com ator de outro tenant | Usuario fora do tenant
+PASS pre-voo com ator de outro tenant | Usuario fora do tenant
+PASS pre-voo em tenant incorreto | Pre-voo fora do tenant
+PASS usuario sem REPLACE para trocar tenant | Registro protegido: identidade em conflito
+PASS inscricao sem UPDATE OR REPLACE por codigo | Registro protegido: identidade em conflito
+PASS inscricoes originais preservadas
+PASS auditoria original preservada
+PASS foreign_key_check sem violações
+PASS integrity_check ok
+33 verificações SQLite aprovadas; não equivalem a pnpm test.

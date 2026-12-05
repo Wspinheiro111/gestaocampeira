@@ -1,0 +1,6 @@
+https://{$HUB_LAN_HOST:campeira.local} {
+  tls internal
+  @hub path /api/* /socket.io/*
+  reverse_proxy @hub 127.0.0.1:3444
+  reverse_proxy 127.0.0.1:3000
+}

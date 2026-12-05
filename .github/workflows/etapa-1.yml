@@ -1,0 +1,42 @@
+name: GestãoCampeira — Gate da Etapa 1
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: etapa-1-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Habilitar Corepack
+        run: corepack enable
+      - name: Gate obrigatório (banco descartável)
+        shell: bash
+        run: |
+          set -o pipefail
+          bash validation/run-gates.sh 2>&1 | tee validation/ci-gates.log
+      - name: Conferir baseline Drizzle e gerar candidato
+        shell: bash
+        run: |
+          set -o pipefail
+          bash validation/prepare-baseline.sh validation/generated-baseline 2>&1 | tee validation/ci-baseline.log
+      - name: Evidências e candidato de migration
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gestao-campeira-etapa1-${{ github.sha }}
+          path: |
+            validation/ci-*.log
+            validation/generated-baseline/
+            pnpm-lock.yaml
+          if-no-files-found: warn
+          retention-days: 7

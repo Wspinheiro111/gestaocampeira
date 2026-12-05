@@ -1,0 +1,532 @@
+import { sql } from "drizzle-orm";
+import { sqliteTable, sqliteView, text, integer, real, check, index, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+
+export const tenants = sqliteTable("tenants", {
+  id: text("id").primaryKey().notNull(),
+  nome_entidade: text("nome_entidade").notNull(),
+  slug: text("slug").notNull().unique(),
+  cnpj: text("cnpj"),
+  regiao_tradicionalista: text("regiao_tradicionalista"),
+  cidade: text("cidade").notNull(),
+  uf: text("uf").notNull(),
+  modelo_cobranca_padrao: text("modelo_cobranca_padrao").notNull().default("SPLIT_COM_PISO"),
+  piso_minimo_rodeio_centavos: integer("piso_minimo_rodeio_centavos").notNull().default(40000),
+  gateway_provider: text("gateway_provider").notNull().default("SANDBOX"),
+  gateway_subaccount_id: text("gateway_subaccount_id"),
+  kyc_subconta_aprovado: integer("kyc_subconta_aprovado").notNull().default(0),
+  taxa_split_padrao_bps: integer("taxa_split_padrao_bps").notNull().default(400),
+  repassar_taxa_competidor: integer("repassar_taxa_competidor").notNull().default(1),
+  webhook_erp_url: text("webhook_erp_url"),
+  ativo: integer("ativo").notNull().default(1),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_tenants_uf_1", sql`length(uf) = 2`),
+  check("ck_tenants_modelo_cobranca_padrao_1", sql`modelo_cobranca_padrao IN ('SPLIT_COM_PISO', 'PACOTE_EVENTO', 'CORTESIA')`),
+  check("ck_tenants_piso_minimo_rodeio_centavos_1", sql`piso_minimo_rodeio_centavos IS NULL OR typeof(piso_minimo_rodeio_centavos) = 'integer'`),
+  check("ck_tenants_kyc_subconta_aprovado_1", sql`kyc_subconta_aprovado IN (0, 1)`),
+  check("ck_tenants_repassar_taxa_competidor_1", sql`repassar_taxa_competidor IN (0, 1)`),
+  check("ck_tenants_ativo_1", sql`ativo IN (0, 1)`),
+]);
+
+export const usuarios = sqliteTable("usuarios", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  nome: text("nome").notNull(),
+  email: text("email"),
+  pin_cancha_hash: text("pin_cancha_hash"),
+  password_hash: text("password_hash"),
+  role: text("role").notNull(),
+  ativo: integer("ativo").notNull().default(1),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_usuarios_role_1", sql`role IN (
+    'SUPER_ADMIN', 'PATRAO', 'DIRETOR_CAMPEIRO', 'TESOUREIRO',
+    'SECRETARIA', 'JUIZ_CHEFE', 'JUIZ', 'NARRADOR', 'MIDIA'
+  )`),
+  check("ck_usuarios_ativo_1", sql`ativo IN (0, 1)`),
+  unique("uq_usuarios_tenant_id_email").on(t.tenant_id, t.email),
+]);
+
+export const entidades_tradicionalistas = sqliteTable("entidades_tradicionalistas", {
+  id: text("id").primaryKey().notNull(),
+  nome: text("nome").notNull(),
+  tipo: text("tipo").notNull().default("CTG"),
+  cidade: text("cidade").notNull(),
+  uf: text("uf").notNull(),
+  regiao_tradicionalista: text("regiao_tradicionalista"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_entidades_tradicionalistas_tipo_1", sql`tipo IN ('CTG', 'PIQUETE', 'CABANA', 'DTG', 'PTG')`),
+  check("ck_entidades_tradicionalistas_uf_1", sql`length(uf) = 2`),
+]);
+
+export const competidores = sqliteTable("competidores", {
+  id: text("id").primaryKey().notNull(),
+  cpf: text("cpf").notNull().unique(),
+  nome: text("nome").notNull(),
+  apelido_cancha: text("apelido_cancha"),
+  data_nascimento: text("data_nascimento"),
+  genero: text("genero"),
+  cartao_tradicionalista: text("cartao_tradicionalista"),
+  entidade_padrao_id: text("entidade_padrao_id").references((): AnySQLiteColumn => entidades_tradicionalistas.id),
+  telefone_whatsapp: text("telefone_whatsapp"),
+  cadastro_simplificado_turbo: integer("cadastro_simplificado_turbo").notNull().default(0),
+  responsavel_legal_nome: text("responsavel_legal_nome"),
+  responsavel_legal_cpf: text("responsavel_legal_cpf"),
+  responsavel_legal_telefone: text("responsavel_legal_telefone"),
+  consentimento_lgpd_em: text("consentimento_lgpd_em"),
+  consentimento_lgpd_versao: text("consentimento_lgpd_versao"),
+  mascarar_nome_publico: integer("mascarar_nome_publico").notNull().default(0),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_competidores_genero_1", sql`genero IN ('M', 'F')`),
+  check("ck_competidores_cadastro_simplificado_turbo_1", sql`cadastro_simplificado_turbo IN (0, 1)`),
+  check("ck_competidores_mascarar_nome_publico_1", sql`mascarar_nome_publico IN (0, 1)`),
+  index("idx_competidores_nome").on(t.nome),
+]);
+
+export const creditos_competidores = sqliteTable("creditos_competidores", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  competidor_id: text("competidor_id").notNull().references((): AnySQLiteColumn => competidores.id),
+  rodeio_origem_id: text("rodeio_origem_id").notNull(),
+  valor_centavos: integer("valor_centavos").notNull(),
+  utilizado: integer("utilizado").notNull().default(0),
+  utilizado_inscricao_id: text("utilizado_inscricao_id"),
+  motivo: text("motivo").notNull().default("Adiamento/Cancelamento por condições climáticas"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_creditos_competidores_valor_centavos_1", sql`typeof(valor_centavos) = 'integer' AND valor_centavos > 0`),
+  check("ck_creditos_competidores_utilizado_1", sql`utilizado IN (0, 1)`),
+]);
+
+export const rodeios = sqliteTable("rodeios", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  nome: text("nome").notNull(),
+  slug: text("slug").notNull().unique(),
+  local_parque: text("local_parque").notNull(),
+  cidade: text("cidade").notNull(),
+  uf: text("uf").notNull(),
+  data_inicio: text("data_inicio").notNull(),
+  data_fim: text("data_fim").notNull(),
+  regulamento_base: text("regulamento_base").notNull().default("MTG_RS"),
+  modelo_cobranca: text("modelo_cobranca").notNull().default("SPLIT_COM_PISO"),
+  piso_minimo_centavos: integer("piso_minimo_centavos").notNull().default(40000),
+  aceitar_cartao_online: integer("aceitar_cartao_online").notNull().default(1),
+  cartao_cutoff_dias_antes: integer("cartao_cutoff_dias_antes").notNull().default(5),
+  antecipacao_cartao_ativa: integer("antecipacao_cartao_ativa").notNull().default(1),
+  preflight_aprovado_em: text("preflight_aprovado_em"),
+  preflight_aprovado_por: text("preflight_aprovado_por").references((): AnySQLiteColumn => usuarios.id),
+  status: text("status").notNull().default("RASCUNHO"),
+  config_midia_json: text("config_midia_json").notNull().default("{\"intervaloRotacaoSegundos\":10,\"broadcastDelayMs\":1500,\"mostrarPatrocinadoresOverlay\":true}"),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_rodeios_uf_1", sql`length(uf) = 2`),
+  check("ck_rodeios_modelo_cobranca_1", sql`modelo_cobranca IN ('SPLIT_COM_PISO', 'PACOTE_EVENTO', 'CORTESIA')`),
+  check("ck_rodeios_piso_minimo_centavos_1", sql`piso_minimo_centavos IS NULL OR typeof(piso_minimo_centavos) = 'integer'`),
+  check("ck_rodeios_aceitar_cartao_online_1", sql`aceitar_cartao_online IN (0, 1)`),
+  check("ck_rodeios_antecipacao_cartao_ativa_1", sql`antecipacao_cartao_ativa IN (0, 1)`),
+  check("ck_rodeios_status_1", sql`status IN ('RASCUNHO', 'INSCRICOES_ABERTAS', 'EM_ANDAMENTO', 'ENCERRADO', 'CANCELADO_CHUVA', 'ARQUIVADO')`),
+]);
+
+export const preflight_checklists = sqliteTable("preflight_checklists", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().unique().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  check_banco_wal_ok: integer("check_banco_wal_ok").notNull().default(0),
+  check_https_lan_ok: integer("check_https_lan_ok").notNull().default(0),
+  check_impressora_ok: integer("check_impressora_ok").notNull().default(0),
+  check_tablet_jurado_ok: integer("check_tablet_jurado_ok").notNull().default(0),
+  check_ensaio_5_armadas_ok: integer("check_ensaio_5_armadas_ok").notNull().default(0),
+  check_contingencia_pdf_ok: integer("check_contingencia_pdf_ok").notNull().default(0),
+  detalhes_diagnostico_json: text("detalhes_diagnostico_json").notNull().default("{}"),
+  executado_por: text("executado_por").references((): AnySQLiteColumn => usuarios.id),
+  executado_em: text("executado_em").notNull(),
+  aprovado: integer("aprovado").notNull().default(0),
+}, (t) => [
+  check("ck_preflight_checklists_check_banco_wal_ok_1", sql`check_banco_wal_ok IN (0, 1)`),
+  check("ck_preflight_checklists_check_https_lan_ok_1", sql`check_https_lan_ok IN (0, 1)`),
+  check("ck_preflight_checklists_check_impressora_ok_1", sql`check_impressora_ok IN (0, 1)`),
+  check("ck_preflight_checklists_check_tablet_jurado_ok_1", sql`check_tablet_jurado_ok IN (0, 1)`),
+  check("ck_preflight_checklists_check_ensaio_5_armadas_ok_1", sql`check_ensaio_5_armadas_ok IN (0, 1)`),
+  check("ck_preflight_checklists_check_contingencia_pdf_ok_1", sql`check_contingencia_pdf_ok IN (0, 1)`),
+  check("ck_preflight_checklists_aprovado_1", sql`aprovado IN (0, 1)`),
+]);
+
+export const canchas = sqliteTable("canchas", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  nome: text("nome").notNull(),
+  codigo: text("codigo").notNull(),
+  volta_ativa_id: text("volta_ativa_id"),
+  ativa: integer("ativa").notNull().default(1),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_canchas_ativa_1", sql`ativa IN (0, 1)`),
+  unique("uq_canchas_rodeio_id_codigo").on(t.rodeio_id, t.codigo),
+]);
+
+export const modalidades = sqliteTable("modalidades", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  cancha_padrao_id: text("cancha_padrao_id").references((): AnySQLiteColumn => canchas.id),
+  nome: text("nome").notNull(),
+  tipo_motor: text("tipo_motor").notNull(),
+  modo_avaliacao: text("modo_avaliacao").notNull().default("ACUMULATIVO_FORCAS"),
+  tamanho_equipe: integer("tamanho_equipe").notNull().default(1),
+  valor_online_centavos: integer("valor_online_centavos").notNull().default(0),
+  valor_balcao_centavos: integer("valor_balcao_centavos").notNull().default(0),
+  valor_recompra_centavos: integer("valor_recompra_centavos"),
+  permite_recompra: integer("permite_recompra").notNull().default(0),
+  max_recompras: integer("max_recompras").notNull().default(0),
+  permite_inscricao_porteira_aberta: integer("permite_inscricao_porteira_aberta").notNull().default(1),
+  intervalo_minimo_descanso: integer("intervalo_minimo_descanso").notNull().default(8),
+  porteira_fechada_em: text("porteira_fechada_em"),
+  ordem_exibicao: integer("ordem_exibicao").notNull().default(0),
+  config_regras_json: text("config_regras_json").notNull(),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_modalidades_tipo_motor_1", sql`tipo_motor IN ('TIRO_DE_LACO', 'VACA_PARADA', 'GINETEADA', 'REDEAS', 'PALETEADA', 'TEMPO_DESTREZA')`),
+  check("ck_modalidades_modo_avaliacao_1", sql`modo_avaliacao IN ('ACUMULATIVO_FORCAS', 'ELIMINACAO_DIRETA')`),
+  check("ck_modalidades_tamanho_equipe_1", sql`tamanho_equipe BETWEEN 1 AND 10`),
+  check("ck_modalidades_valor_online_centavos_1", sql`valor_online_centavos IS NULL OR typeof(valor_online_centavos) = 'integer'`),
+  check("ck_modalidades_valor_balcao_centavos_1", sql`valor_balcao_centavos IS NULL OR typeof(valor_balcao_centavos) = 'integer'`),
+  check("ck_modalidades_valor_recompra_centavos_1", sql`valor_recompra_centavos IS NULL OR typeof(valor_recompra_centavos) = 'integer'`),
+  check("ck_modalidades_permite_recompra_1", sql`permite_recompra IN (0, 1)`),
+  check("ck_modalidades_permite_inscricao_porteira_aberta_1", sql`permite_inscricao_porteira_aberta IN (0, 1)`),
+]);
+
+export const categorias = sqliteTable("categorias", {
+  id: text("id").primaryKey().notNull(),
+  modalidade_id: text("modalidade_id").notNull().references((): AnySQLiteColumn => modalidades.id, { onDelete: "cascade" }),
+  nome: text("nome").notNull(),
+  idade_min: integer("idade_min"),
+  idade_max: integer("idade_max"),
+  genero: text("genero"),
+  exige_responsavel_menor: integer("exige_responsavel_menor").notNull().default(0),
+  distancia_raia_metros: real("distancia_raia_metros"),
+  valor_override_centavos: integer("valor_override_centavos"),
+}, (t) => [
+  check("ck_categorias_genero_1", sql`genero IN ('M', 'F')`),
+  check("ck_categorias_exige_responsavel_menor_1", sql`exige_responsavel_menor IN (0, 1)`),
+  check("ck_categorias_valor_override_centavos_1", sql`valor_override_centavos IS NULL OR typeof(valor_override_centavos) = 'integer'`),
+]);
+
+export const pre_inscricoes_fila = sqliteTable("pre_inscricoes_fila", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  modalidade_id: text("modalidade_id").notNull().references((): AnySQLiteColumn => modalidades.id, { onDelete: "cascade" }),
+  categoria_id: text("categoria_id").references((): AnySQLiteColumn => categorias.id),
+  codigo_curto: text("codigo_curto").notNull(),
+  payload_membros_json: text("payload_membros_json").notNull(),
+  status: text("status").notNull().default("AGUARDANDO_BALCAO"),
+  inscricao_gerada_id: text("inscricao_gerada_id"),
+  expira_em: text("expira_em").notNull(),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_pre_inscricoes_fila_codigo_curto_1", sql`length(codigo_curto) = 4 AND codigo_curto NOT GLOB '*[^A-HJ-NP-Z2-9]*'`),
+  check("ck_pre_inscricoes_fila_status_1", sql`status IN ('AGUARDANDO_BALCAO', 'RESGATADA', 'EXPIRADA', 'CANCELADA')`),
+  unique("uq_pre_inscricoes_fila_rodeio_id_codigo_curto").on(t.rodeio_id, t.codigo_curto),
+  index("idx_prefila_codigo").on(t.rodeio_id, t.codigo_curto),
+]);
+
+export const inscricoes = sqliteTable("inscricoes", {
+  id: text("id").primaryKey().notNull(),
+  client_mutation_id: text("client_mutation_id").notNull().unique(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  modalidade_id: text("modalidade_id").notNull().references((): AnySQLiteColumn => modalidades.id, { onDelete: "cascade" }),
+  categoria_id: text("categoria_id").references((): AnySQLiteColumn => categorias.id),
+  codigo_formacao: text("codigo_formacao").notNull(),
+  nome_equipe: text("nome_equipe"),
+  entidade_representada_id: text("entidade_representada_id").references((): AnySQLiteColumn => entidades_tradicionalistas.id),
+  is_recompra: integer("is_recompra").notNull().default(0),
+  inscricao_origem_id: text("inscricao_origem_id").references((): AnySQLiteColumn => inscricoes.id),
+  modo_turbo: integer("modo_turbo").notNull().default(0),
+  status_pagamento: text("status_pagamento").notNull().default("PENDENTE"),
+  valor_devido_centavos: integer("valor_devido_centavos").notNull(),
+  valor_pago_centavos: integer("valor_pago_centavos").notNull().default(0),
+  forca_atribuida: text("forca_atribuida"),
+  eliminado: integer("eliminado").notNull().default(0),
+  termo_aceite_versao: text("termo_aceite_versao"),
+  termo_aceite_em: text("termo_aceite_em"),
+  termo_aceite_ip: text("termo_aceite_ip"),
+  check_in_cancha_em: text("check_in_cancha_em"),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_inscricoes_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+  check("ck_inscricoes_is_recompra_1", sql`is_recompra IN (0, 1)`),
+  check("ck_inscricoes_modo_turbo_1", sql`modo_turbo IN (0, 1)`),
+  check("ck_inscricoes_status_pagamento_1", sql`status_pagamento IN ('PENDENTE', 'PAGO', 'PARCIAL', 'CANCELADO', 'ESTORNADO', 'CONVERTIDO_CREDITO')`),
+  check("ck_inscricoes_valor_devido_centavos_1", sql`valor_devido_centavos IS NULL OR typeof(valor_devido_centavos) = 'integer'`),
+  check("ck_inscricoes_valor_pago_centavos_1", sql`valor_pago_centavos IS NULL OR typeof(valor_pago_centavos) = 'integer'`),
+  check("ck_inscricoes_eliminado_1", sql`eliminado IN (0, 1)`),
+  unique("uq_inscricoes_modalidade_id_codigo_formacao").on(t.modalidade_id, t.codigo_formacao),
+]);
+
+export const inscricao_membros = sqliteTable("inscricao_membros", {
+  id: text("id").primaryKey().notNull(),
+  inscricao_id: text("inscricao_id").notNull().references((): AnySQLiteColumn => inscricoes.id, { onDelete: "cascade" }),
+  competidor_id: text("competidor_id").notNull().references((): AnySQLiteColumn => competidores.id),
+  ordem_na_equipe: integer("ordem_na_equipe").notNull().default(1),
+  nome_cavalo_opcional: text("nome_cavalo_opcional"),
+  chave_cavalo_compartilhado: text("chave_cavalo_compartilhado"),
+}, (t) => [
+  unique("uq_inscricao_membros_inscricao_id_competidor_id").on(t.inscricao_id, t.competidor_id),
+  index("idx_membros_competidor").on(t.competidor_id),
+  index("idx_membros_cavalo_comp").on(t.chave_cavalo_compartilhado),
+]);
+
+export const voltas_baterias = sqliteTable("voltas_baterias", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  modalidade_id: text("modalidade_id").notNull().references((): AnySQLiteColumn => modalidades.id, { onDelete: "cascade" }),
+  cancha_id: text("cancha_id").notNull().references((): AnySQLiteColumn => canchas.id),
+  numero_volta: integer("numero_volta").notNull(),
+  fase: text("fase").notNull().default("CLASSIFICATORIA"),
+  forca: text("forca"),
+  comprimento_raia_metros: real("comprimento_raia_metros"),
+  status: text("status").notNull().default("PENDENTE"),
+  encerrado_por_acordo_racha: integer("encerrado_por_acordo_racha").notNull().default(0),
+  seed_sorteio: integer("seed_sorteio").notNull().default(1),
+  iniciada_em: text("iniciada_em"),
+  encerrada_em: text("encerrada_em"),
+  homologada_por: text("homologada_por").references((): AnySQLiteColumn => usuarios.id),
+  homologada_por_pin_em: text("homologada_por_pin_em"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_voltas_baterias_fase_1", sql`fase IN ('CLASSIFICATORIA', 'FORCA_FINAL', 'MATA_MATA', 'DESEMPATE')`),
+  check("ck_voltas_baterias_status_1", sql`status IN ('PENDENTE', 'EM_ANDAMENTO', 'PAUSADA', 'ENCERRADA', 'HOMOLOGADA')`),
+  check("ck_voltas_baterias_encerrado_por_acordo_racha_1", sql`encerrado_por_acordo_racha IN (0, 1)`),
+]);
+
+export const ordem_chamada = sqliteTable("ordem_chamada", {
+  id: text("id").primaryKey().notNull(),
+  volta_id: text("volta_id").notNull().references((): AnySQLiteColumn => voltas_baterias.id, { onDelete: "cascade" }),
+  inscricao_id: text("inscricao_id").notNull().references((): AnySQLiteColumn => inscricoes.id, { onDelete: "cascade" }),
+  posicao: integer("posicao").notNull(),
+  status: text("status").notNull().default("AGUARDANDO"),
+  ordem_membro_atual: integer("ordem_membro_atual").notNull().default(1),
+  competidor_atual_id: text("competidor_atual_id").references((): AnySQLiteColumn => competidores.id),
+  inserido_porteira_aberta: integer("inserido_porteira_aberta").notNull().default(0),
+  chamado_em: text("chamado_em"),
+  concluido_em: text("concluido_em"),
+}, (t) => [
+  check("ck_ordem_chamada_status_1", sql`status IN ('AGUARDANDO', 'NA_BRETE', 'CONCLUIDO', 'PULADO')`),
+  check("ck_ordem_chamada_inserido_porteira_aberta_1", sql`inserido_porteira_aberta IN (0, 1)`),
+  unique("uq_ordem_chamada_volta_id_inscricao_id").on(t.volta_id, t.inscricao_id),
+  unique("uq_ordem_chamada_volta_id_posicao").on(t.volta_id, t.posicao),
+  index("idx_ordem_volta_pos").on(t.volta_id, t.posicao),
+]);
+
+export const julgamentos = sqliteTable("julgamentos", {
+  id: text("id").primaryKey().notNull(),
+  client_mutation_id: text("client_mutation_id").notNull().unique(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  cancha_id: text("cancha_id").notNull().references((): AnySQLiteColumn => canchas.id),
+  volta_id: text("volta_id").notNull().references((): AnySQLiteColumn => voltas_baterias.id, { onDelete: "cascade" }),
+  inscricao_id: text("inscricao_id").notNull().references((): AnySQLiteColumn => inscricoes.id, { onDelete: "cascade" }),
+  competidor_id: text("competidor_id").notNull().references((): AnySQLiteColumn => competidores.id),
+  numero_tentativa: integer("numero_tentativa").notNull().default(1),
+  resultado_binario: text("resultado_binario"),
+  notas_payload_json: text("notas_payload_json"),
+  nota_calculada: real("nota_calculada"),
+  tempo_bruto_ms: integer("tempo_bruto_ms"),
+  penalidade_ms: integer("penalidade_ms").default(0),
+  tempo_liquido_ms: integer("tempo_liquido_ms"),
+  desclassificado: integer("desclassificado").notNull().default(0),
+  observacao: text("observacao"),
+  is_superseded: integer("is_superseded").notNull().default(0),
+  superseded_by: text("superseded_by").references((): AnySQLiteColumn => julgamentos.id),
+  conflict_review_required: integer("conflict_review_required").notNull().default(0),
+  juiz_id: text("juiz_id").references((): AnySQLiteColumn => usuarios.id),
+  device_id: text("device_id").notNull(),
+  hub_event_seq: integer("hub_event_seq"),
+  occurred_at: text("occurred_at").notNull(),
+  synced_at: text("synced_at"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_julgamentos_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+  check("ck_julgamentos_resultado_binario_1", sql`resultado_binario IN ('POSITIVA', 'NEGATIVA', 'REPETICAO', 'FALTA', 'WO')`),
+  check("ck_julgamentos_desclassificado_1", sql`desclassificado IN (0, 1)`),
+  check("ck_julgamentos_is_superseded_1", sql`is_superseded IN (0, 1)`),
+  check("ck_julgamentos_conflict_review_required_1", sql`conflict_review_required IN (0, 1)`),
+  index("idx_julgamentos_ativos").on(t.volta_id, t.inscricao_id, t.is_superseded),
+  uniqueIndex("uq_julgamento_tentativa_ativa").on(t.volta_id, t.inscricao_id, t.competidor_id, t.numero_tentativa).where(sql`is_superseded = 0`),
+]);
+
+export const premiacoes_homologadas = sqliteTable("premiacoes_homologadas", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  modalidade_id: text("modalidade_id").notNull().references((): AnySQLiteColumn => modalidades.id, { onDelete: "cascade" }),
+  forca: text("forca"),
+  inscricao_id: text("inscricao_id").notNull().references((): AnySQLiteColumn => inscricoes.id),
+  colocacao: integer("colocacao").notNull(),
+  por_acordo_racha: integer("por_acordo_racha").notNull().default(0),
+  valor_premio_centavos: integer("valor_premio_centavos").notNull().default(0),
+  homologado_por: text("homologado_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  homologado_por_pin_em: text("homologado_por_pin_em").notNull(),
+  pago: integer("pago").notNull().default(0),
+  pago_em: text("pago_em"),
+  recibo_codigo: text("recibo_codigo").unique(),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_premiacoes_homologadas_por_acordo_racha_1", sql`por_acordo_racha IN (0, 1)`),
+  check("ck_premiacoes_homologadas_valor_premio_centavos_1", sql`valor_premio_centavos IS NULL OR typeof(valor_premio_centavos) = 'integer'`),
+  check("ck_premiacoes_homologadas_pago_1", sql`pago IN (0, 1)`),
+]);
+
+export const sessoes_caixa = sqliteTable("sessoes_caixa", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  operador_id: text("operador_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  saldo_inicial_centavos: integer("saldo_inicial_centavos").notNull().default(0),
+  saldo_declarado_fechamento_centavos: integer("saldo_declarado_fechamento_centavos"),
+  aberto_em: text("aberto_em").notNull(),
+  fechado_em: text("fechado_em"),
+}, (t) => [
+  check("ck_sessoes_caixa_saldo_inicial_centavos_1", sql`saldo_inicial_centavos IS NULL OR typeof(saldo_inicial_centavos) = 'integer'`),
+  check("ck_sessoes_caixa_saldo_declarado_fechamento_centavos_1", sql`saldo_declarado_fechamento_centavos IS NULL OR typeof(saldo_declarado_fechamento_centavos) = 'integer'`),
+]);
+
+export const transacoes_financeiras = sqliteTable("transacoes_financeiras", {
+  id: text("id").primaryKey().notNull(),
+  client_mutation_id: text("client_mutation_id").notNull().unique(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  inscricao_id: text("inscricao_id").references((): AnySQLiteColumn => inscricoes.id),
+  sessao_caixa_id: text("sessao_caixa_id").references((): AnySQLiteColumn => sessoes_caixa.id),
+  tipo: text("tipo").notNull(),
+  origem: text("origem").notNull(),
+  metodo: text("metodo").notNull(),
+  valor_bruto_centavos: integer("valor_bruto_centavos").notNull(),
+  taxa_plataforma_centavos: integer("taxa_plataforma_centavos").notNull().default(0),
+  taxa_gateway_centavos: integer("taxa_gateway_centavos").notNull().default(0),
+  valor_liquido_ctg_centavos: integer("valor_liquido_ctg_centavos").notNull(),
+  gateway_payment_id: text("gateway_payment_id").unique(),
+  status: text("status").notNull().default("PENDENTE"),
+  operador_id: text("operador_id").references((): AnySQLiteColumn => usuarios.id),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_transacoes_financeiras_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+  check("ck_transacoes_financeiras_tipo_1", sql`tipo IN ('INSCRICAO', 'RECOMPRA', 'PREMIO_PAGO', 'PATROCINIO', 'ESTORNO', 'CREDITO_CHUVA')`),
+  check("ck_transacoes_financeiras_origem_1", sql`origem IN ('ONLINE', 'SECRETARIA')`),
+  check("ck_transacoes_financeiras_metodo_1", sql`metodo IN ('PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'DINHEIRO', 'CREDITO')`),
+  check("ck_transacoes_financeiras_valor_bruto_centavos_1", sql`valor_bruto_centavos IS NULL OR typeof(valor_bruto_centavos) = 'integer'`),
+  check("ck_transacoes_financeiras_taxa_plataforma_centavos_1", sql`taxa_plataforma_centavos IS NULL OR typeof(taxa_plataforma_centavos) = 'integer'`),
+  check("ck_transacoes_financeiras_taxa_gateway_centavos_1", sql`taxa_gateway_centavos IS NULL OR typeof(taxa_gateway_centavos) = 'integer'`),
+  check("ck_transacoes_financeiras_valor_liquido_ctg_centavos_1", sql`valor_liquido_ctg_centavos IS NULL OR typeof(valor_liquido_ctg_centavos) = 'integer'`),
+  check("ck_transacoes_financeiras_status_1", sql`status IN ('PENDENTE', 'PAGO', 'PARCIAL', 'CANCELADO', 'ESTORNADO', 'CONVERTIDO_CREDITO')`),
+]);
+
+export const patrocinadores_midia = sqliteTable("patrocinadores_midia", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  nome_empresa: text("nome_empresa").notNull(),
+  cota: text("cota").notNull().default("APOIO"),
+  logo_url: text("logo_url").notNull(),
+  banner_telao_url: text("banner_telao_url"),
+  peso_rotacao: integer("peso_rotacao").notNull().default(1),
+  exibir_telao: integer("exibir_telao").notNull().default(1),
+  exibir_overlay: integer("exibir_overlay").notNull().default(1),
+  exibir_mobile: integer("exibir_mobile").notNull().default(1),
+  valor_cota_centavos: integer("valor_cota_centavos").notNull().default(0),
+  ativo: integer("ativo").notNull().default(1),
+}, (t) => [
+  check("ck_patrocinadores_midia_cota_1", sql`cota IN ('MASTER', 'OURO', 'PRATA', 'APOIO')`),
+  check("ck_patrocinadores_midia_exibir_telao_1", sql`exibir_telao IN (0, 1)`),
+  check("ck_patrocinadores_midia_exibir_overlay_1", sql`exibir_overlay IN (0, 1)`),
+  check("ck_patrocinadores_midia_exibir_mobile_1", sql`exibir_mobile IN (0, 1)`),
+  check("ck_patrocinadores_midia_valor_cota_centavos_1", sql`valor_cota_centavos IS NULL OR typeof(valor_cota_centavos) = 'integer'`),
+  check("ck_patrocinadores_midia_ativo_1", sql`ativo IN (0, 1)`),
+]);
+
+export const audit_logs = sqliteTable("audit_logs", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id, { onDelete: "cascade" }),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  entidade_alvo: text("entidade_alvo").notNull(),
+  registro_id: text("registro_id").notNull(),
+  acao: text("acao").notNull(),
+  usuario_id: text("usuario_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  pin_verificado: integer("pin_verificado").notNull().default(0),
+  valor_anterior_json: text("valor_anterior_json"),
+  valor_novo_json: text("valor_novo_json"),
+  motivo: text("motivo").notNull(),
+  device_id: text("device_id"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_audit_logs_pin_verificado_1", sql`pin_verificado IN (0, 1)`),
+]);
+
+export const local_event_store = sqliteTable("local_event_store", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  device_id: text("device_id").notNull(),
+  actor_user_id: text("actor_user_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  client_mutation_id: text("client_mutation_id").notNull().unique(),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  cancha_id: text("cancha_id").references((): AnySQLiteColumn => canchas.id),
+  event_type: text("event_type").notNull(),
+  payload_json: text("payload_json").notNull(),
+  sync_status: text("sync_status").notNull().default("PENDING"),
+  attempts: integer("attempts").notNull().default(0),
+  last_error: text("last_error"),
+  occurred_at: text("occurred_at").notNull(),
+  sent_at: text("sent_at"),
+}, (t) => [
+  check("ck_local_event_store_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+  check("ck_local_event_store_sync_status_1", sql`sync_status IN ('PENDING', 'SENT', 'FAILED')`),
+]);
+
+export const hub_sync_receipts = sqliteTable("hub_sync_receipts", {
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  client_mutation_id: text("client_mutation_id").primaryKey().notNull(),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id, { onDelete: "cascade" }),
+  hub_seq: integer("hub_seq").notNull(),
+  event_type: text("event_type").notNull(),
+  received_at: text("received_at").notNull(),
+}, (t) => [
+  check("ck_hub_sync_receipts_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+]);
+
+export const homologacao_pin = sqliteTable("homologacao_pin", {
+  id: text("id").primaryKey().notNull(),
+  client_mutation_id: text("client_mutation_id").notNull().unique(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  volta_id: text("volta_id").references((): AnySQLiteColumn => voltas_baterias.id),
+  usuario_id: text("usuario_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  audit_log_id: text("audit_log_id").notNull().unique().references((): AnySQLiteColumn => audit_logs.id),
+  acao: text("acao").notNull(),
+  verificado_em: text("verificado_em").notNull(),
+}, (t) => [
+  check("ck_homologacao_pin_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+  check("ck_homologacao_pin_acao_1", sql`acao IN ('HOMOLOGAR_VOLTA', 'ACORDO_RACHA', 'REVISAR_JULGAMENTO', 'OVERRIDE_PREFLIGHT', 'CONVERTER_CREDITOS')`),
+]);
+
+export const mutation_receipts = sqliteTable("mutation_receipts", {
+  client_mutation_id: text("client_mutation_id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  request_hash: text("request_hash").notNull(),
+  result_json: text("result_json").notNull(),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_mutation_receipts_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+]);
+
+export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));
+export const sync_outbox = sqliteView("sync_outbox").as((qb) => qb.select().from(local_event_store));

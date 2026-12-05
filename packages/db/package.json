@@ -1,0 +1,28 @@
+{
+  "name": "@gestao-campeira/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "db:migrate": "tsx src/migrate.ts",
+    "db:seed": "tsx src/seed.ts"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "vitest": "3.2.4",
+    "@types/node": "22.15.30",
+    "drizzle-kit": "0.31.1",
+    "tsx": "4.19.4"
+  },
+  "dependencies": {
+    "@gestao-campeira/contracts": "workspace:*",
+    "@libsql/client": "0.15.9",
+    "drizzle-orm": "0.44.2",
+    "bcryptjs": "3.0.2"
+  }
+}

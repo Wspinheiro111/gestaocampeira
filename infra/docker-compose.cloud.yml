@@ -1,0 +1,10 @@
+services:
+  sqld:
+    image: ${LIBSQL_SERVER_IMAGE:-ghcr.io/tursodatabase/libsql-server:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - libsql_data:/var/lib/sqld
+volumes:
+  libsql_data:

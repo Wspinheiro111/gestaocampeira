@@ -1,5 +1,5 @@
 import { hash } from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { cpfSchema, configMidiaSchema, membrosParaRodeioSchema, tiroDeLacoConfigSchema, type TiroDeLacoConfig } from "@gestao-campeira/contracts";
 import { databaseUrl, openDatabase } from "./client.js";
 import * as s from "./schema.js";
@@ -41,7 +41,30 @@ const { db, client } = await openDatabase();
 try {
   await db.transaction(async (tx) => {
     const existing = await tx.select({ id: s.tenants.id }).from(s.tenants).where(eq(s.tenants.id, tenant));
-    if (existing.length) { console.log("Seed já aplicado; dados existentes preservados."); return; }
+    if (existing.length) {
+      // A existência do tenant isoladamente não comprova a conclusão do seed.
+      // Verificar identidades, não contagens globais: novos dados legítimos são preservados.
+      const expected = (start: number, size: number) => Array.from({ length: size }, (_, i) => id(start + i));
+      const memberIds = Array.from({ length: 38 }, (_, i) => i + 1).flatMap((entry) => expected(3000 + entry * 10, entry <= 20 ? 2 : entry <= 24 ? 4 : 1));
+      const fixtureCounts = [
+        await tx.select({ id: s.usuarios.id }).from(s.usuarios).where(inArray(s.usuarios.id, expected(100, 7))),
+        await tx.select({ id: s.entidades_tradicionalistas.id }).from(s.entidades_tradicionalistas).where(inArray(s.entidades_tradicionalistas.id, expected(200, 6))),
+        await tx.select({ id: s.competidores.id }).from(s.competidores).where(inArray(s.competidores.id, expected(300, 30))),
+        await tx.select({ id: s.rodeios.id }).from(s.rodeios).where(inArray(s.rodeios.id, [rodeio, draft])),
+        await tx.select({ id: s.canchas.id }).from(s.canchas).where(inArray(s.canchas.id, [c1, vp])),
+        await tx.select({ id: s.modalidades.id }).from(s.modalidades).where(inArray(s.modalidades.id, [dupla, duelo, quarteto, vaca, individual])),
+        await tx.select({ id: s.categorias.id }).from(s.categorias).where(eq(s.categorias.id, catVaca)),
+        await tx.select({ id: s.inscricoes.id }).from(s.inscricoes).where(inArray(s.inscricoes.id, expected(1001, 38))),
+        await tx.select({ id: s.inscricao_membros.id }).from(s.inscricao_membros).where(inArray(s.inscricao_membros.id, memberIds)),
+        await tx.select({ id: s.pre_inscricoes_fila.id }).from(s.pre_inscricoes_fila).where(inArray(s.pre_inscricoes_fila.id, expected(7000, 3))),
+        await tx.select({ id: s.patrocinadores_midia.id }).from(s.patrocinadores_midia).where(inArray(s.patrocinadores_midia.id, expected(8000, 4))),
+        await tx.select({ id: s.preflight_checklists.id }).from(s.preflight_checklists).where(eq(s.preflight_checklists.id, id(6))),
+      ];
+      const counts = [7, 6, 30, 2, 2, 5, 1, 38, 70, 3, 4, 1];
+      if (fixtureCounts.some((rows, i) => rows.length !== counts[i])) throw new Error("Seed incompleto ou alterado: restaure a fixture em um banco descartável novo; nenhuma correção automática foi aplicada.");
+      console.log("Seed já aplicado; registros de demonstração conferidos e dados existentes preservados.");
+      return;
+    }
     const present = await tx.select({ id: s.tenants.id }).from(s.tenants).limit(1);
     if (present.length) throw new Error("Seed recusado: banco não vazio.");
     await tx.insert(s.tenants).values({ id: tenant, nome_entidade: "CTG Sentinela das Missões", slug: "ctg-sentinela-das-missoes", cidade: "Santo Ângelo", uf: "RS", regiao_tradicionalista: "3ª RT", ...timestamps });

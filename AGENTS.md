@@ -32,3 +32,8 @@ Somente estrutura, schema, migration, cliente, contratos, seed e infraestrutura 
 - A volta ativa de uma cancha deve ser da própria cancha e do próprio rodeio; crédito de chuva só referencia rodeio do tenant e inscrição com o titular do crédito. Resgate de pré-fila referencia inscrição do mesmo tenant, rodeio, modalidade e categoria.
 - Integrante com julgamento não pode ser removido, substituído ou transferido. A cadeia de supersessão só pode conectar versões da mesma tentativa, sem auto-referência nem ciclos; vínculos registrados são imutáveis. A correção legítima deve, na mesma transação, inativar a versão antiga, inserir a nova e estabelecer o vínculo auditado.
 - `validation/prepare-baseline.sh <pasta-nova>` gera um candidato com Drizzle Kit real, compara a estrutura SQLite, preserva os triggers e roda a suíte independente. Não modifica a migration existente nem fabrica snapshots. O candidato requer validação LibSQL antes de adoção. O workflow `.github/workflows/etapa-1.yml` executa gates e publica evidências, sem deploy.
+
+### Revisão 4 — consumo único e resgate único
+- Crédito já utilizado não pode voltar a ficar disponível, mudar valor ou ser removido/substituído. Eventuais estornos futuros exigem operação explícita com rastreabilidade; não reativar o registro consumido.
+- Pré-fila RESGATADA exige inscrição vinculada e vice-versa; não reabrir, substituir ou excluir o resgate concluído. Cancelamento antes do resgate permanece permitido.
+- Seed repetido verifica a presença das identidades das fixtures, incluindo integrantes. Se parcial, falhar sem alterar o banco; não recriar dados silenciosamente.

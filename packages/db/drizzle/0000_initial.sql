@@ -686,3 +686,23 @@ CREATE TRIGGER trg_membros_julgados_no_replace BEFORE INSERT ON inscricao_membro
 CREATE TRIGGER trg_membros_julgados_no_update_replace BEFORE UPDATE ON inscricao_membros WHEN EXISTS (SELECT 1 FROM inscricao_membros im JOIN julgamentos j ON j.inscricao_id=im.inscricao_id AND j.competidor_id=im.competidor_id WHERE im.id<>OLD.id AND (im.id=NEW.id OR (im.inscricao_id=NEW.inscricao_id AND im.competidor_id=NEW.competidor_id))) BEGIN SELECT RAISE(ABORT, 'Integrante com julgamento nao pode ser substituido'); END;
 --> statement-breakpoint
 CREATE TRIGGER trg_julgamentos_supersessao_immutable BEFORE UPDATE ON julgamentos WHEN OLD.superseded_by IS NOT NULL AND NEW.superseded_by IS NOT OLD.superseded_by BEGIN SELECT RAISE(ABORT, 'Vinculo de supersessao ja registrado'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_credito_consumido_imutavel BEFORE UPDATE ON creditos_competidores WHEN OLD.utilizado=1 AND (NEW.id IS NOT OLD.id OR NEW.tenant_id IS NOT OLD.tenant_id OR NEW.competidor_id IS NOT OLD.competidor_id OR NEW.rodeio_origem_id IS NOT OLD.rodeio_origem_id OR NEW.valor_centavos IS NOT OLD.valor_centavos OR NEW.utilizado IS NOT OLD.utilizado OR NEW.utilizado_inscricao_id IS NOT OLD.utilizado_inscricao_id OR NEW.motivo IS NOT OLD.motivo OR NEW.created_at IS NOT OLD.created_at) BEGIN SELECT RAISE(ABORT, 'Credito consumido: alteracao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_credito_consumido_no_delete BEFORE DELETE ON creditos_competidores WHEN OLD.utilizado=1 BEGIN SELECT RAISE(ABORT, 'Credito consumido: exclusao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_credito_consumido_no_replace BEFORE INSERT ON creditos_competidores WHEN EXISTS (SELECT 1 FROM creditos_competidores c WHERE c.id=NEW.id AND c.utilizado=1) BEGIN SELECT RAISE(ABORT, 'Credito consumido: substituicao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_credito_consumido_no_update_replace BEFORE UPDATE ON creditos_competidores WHEN EXISTS (SELECT 1 FROM creditos_competidores c WHERE c.id=NEW.id AND c.id<>OLD.id AND c.utilizado=1) BEGIN SELECT RAISE(ABORT, 'Credito consumido: substituicao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_prefila_resgate_consistencia_insert BEFORE INSERT ON pre_inscricoes_fila WHEN (NEW.status='RESGATADA') <> (NEW.inscricao_gerada_id IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'Status e inscricao de resgate inconsistentes'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_prefila_resgate_consistencia_update BEFORE UPDATE ON pre_inscricoes_fila WHEN (NEW.status='RESGATADA') <> (NEW.inscricao_gerada_id IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'Status e inscricao de resgate inconsistentes'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_prefila_resgatada_imutavel BEFORE UPDATE ON pre_inscricoes_fila WHEN OLD.status='RESGATADA' AND (NEW.status IS NOT OLD.status OR NEW.inscricao_gerada_id IS NOT OLD.inscricao_gerada_id OR NEW.codigo_curto IS NOT OLD.codigo_curto OR NEW.categoria_id IS NOT OLD.categoria_id OR NEW.payload_membros_json IS NOT OLD.payload_membros_json OR NEW.expira_em IS NOT OLD.expira_em OR NEW.created_at IS NOT OLD.created_at) BEGIN SELECT RAISE(ABORT, 'Pre-fila resgatada: alteracao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_prefila_resgatada_no_delete BEFORE DELETE ON pre_inscricoes_fila WHEN OLD.status='RESGATADA' BEGIN SELECT RAISE(ABORT, 'Pre-fila resgatada: exclusao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_prefila_resgatada_no_replace BEFORE INSERT ON pre_inscricoes_fila WHEN EXISTS (SELECT 1 FROM pre_inscricoes_fila p WHERE p.status='RESGATADA' AND (p.id=NEW.id OR (p.rodeio_id=NEW.rodeio_id AND p.codigo_curto=NEW.codigo_curto))) BEGIN SELECT RAISE(ABORT, 'Pre-fila resgatada: substituicao proibida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_prefila_resgatada_no_update_replace BEFORE UPDATE ON pre_inscricoes_fila WHEN EXISTS (SELECT 1 FROM pre_inscricoes_fila p WHERE p.id<>OLD.id AND p.status='RESGATADA' AND (p.id=NEW.id OR (p.rodeio_id=NEW.rodeio_id AND p.codigo_curto=NEW.codigo_curto))) BEGIN SELECT RAISE(ABORT, 'Pre-fila resgatada: substituicao proibida'); END;

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,27 @@ describe("Migração e seed reais", () => {
         expect((await client.execute("PRAGMA foreign_key_check")).rows).toHaveLength(0);
         await expect(client.execute("DELETE FROM inscricoes")).rejects.toThrow();
       } finally { client.close(); }
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  }, 120_000);
+  it("recusa uma fixture parcial sem apagar nem completar silenciosamente o banco", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "campeira-partial-"));
+    const url = `file:${join(directory, "test.db")}`;
+    const env = { ...process.env, NODE_ENV: "test", DATABASE_URL: url };
+    try {
+      execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], { env });
+      const { client } = await openDatabase({ url });
+      try {
+        const now = new Date().toISOString();
+        await client.execute({ sql: "INSERT INTO tenants (id,nome_entidade,slug,cidade,uf,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", args: ["018f7f11-0000-7000-8000-000000000001", "Fixture parcial", "fixture-parcial", "Santo Ângelo", "RS", now, now] });
+      } finally { client.close(); }
+      const run = spawnSync(process.execPath, ["--import", "tsx", "src/seed.ts"], { env, encoding: "utf8" });
+      expect(run.status).not.toBe(0);
+      expect(run.stderr).toContain("Seed incompleto ou alterado");
+      const { client: verify } = await openDatabase({ url });
+      try {
+        expect(Number((await verify.execute("SELECT count(*) FROM tenants")).rows[0]?.[0])).toBe(1);
+        expect(Number((await verify.execute("SELECT count(*) FROM rodeios")).rows[0]?.[0])).toBe(0);
+      } finally { verify.close(); }
     } finally { await rm(directory, { recursive: true, force: true }); }
   }, 120_000);
 });

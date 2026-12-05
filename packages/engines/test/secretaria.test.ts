@@ -1,0 +1,58 @@
+import { expect, it } from "vitest";
+import {
+  calculateAgeOnDate, generateRestSafeOrder, insertIntoLiveQueue, sanitizePublicCompetidor, validarLgpdMenor,
+} from "../src/index.js";
+import type { EntradaOrdem, PosicaoOrdem } from "../src/index.js";
+
+const equipe = (id: string, competidor_id = id, chave_cavalo_compartilhado?: string): EntradaOrdem => ({
+  id, membros: [{ competidor_id, chave_cavalo_compartilhado }],
+});
+
+it("sorteia de forma determinística com descanso entre pai e filho no mesmo cavalo", () => {
+  const entradas = [equipe("pai", "p", "cavalo"), equipe("filho", "f", "cavalo"), equipe("x"), equipe("y"), equipe("z")];
+  const ordem = generateRestSafeOrder(entradas, 2, 2026);
+  expect(generateRestSafeOrder(entradas, 2, 2026)).toEqual(ordem);
+  expect(Math.abs(ordem.findIndex(({ id }) => id === "pai") - ordem.findIndex(({ id }) => id === "filho"))).toBeGreaterThan(2);
+});
+
+it("encaixa inscrição de porteira aberta após a brete e as próximas três chamadas", () => {
+  const fila: PosicaoOrdem<EntradaOrdem>[] = [
+    { entrada: equipe("a"), status: "CONCLUIDO" },
+    { entrada: equipe("b"), status: "NA_BRETE" },
+    ...["c", "d", "e", "f", "g"].map((id): PosicaoOrdem<EntradaOrdem> => ({ entrada: equipe(id), status: "AGUARDANDO" })),
+  ];
+  const resultado = insertIntoLiveQueue(fila, equipe("nova", "e"), 2);
+  expect(resultado?.fila.map(({ entrada }) => entrada.id)).toEqual(["a", "b", "c", "d", "e", "f", "g", "nova"]);
+  expect(resultado?.fila.slice(0, 5)).toEqual(fila.slice(0, 5));
+});
+
+it("exige consentimento na data da prova e não presume idade no cadastro simplificado", () => {
+  const entrada = {
+    dataInicioRodeio: "2026-12-05", categoriaExigeNascimento: true, categoriaExigeResponsavel: false,
+    permiteTurboSimplificado: true, dataNascimento: "2008-12-06",
+  };
+  expect(calculateAgeOnDate(entrada.dataNascimento, entrada.dataInicioRodeio)).toBe(17);
+  expect(validarLgpdMenor(entrada).valido).toBe(false);
+  expect(validarLgpdMenor({
+    ...entrada,
+    consentimento: {
+      responsavel_legal_nome: "Responsável de teste",
+      responsavel_legal_cpf: "52998224725",
+      consentimento_lgpd_em: "2026-12-01T12:00:00.000Z",
+      consentimento_lgpd_versao: "1",
+    },
+  })).toEqual({ valido: true, idade: 17 });
+  expect(validarLgpdMenor({ ...entrada, dataNascimento: null, categoriaExigeNascimento: false })).toEqual({ valido: true, idade: null });
+  expect(validarLgpdMenor({ ...entrada, dataNascimento: null }).valido).toBe(false);
+});
+
+it("mascara nome de menor e limita o DTO público a campos permitidos", () => {
+  const competidor = {
+    id: "018f7f11-0000-7000-8000-000000000001", nome: "João Pedro da Silva", apelido_cancha: null,
+    isMenor: true, mascarar_nome_publico: 1 as const, entidadeNome: "CTG de Teste", cidadeUf: "Santo Ângelo/RS",
+    cpf: "52998224725", telefone_whatsapp: "00000000000",
+  };
+  expect(sanitizePublicCompetidor(competidor)).toEqual({
+    id: competidor.id, nomeExibicao: "João P. D. S.", entidadeNome: competidor.entidadeNome, cidadeUf: competidor.cidadeUf,
+  });
+});

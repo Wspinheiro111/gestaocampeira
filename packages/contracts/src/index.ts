@@ -131,6 +131,40 @@ export function calculateAgeOnDate(nascimento: string, dataCivil: string): numbe
   return years - (date.slice(5) < birth.slice(5) ? 1 : 0);
 }
 
+export function validarLgpdMenor(input: {
+  dataNascimento: string | null;
+  dataInicioRodeio: string;
+  consentimento?: unknown;
+  categoriaExigeNascimento: boolean;
+  categoriaExigeResponsavel: boolean;
+  permiteTurboSimplificado: boolean;
+}) {
+  const dataRodeio = dateCivilSchema.safeParse(input.dataInicioRodeio);
+  if (!dataRodeio.success) {
+    return { valido: false, campo: "data_inicio", motivo: "Data de início do rodeio inválida." } as const;
+  }
+
+  if (input.dataNascimento === null) {
+    if (input.permiteTurboSimplificado && !input.categoriaExigeNascimento && !input.categoriaExigeResponsavel) {
+      return { valido: true, idade: null } as const;
+    }
+    return { valido: false, campo: "data_nascimento", motivo: "Informe a data de nascimento." } as const;
+  }
+
+  const nascimento = dateCivilSchema.safeParse(input.dataNascimento);
+  if (!nascimento.success) {
+    return { valido: false, campo: "data_nascimento", motivo: "Data de nascimento inválida para o rodeio." } as const;
+  }
+  if (nascimento.data > dataRodeio.data) {
+    return { valido: false, campo: "data_nascimento", motivo: "Nascimento posterior ao rodeio." } as const;
+  }
+  const idade = calculateAgeOnDate(nascimento.data, dataRodeio.data);
+  if ((idade < 18 || input.categoriaExigeResponsavel) && !consentimentoLgpdSchema.safeParse(input.consentimento).success) {
+    return { valido: false, campo: "consentimento", motivo: "Informe CPF válido e aceite datado do responsável legal." } as const;
+  }
+  return { valido: true, idade } as const;
+}
+
 // Context is server-owned; never accept the event date or age requirement from an untrusted request.
 export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdade: boolean; exigeResponsavel: boolean; tamanhoEquipe: number; permiteTurboSimplificado: boolean }) {
   const date = dateCivilSchema.parse(context.dataInicio);
@@ -141,13 +175,15 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
       const add = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, path], message });
       if (cpfs.has(member.cpf)) add("cpf", "Competidor duplicado na equipe.");
       cpfs.add(member.cpf);
-      if (!member.data_nascimento) {
-        if (context.exigeIdade || context.exigeResponsavel || !context.permiteTurboSimplificado) add("data_nascimento", "Informe a data de nascimento.");
-        continue;
-      }
-      if (member.data_nascimento > date) { add("data_nascimento", "Nascimento posterior ao rodeio."); continue; }
-      const age = calculateAgeOnDate(member.data_nascimento, date);
-      if ((age < 18 || context.exigeResponsavel) && !member.consentimento) add("consentimento", "Menor de idade exige consentimento do responsável legal.");
+      const lgpd = validarLgpdMenor({
+        dataNascimento: member.data_nascimento ?? null,
+        dataInicioRodeio: date,
+        consentimento: member.consentimento,
+        categoriaExigeNascimento: context.exigeIdade,
+        categoriaExigeResponsavel: context.exigeResponsavel,
+        permiteTurboSimplificado: context.permiteTurboSimplificado,
+      });
+      if (!lgpd.valido) add(lgpd.campo, lgpd.motivo);
     }
   });
 }

@@ -16,6 +16,23 @@ describe("Contratos da Etapa 1", () => {
     expect(schema.safeParse([{ ...member, data_nascimento: "2008-12-14" }]).success).toBe(true);
     expect(schema.safeParse([{ ...member, consentimento: { responsavel_legal_nome: "Responsável de teste", responsavel_legal_cpf: "11144477735", consentimento_lgpd_em: "2026-12-04T00:00:00.000Z", consentimento_lgpd_versao: "1" } }]).success).toBe(true);
   });
+  it("restringe o cadastro sem nascimento ao turbo fora de categorias etárias ou com responsável obrigatório", () => {
+    const contexto = {
+      dataInicio: "2026-12-14",
+      exigeIdade: false,
+      exigeResponsavel: false,
+      tamanhoEquipe: 1,
+      permiteTurboSimplificado: true,
+    };
+    const pessoa = { nome: "Pessoa de teste", cpf: "52998224725" };
+    expect(membrosParaRodeioSchema(contexto).safeParse([pessoa]).success).toBe(true);
+    for (const restricao of [{ exigeIdade: true }, { exigeResponsavel: true }, { permiteTurboSimplificado: false }]) {
+      const resultado = membrosParaRodeioSchema({ ...contexto, ...restricao }).safeParse([pessoa]);
+      expect(resultado.error?.issues).toMatchObject([{ path: [0, "data_nascimento"] }]);
+    }
+    const menor = { ...pessoa, data_nascimento: "2008-12-15" };
+    expect(membrosParaRodeioSchema(contexto).safeParse([menor]).error?.issues).toMatchObject([{ path: [0, "consentimento"] }]);
+  });
   it("só permite campos públicos por allowlist e mascara nome", () => {
     const input = { id, nome: "Pedro Henrique Silva", apelido_cancha: null, isMenor: true, mascarar_nome_publico: 1 as const, entidadeNome: "CTG", cidadeUf: "Santo Ângelo/RS", cpf: "52998224725", responsavel_legal_cpf: "11144477735", telefone_whatsapp: "000", email: "demo@example.invalid", data_nascimento: "2016-01-01" };
     expect(sanitizePublicCompetidor(input)).toEqual({ id, nomeExibicao: "Pedro H. S.", entidadeNome: "CTG", cidadeUf: "Santo Ângelo/RS" });

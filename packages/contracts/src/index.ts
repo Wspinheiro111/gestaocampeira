@@ -46,7 +46,7 @@ export const tiroDeLacoConfigSchema = z.object({
   eliminacao_direta: z.object({ min_armadas_por_volta_para_seguir: positiveCount, volta_corte_recompra: count }).strict().optional(),
   desempate: z.enum(["MATA_MATA_MORTE_SUBITA", "REDUCAO_RAIA"]),
   permite_acordo_racha: z.boolean(),
-  premiacao: z.object({ tipo: z.enum(["VALOR_FIXO", "PERCENTUAL_ARRECADADO"]), percentual_pote: percent.optional(), valores_fixos_centavos: z.record(centavosSchema).optional(), distribuicao_percentual: z.record(percent).optional() }).strict(),
+  premiacao: z.object({ tipo: z.enum(["VALOR_FIXO", "PERCENTUAL_ARRECADADO"]), percentual_pote: percent.optional(), valores_fixos_centavos: z.record(z.string(), centavosSchema).optional(), distribuicao_percentual: z.record(z.string(), percent).optional() }).strict(),
 }).strict().superRefine((v, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
   if (v.modo_avaliacao === "ELIMINACAO_DIRETA" && !v.eliminacao_direta) issue(["eliminacao_direta"], "Configure a eliminação direta.");
@@ -71,13 +71,13 @@ export const canchaEventTypeSchema = z.enum([
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
 export type JsonValue = null | string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
-export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([z.null(), z.string(), z.number().finite(), z.boolean(), z.array(jsonValueSchema), z.record(jsonValueSchema)]));
+export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([z.null(), z.string(), z.number().finite(), z.boolean(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]));
 function hasCredential(value: JsonValue): boolean {
   if (value === null || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(hasCredential);
   return Object.entries(value).some(([key, child]) => /^(pin|pin_cancha_hash|password|password_hash|senha|jwt_secret|hub_sync_token)$/i.test(key) || hasCredential(child));
 }
-const eventPayloadSchema = z.record(jsonValueSchema).refine((value) => !hasCredential(value), "Credenciais não podem integrar o stream de eventos.");
+const eventPayloadSchema = z.record(z.string(), jsonValueSchema).refine((value) => !hasCredential(value), "Credenciais não podem integrar o stream de eventos.");
 export const canchaEventEnvelopeSchema = mutationSchema.extend({
   seq: positiveCount.optional(), device_id: z.string().min(1).max(200), tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema, cancha_id: uuidV7Schema.optional(), event_type: canchaEventTypeSchema, actor_user_id: uuidV7Schema, occurred_at: utcTimestampSchema, payload: eventPayloadSchema,
 }).strict();

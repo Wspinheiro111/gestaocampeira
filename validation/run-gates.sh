@@ -11,7 +11,7 @@ run() {
   printf '\n$'; printf ' %q' "$@"; printf '\n'
   "$@"
 }
-run pnpm install
+run pnpm install --frozen-lockfile
 run pnpm --filter @gestao-campeira/db db:migrate
 run pnpm --filter @gestao-campeira/db db:seed
 # Repeat both commands against the same database to check replay safety.

@@ -15,6 +15,27 @@ it("sorteia de forma determinística com descanso entre pai e filho no mesmo cav
   expect(Math.abs(ordem.findIndex(({ id }) => id === "pai") - ordem.findIndex(({ id }) => id === "filho"))).toBeGreaterThan(2);
 });
 
+it("refaz os desempates quando o primeiro sorteio trava apesar de existir uma fila válida", () => {
+  const entradas = [
+    equipe("A", "c8"),
+    { id: "B", membros: [{ competidor_id: "c8" }, { competidor_id: "c5" }] },
+    equipe("C", "c7"),
+    equipe("D", "c7"),
+    { id: "E", membros: [{ competidor_id: "c1" }, { competidor_id: "c7" }] },
+    { id: "F", membros: [{ competidor_id: "c5" }, { competidor_id: "c4" }] },
+    equipe("G", "c2"),
+  ];
+  const fila = generateRestSafeOrder(entradas, 2, 1);
+  expect(fila).toEqual(generateRestSafeOrder(entradas, 2, 1));
+  expect(fila.map(({ id }) => id).sort()).toEqual(entradas.map(({ id }) => id));
+  for (const [posicao, entrada] of fila.entries()) {
+    const vizinhas = fila.slice(posicao + 1, posicao + 3);
+    const competidoresVizinhos = vizinhas.flatMap(({ membros }) => membros.map(({ competidor_id }) => competidor_id));
+    for (const { competidor_id } of entrada.membros) expect(competidoresVizinhos).not.toContain(competidor_id);
+  }
+  expect(() => generateRestSafeOrder([equipe("A", "c8"), equipe("B", "c8")], 2, 1)).toThrow(/descanso configurado/);
+});
+
 it("encaixa inscrição de porteira aberta após a brete e as próximas três chamadas", () => {
   const fila: PosicaoOrdem<EntradaOrdem>[] = [
     { entrada: equipe("a"), status: "CONCLUIDO" },

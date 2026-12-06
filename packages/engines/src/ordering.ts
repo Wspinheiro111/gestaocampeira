@@ -37,8 +37,20 @@ export function generateRestSafeOrder<T extends EntradaOrdem>(entries: readonly 
   if (!Number.isSafeInteger(seed)) throw new RangeError("Semente de sorteio inválida.");
   if (new Set(entries.map((entrada) => entrada.id)).size !== entries.length) throw new RangeError("Inscrição repetida no sorteio.");
 
+  const inscricoes = entries.map((entrada) => ({ entrada, chaves: chavesDescanso(entrada) }));
+  // Diversifica os desempates quando a escolha gulosa trava. Limita o trabalho síncrono no Hub.
+  for (let tentativa = 0; tentativa < 16; tentativa++) {
+    const ordem = sortearOrdem(inscricoes, minRestGap, ((seed | 0) + tentativa) | 0);
+    if (ordem) return ordem;
+  }
+  throw new RangeError("O sorteio não encontrou ordem que respeite o descanso configurado.");
+}
+
+function sortearOrdem<T>(
+  inscricoes: readonly { entrada: T; chaves: Set<string> }[], minRestGap: number, seed: number,
+): T[] | null {
   const random = mulberry32(seed);
-  const candidatas = entries.map((entrada) => ({ entrada, chaves: chavesDescanso(entrada) }));
+  const candidatas = inscricoes.slice();
   for (let i = candidatas.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     const primeiro = candidatas[i];
@@ -51,26 +63,29 @@ export function generateRestSafeOrder<T extends EntradaOrdem>(entries: readonly 
 
   const ordem: T[] = [];
   const ultimo = new Map<string, number>();
+  const restantes = new Map<string, number>();
+  for (const candidata of candidatas) {
+    for (const chave of candidata.chaves) restantes.set(chave, (restantes.get(chave) ?? 0) + 1);
+  }
   while (candidatas.length) {
     const posicao = ordem.length;
-    const base = new Map<string, number>();
-    for (const candidata of candidatas) {
-      for (const chave of candidata.chaves) base.set(chave, (base.get(chave) ?? 0) + 1);
-    }
     let melhorIndice = -1;
     let melhorPrioridade = -1;
     for (const [indice, candidata] of candidatas.entries()) {
       if ([...candidata.chaves].some((chave) => posicao - (ultimo.get(chave) ?? -Infinity) <= minRestGap)) continue;
-      const prioridade = [...candidata.chaves].reduce((total, chave) => total + (base.get(chave) ?? 0), 0);
+      const prioridade = [...candidata.chaves].reduce((total, chave) => total + (restantes.get(chave) ?? 0), 0);
       if (prioridade > melhorPrioridade) {
         melhorIndice = indice;
         melhorPrioridade = prioridade;
       }
     }
-    if (melhorIndice < 0) throw new RangeError("O sorteio não encontrou ordem que respeite o descanso configurado.");
+    if (melhorIndice < 0) return null;
     const [selecionada] = candidatas.splice(melhorIndice, 1);
     if (!selecionada) throw new Error("Inscrição do sorteio não encontrada.");
-    for (const chave of selecionada.chaves) ultimo.set(chave, posicao);
+    for (const chave of selecionada.chaves) {
+      ultimo.set(chave, posicao);
+      restantes.set(chave, (restantes.get(chave) ?? 1) - 1);
+    }
     ordem.push(selecionada.entrada);
   }
   return ordem;

@@ -6,11 +6,17 @@
   "devDependencies": {
     "@gestao-campeira/thermal": "workspace:*",
     "@types/node": "22.15.30",
+    "tsx": "4.19.4",
     "typescript": "5.8.3",
     "vitest": "4.1.12"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@gestao-campeira/api": "workspace:*",
+    "zod": "4.6.6"
   }
 }

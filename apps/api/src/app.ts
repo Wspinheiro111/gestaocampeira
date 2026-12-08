@@ -7,7 +7,7 @@ import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
-import { registrarPreFila } from "./prefila/rotas.js";
+import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
 const configSchema = z.object({
   databaseUrl: z.string().min(1),
@@ -18,11 +18,16 @@ const configSchema = z.object({
     return ["http:", "https:"].includes(url.protocol) && value === url.origin;
   }),
   log: z.boolean().optional(),
+  servico: z.enum(["NUVEM", "HUB"]).default("NUVEM"),
 });
 export type ConfiguracaoApi = z.input<typeof configSchema>;
 
 export async function criarApi(entrada: ConfiguracaoApi) {
   const configuracao = configSchema.parse(entrada);
+  if (configuracao.servico === "HUB" && !configuracao.databaseUrl.startsWith("file:")) {
+    throw new Error("O Hub exige um banco LibSQL em arquivo local.");
+  }
+  const audiencia = configuracao.servico === "NUVEM" ? "campeira-cloud" : "campeira-hub";
   const api = Fastify({
     logger: configuracao.log ?? false,
     logController: new LogController({ disableRequestLogging: true }),
@@ -36,8 +41,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     await api.register(cors, { origin: configuracao.webOrigin });
     await api.register(jwt, {
       secret: configuracao.jwtSecret,
-      sign: { algorithm: "HS256", iss: "gestaocampeira", aud: "campeira-cloud", expiresIn: "8h" },
-      verify: { algorithms: ["HS256"], allowedIss: "gestaocampeira", allowedAud: "campeira-cloud" },
+      sign: { algorithm: "HS256", iss: "gestaocampeira", aud: audiencia, expiresIn: "8h" },
+      verify: { algorithms: ["HS256"], allowedIss: "gestaocampeira", allowedAud: audiencia },
     });
     await api.register(rateLimit, { global: false, errorResponseBuilder: () => ({
       statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
@@ -52,7 +57,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       return reply.code(500).send({ erro: "Falha ao processar a requisição." });
     });
     registrarAutenticacao(api, db);
-    registrarPreFila(api, db);
+    registrarConsultaPreFila(api, db);
+    if (configuracao.servico === "NUVEM") registrarPreFilaPublica(api, db);
 
     api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {
       const params = z.object({ id: uuidV7Schema }).safeParse(request.params);

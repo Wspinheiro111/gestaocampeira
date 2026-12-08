@@ -25,5 +25,6 @@
     "start": "tsx src/server.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
-  }
+  },
+  "exports": "./src/app.ts"
 }

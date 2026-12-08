@@ -16,7 +16,7 @@ function novoCodigo(): string {
   return Array.from({ length: 4 }, () => alfabeto.charAt(randomInt(alfabeto.length))).join("");
 }
 
-export function registrarPreFila(api: FastifyInstance, banco: Banco): void {
+export function registrarConsultaPreFila(api: FastifyInstance, banco: Banco): void {
   api.get("/api/v1/rodeios/:id/pre-fila/:codigoCurto", {
     config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
   }, async (request, reply) => {
@@ -36,7 +36,9 @@ export function registrarPreFila(api: FastifyInstance, banco: Banco): void {
     reply.header("cache-control", "no-store");
     return { ...dados, membros: z.array(membroInscricaoSchema).parse(JSON.parse(payload)) };
   });
+}
 
+export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): void {
   api.post("/api/v1/publico/rodeios/:slug/pre-fila", {
     config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
   }, async (request, reply) => {

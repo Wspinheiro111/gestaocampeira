@@ -51,6 +51,10 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     const replay = await enviar(comConsentimento);
     expect(replay.status).toBe(201);
     expect(await replay.json()).toEqual(corpo);
+    const reorganizado = { membros: [{ consentimento: membro.consentimento, data_nascimento: membro.data_nascimento, cpf: membro.cpf, nome: membro.nome }], termo_aceite_versao: "1", categoria_id: pedido.categoria_id, modalidade_id: pedido.modalidade_id, client_mutation_id: id };
+    const replayReorganizado = await enviar(reorganizado);
+    expect(replayReorganizado.status).toBe(201);
+    expect(await replayReorganizado.json()).toEqual(corpo);
     expect((await enviar({ ...comConsentimento, membros: [{ ...membro, nome: "Nome alterado" }] })).status).toBe(409);
     const rodeioId = "018f7f11-0000-7000-8000-000000000002";
     const consulta = `${base}/api/v1/rodeios/${rodeioId}/pre-fila/${corpo.codigo_curto}`;

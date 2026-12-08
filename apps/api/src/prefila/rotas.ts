@@ -12,6 +12,15 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const resultadoSchema = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: z.iso.datetime() });
 
+function jsonCanonico(valor: unknown): string {
+  if (Array.isArray(valor)) return `[${valor.map(jsonCanonico).join(",")}]`;
+  if (valor !== null && typeof valor === "object") {
+    const entradas = Object.entries(valor).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b));
+    return `{${entradas.map(([chave, item]) => `${JSON.stringify(chave)}:${jsonCanonico(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(valor);
+}
+
 function novoCodigo(): string {
   return Array.from({ length: 4 }, () => alfabeto.charAt(randomInt(alfabeto.length))).join("");
 }
@@ -53,7 +62,7 @@ export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): voi
         .where(and(eq(rodeios.slug, params.data.slug), eq(tenants.ativo, 1)));
       if (!rodeio || rodeio.status === "RASCUNHO") return { status: 404, erro: "Rodeio não encontrado." } as const;
 
-      const hash = createHash("sha256").update(JSON.stringify(["pre-fila", rodeio.id, entrada.data])).digest("hex");
+      const hash = createHash("sha256").update(jsonCanonico(["pre-fila", rodeio.id, entrada.data])).digest("hex");
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
       if (recibo) {
         if (recibo.tenant_id !== rodeio.tenantId || recibo.request_hash !== hash) {

@@ -1,0 +1,73 @@
+import cors from "@fastify/cors";
+import jwt from "@fastify/jwt";
+import rateLimit from "@fastify/rate-limit";
+import { and, eq } from "drizzle-orm";
+import Fastify, { LogController } from "fastify";
+import { z } from "zod";
+import { uuidV7Schema } from "@gestao-campeira/contracts";
+import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
+import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { registrarPreFila } from "./prefila/rotas.js";
+
+const configSchema = z.object({
+  databaseUrl: z.string().min(1),
+  databaseAuthToken: z.string().optional(),
+  jwtSecret: z.string().min(32),
+  webOrigin: z.url().refine((value) => {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && value === url.origin;
+  }),
+  log: z.boolean().optional(),
+});
+export type ConfiguracaoApi = z.input<typeof configSchema>;
+
+export async function criarApi(entrada: ConfiguracaoApi) {
+  const configuracao = configSchema.parse(entrada);
+  const api = Fastify({
+    logger: configuracao.log ?? false,
+    logController: new LogController({ disableRequestLogging: true }),
+    bodyLimit: 128 * 1024,
+  });
+  const { client, db } = await openDatabase({
+    url: configuracao.databaseUrl, authToken: configuracao.databaseAuthToken,
+  });
+  api.addHook("onClose", () => client.close());
+  try {
+    await api.register(cors, { origin: configuracao.webOrigin });
+    await api.register(jwt, {
+      secret: configuracao.jwtSecret,
+      sign: { algorithm: "HS256", iss: "gestaocampeira", aud: "campeira-cloud", expiresIn: "8h" },
+      verify: { algorithms: ["HS256"], allowedIss: "gestaocampeira", allowedAud: "campeira-cloud" },
+    });
+    await api.register(rateLimit, { global: false, errorResponseBuilder: () => ({
+      statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
+    }) });
+    api.setErrorHandler((erro, request, reply) => {
+      if (erro instanceof ErroDeSessao) return reply.code(erro.statusCode).send({ erro: erro.message });
+      if (typeof erro === "object" && erro !== null && "statusCode" in erro && typeof erro.statusCode === "number"
+          && erro.statusCode >= 400 && erro.statusCode < 500) {
+        return reply.code(erro.statusCode).send({ erro: erro.statusCode === 429 ? "Muitas tentativas. Aguarde um minuto." : "Requisição inválida." });
+      }
+      request.log.error({ id: request.id }, "Falha ao processar requisição");
+      return reply.code(500).send({ erro: "Falha ao processar a requisição." });
+    });
+    registrarAutenticacao(api, db);
+    registrarPreFila(api, db);
+
+    api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {
+      const params = z.object({ id: uuidV7Schema }).safeParse(request.params);
+      if (!params.success) return reply.code(422).send({ erro: "Rodeio inválido." });
+      const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
+      reply.header("cache-control", "no-store");
+      const [checklist] = await db.select().from(preflight_checklists)
+        .where(and(eq(preflight_checklists.rodeio_id, params.data.id), eq(preflight_checklists.tenant_id, sessao.tenantId)));
+      return { aprovado: checklist?.aprovado === 1, checklist: checklist ?? null };
+    });
+
+    await api.ready();
+    return api;
+  } catch (erro) {
+    await api.close();
+    throw erro;
+  }
+}

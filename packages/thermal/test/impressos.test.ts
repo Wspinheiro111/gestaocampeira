@@ -1,0 +1,67 @@
+import { Buffer } from "node:buffer";
+import { describe, expect, it } from "vitest";
+import { imprimirCaixa, imprimirInscricao, imprimirPremiacao, imprimirPreVoo } from "../src/index.js";
+import type { PerfilBobina } from "../src/index.js";
+
+const rodeio = { entidade: "CTG do Laço", evento: "Rodeio da Semana" };
+const data = "2026-12-08T15:00:00.000Z";
+const perfis: PerfilBobina[] = [
+  { larguraMm: 58, codificacao: "cp850" }, { larguraMm: 58, codificacao: "cp860" },
+  { larguraMm: 80, codificacao: "cp850" }, { larguraMm: 80, codificacao: "cp860" },
+];
+const contem = (saida: Uint8Array, esperado: string | number[]) => Buffer.from(saida).includes(Buffer.from(esperado));
+
+describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
+  it("gera comprovante com código em tamanho duplo, acentos e QR Code no protocolo ESC/POS", () => {
+    const impressao = imprimirInscricao(perfil, {
+      ...rodeio, codigo: "SEC-0042", modalidade: "Laço Dupla", integrantes: ["João da Silva", "Pedro Souza"],
+      posicao: 12, valorCentavos: 27050, pagamento: "PIX", origemPortal: "https://rodeio.example", slug: "rodeio-da-semana", turbo: true,
+    });
+    expect([...impressao.slice(0, 2)]).toEqual([27, 64]);
+    expect(contem(impressao, [27, 116, perfil.codificacao === "cp850" ? 2 : 3])).toBe(true);
+    expect(contem(impressao, [29, 33, 17])).toBe(true);
+    expect(contem(impressao, "SEC-0042")).toBe(true);
+    expect(contem(impressao, [76, 97, 135, 111])).toBe(true);
+    expect(contem(impressao, "Pedro Souza")).toBe(true);
+    expect(contem(impressao, "R$ 270,50")).toBe(true);
+    expect(contem(impressao, "Pagamento: PIX")).toBe(true);
+    expect(contem(impressao, [29, 40, 107, 3, 0, 49, 81, 48])).toBe(true);
+    expect(contem(impressao, "https://rodeio.example/r/rodeio-da-semana")).toBe(true);
+    expect(contem(impressao, "-".repeat(perfil.larguraMm === 58 ? 32 : 48))).toBe(true);
+  });
+
+  it("gera recibo de racha com assinatura, data e valor por extenso", () => {
+    const impressao = imprimirPremiacao(perfil, {
+      ...rodeio, codigo: "PR-0042", modalidade: "Laço Dupla", forca: "A", colocacao: "RACHA",
+      valorCentavos: 12345, diretor: "Diretor Campeiro", homologadoEm: data,
+    });
+    for (const parte of ["ACORDO DE RACHA", "PR-0042", "R$ 123,45", "cento e vinte", "centavos", "Diretor Campeiro", "12:00:00", "Assinatura do premiado"]) {
+      expect(contem(impressao, parte)).toBe(true);
+    }
+  });
+
+  it("compara declarado e esperado e inclui a referência do pré-voo", () => {
+    const caixa = imprimirCaixa(perfil, {
+      ...rodeio, operador: "Secretaria", totaisCentavos: { DINHEIRO: 5050, PIX: 999, CARTAO: 1000 },
+      esperadoCentavos: 5050, declaradoCentavos: 5000,
+    });
+    for (const parte of ["Secretaria", "Dinheiro: R$ 50,50", "Pix: R$ 9,99", "Esperado: R$ 50,50", "Declarado: R$ 50,00", "-R$ 0,50"]) {
+      expect(contem(caixa, parte)).toBe(true);
+    }
+    const preVoo = imprimirPreVoo(perfil, { ...rodeio, referencia: "PV-007", solicitadoEm: data });
+    expect(contem(preVoo, "PV-007")).toBe(true);
+    expect(contem(preVoo, `Bobina: ${perfil.larguraMm} mm`)).toBe(true);
+  });
+});
+
+it("valida centavos e neutraliza controles em textos de entrada", () => {
+  const perfil: PerfilBobina = { larguraMm: 58, codificacao: "cp860" };
+  expect(() => imprimirCaixa(perfil, {
+    ...rodeio, operador: "Secretaria", totaisCentavos: { DINHEIRO: 0, PIX: 0, CARTAO: 0 },
+    esperadoCentavos: 1.5, declaradoCentavos: 1,
+  })).toThrow(/inteiro em centavos/);
+  const impressao = imprimirPreVoo(perfil, {
+    ...rodeio, solicitadoEm: data, referencia: ["PV", String.fromCharCode(27), "teste"].join(""),
+  });
+  expect(contem(impressao, "PV teste")).toBe(true);
+});

@@ -256,25 +256,34 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     expect(corrigido.status).toBe(201);
     const corrigidoId = z.object({ julgamento_id: z.string() }).parse(await corrigido.json()).julgamento_id;
     const pedidoRevisao = { client_mutation_id: v7(), pin: "222222", motivo: "Conferência da marcação em cancha", resultado_binario: "NEGATIVA", device_id: hubDeviceId };
-    const revisar = (dados: object) => fetch(`${base}/api/v1/canchas/${canchaId}/julgamentos/${resultadoConflito.julgamento_id}/revisar`, {
+    const revisar = (dados: object, id = resultadoConflito.julgamento_id) => fetch(`${base}/api/v1/canchas/${canchaId}/julgamentos/${id}/revisar`, {
       method: "POST", headers: { authorization: `Bearer ${diretorToken}`, "content-type": "application/json" }, body: JSON.stringify(dados),
     });
     expect((await revisar({ ...pedidoRevisao, pin: "000000" })).status).toBe(403);
-    expect((await revisar({ ...pedidoRevisao, resultado_binario: "REPETICAO" })).status).toBe(409);
     const revisado = await revisar(pedidoRevisao);
     expect(revisado.status).toBe(200);
     const revisadoId = z.object({ julgamento_id: z.string() }).parse(await revisado.json()).julgamento_id;
     expect(await (await revisar(pedidoRevisao)).json()).toEqual({ julgamento_id: revisadoId });
-    expect((await revisar({ ...pedidoRevisao, pin: "000000" })).status).toBe(409);
+    const paraRepeticao = await revisar({ ...pedidoRevisao, client_mutation_id: v7(), resultado_binario: "REPETICAO" }, revisadoId);
+    expect(paraRepeticao.status).toBe(200);
+    const repeticaoId = z.object({ julgamento_id: z.string() }).parse(await paraRepeticao.json()).julgamento_id;
+    const { client: lerPonteiro, db: bancoPonteiro } = await openDatabase({ url: urlHub });
+    try { expect(await bancoPonteiro.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "NA_BRETE", competidor_atual_id: competidorId }]); }
+    finally { lerPonteiro.close(); }
+    const paraPositiva = await revisar({ ...pedidoRevisao, client_mutation_id: v7(), resultado_binario: "POSITIVA" }, repeticaoId);
+    expect(paraPositiva.status).toBe(200);
+    const finalId = z.object({ julgamento_id: z.string() }).parse(await paraPositiva.json()).julgamento_id;
     const { client: lerJulgamentos, db: bancoJulgamentos } = await openDatabase({ url: urlHub });
     try {
       const registros = await bancoJulgamentos.select().from(julgamentos).where(eq(julgamentos.volta_id, dadosOrdem.volta_id));
-      expect(registros).toHaveLength(5);
+      expect(registros).toHaveLength(7);
       expect(registros.filter((item) => item.is_superseded === 0)).toHaveLength(2);
       expect(registros.find((item) => item.id === resultadoPositivo.julgamento_id)).toMatchObject({ is_superseded: 1, superseded_by: corrigidoId });
       expect(registros.find((item) => item.id === resultadoConflito.julgamento_id)).toMatchObject({ is_superseded: 1, conflict_review_required: 0, superseded_by: resultadoPositivo.julgamento_id });
       expect(registros.find((item) => item.id === corrigidoId)).toMatchObject({ is_superseded: 1, superseded_by: revisadoId });
-      expect(registros.find((item) => item.id === revisadoId)).toMatchObject({ is_superseded: 0, resultado_binario: "NEGATIVA" });
+      expect(registros.find((item) => item.id === revisadoId)).toMatchObject({ is_superseded: 1, superseded_by: repeticaoId });
+      expect(registros.find((item) => item.id === repeticaoId)).toMatchObject({ is_superseded: 1, superseded_by: finalId });
+      expect(registros.find((item) => item.id === finalId)).toMatchObject({ is_superseded: 0, resultado_binario: "POSITIVA" });
       expect(await bancoJulgamentos.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "CONCLUIDO" }]);
       const eventosNovos = (await bancoJulgamentos.select().from(local_event_store).orderBy(asc(local_event_store.seq))).filter((item) => ["JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_REVISADO"].includes(item.event_type));
       expect(JSON.stringify(eventosNovos)).not.toContain("222222");
@@ -287,12 +296,14 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     const { client: espelhoJulgamentos, db: bancoEspelhoJulgamentos } = await openDatabase({ url: urlCloud });
     try {
       const registros = await bancoEspelhoJulgamentos.select().from(julgamentos).where(eq(julgamentos.volta_id, dadosOrdem.volta_id));
-      expect(registros).toHaveLength(5);
+      expect(registros).toHaveLength(7);
       expect(registros.find((item) => item.id === resultadoConflito.julgamento_id)).toMatchObject({ is_superseded: 1, conflict_review_required: 0 });
       expect(registros.filter((item) => item.is_superseded === 0)).toHaveLength(2);
       expect(registros.find((item) => item.id === resultadoPositivo.julgamento_id)).toMatchObject({ is_superseded: 1, superseded_by: corrigidoId });
       expect(registros.find((item) => item.id === corrigidoId)).toMatchObject({ is_superseded: 1, superseded_by: revisadoId });
-      expect(registros.find((item) => item.id === revisadoId)).toMatchObject({ is_superseded: 0, resultado_binario: "NEGATIVA" });
+      expect(registros.find((item) => item.id === revisadoId)).toMatchObject({ is_superseded: 1, superseded_by: repeticaoId });
+      expect(registros.find((item) => item.id === repeticaoId)).toMatchObject({ is_superseded: 1, superseded_by: finalId });
+      expect(registros.find((item) => item.id === finalId)).toMatchObject({ is_superseded: 0, resultado_binario: "POSITIVA" });
       expect(await bancoEspelhoJulgamentos.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "CONCLUIDO" }]);
       expect(await bancoEspelhoJulgamentos.select().from(audit_logs).where(eq(audit_logs.registro_id, resultadoPositivo.julgamento_id))).toMatchObject([{ acao: "DESFAZER_JULGAMENTO" }]);
       expect(await bancoEspelhoJulgamentos.select().from(audit_logs).where(eq(audit_logs.registro_id, resultadoConflito.julgamento_id))).toMatchObject([{ acao: "REVISAR_JULGAMENTO", pin_verificado: 1 }]);

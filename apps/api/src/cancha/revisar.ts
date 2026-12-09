@@ -8,6 +8,7 @@ import { resultadoBinarioSchema, revisaoJulgamentoSchema, utcTimestampSchema, uu
 import { audit_logs, canchas, homologacao_pin, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, rodeios, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
+import { recalcularRevisao } from "./recalcular-revisao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -26,7 +27,10 @@ export async function aplicarRevisao(tx: Transacao, entrada: Revisao) {
   if (!modalidade || !["TIRO_DE_LACO", "VACA_PARADA"].includes(modalidade.tipo_motor)) throw new ErroApuracao("A modalidade não possui julgamento binário habilitado.");
   const [ativo] = await tx.select().from(julgamentos).where(and(eq(julgamentos.volta_id, alvo.volta_id), eq(julgamentos.inscricao_id, alvo.inscricao_id), eq(julgamentos.competidor_id, alvo.competidor_id), eq(julgamentos.numero_tentativa, alvo.numero_tentativa), eq(julgamentos.is_superseded, 0)));
   if (!ativo || !resultadoBinarioSchema.safeParse(ativo.resultado_binario).success) throw new ErroApuracao("Não há decisão binária ativa para esta tentativa.");
-  if ((ativo.resultado_binario === "REPETICAO") !== (entrada.resultado_binario === "REPETICAO")) throw new ErroApuracao("Esta revisão altera o consumo de armadas e exige recálculo da sequência, ainda indisponível.");
+  if ((ativo.resultado_binario === "REPETICAO") !== (entrada.resultado_binario === "REPETICAO")) {
+    await recalcularRevisao(tx, { ativo, resultado: entrada.resultado_binario, regras: modalidade.config_regras_json, motor: modalidade.tipo_motor,
+      numeroVolta: volta.numero_volta, tenantId: entrada.tenant_id, rodeioId: entrada.rodeio_id, revisadoEm: entrada.revisado_em });
+  }
   await tx.update(julgamentos).set({ is_superseded: 1 }).where(and(eq(julgamentos.id, ativo.id), eq(julgamentos.is_superseded, 0)));
   await tx.insert(julgamentos).values({ ...ativo, id: entrada.substituto_id, client_mutation_id: entrada.client_mutation_id, resultado_binario: entrada.resultado_binario, is_superseded: 0, superseded_by: null, conflict_review_required: 0, juiz_id: entrada.actor_id, device_id: entrada.device_id, hub_event_seq: null, synced_at: null, occurred_at: entrada.revisado_em, created_at: entrada.revisado_em });
   await tx.update(julgamentos).set({ superseded_by: entrada.substituto_id }).where(eq(julgamentos.id, ativo.id));

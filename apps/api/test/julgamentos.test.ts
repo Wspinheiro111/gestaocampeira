@@ -70,13 +70,25 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       expect((await lancar(segundo.competidor_id, 2, "FALTA")).statusCode).toBe(201);
       const ultimo = await lancar(segundo.competidor_id, 3, "POSITIVA");
       expect(ultimo.statusCode).toBe(201);
-      const ultimoId = z.object({ julgamento_id: z.string() }).parse(ultimo.json()).julgamento_id;
+      let ultimoId = z.object({ julgamento_id: z.string() }).parse(ultimo.json()).julgamento_id;
       const fila = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta_id)).orderBy(asc(ordem_chamada.posicao));
       expect(fila).toHaveLength(2);
       expect(fila[0]).toMatchObject({ inscricao_id, status: "CONCLUIDO" });
       expect(fila[1]).toMatchObject({ status: "NA_BRETE", chamado_em: expect.any(String) });
       const [seguinte] = fila[1] ? await banco.select().from(inscricoes).where(eq(inscricoes.id, fila[1].inscricao_id)) : [];
       expect(seguinte?.check_in_cancha_em).toBe(fila[1]?.chamado_em);
+      const revisarConsumo = (id: string, resultado_binario: string) => post(`canchas/${canchaId}/julgamentos/${id}/revisar`, diretorToken, {
+        client_mutation_id: v7(), pin: "222222", motivo: "Conferência da marcação", resultado_binario, device_id: "diretor",
+      });
+      const voltar = await revisarConsumo(ultimoId, "REPETICAO");
+      expect(voltar.statusCode).toBe(200);
+      ultimoId = z.object({ julgamento_id: z.string() }).parse(voltar.json()).julgamento_id;
+      const aposRevisao = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta_id)).orderBy(asc(ordem_chamada.posicao));
+      expect(aposRevisao[0]).toMatchObject({ status: "NA_BRETE", competidor_atual_id: segundo.competidor_id });
+      expect(aposRevisao[1]).toMatchObject({ status: "AGUARDANDO", chamado_em: null });
+      const concluir = await revisarConsumo(ultimoId, "POSITIVA");
+      expect(concluir.statusCode).toBe(200);
+      ultimoId = z.object({ julgamento_id: z.string() }).parse(concluir.json()).julgamento_id;
       const pedido = { client_mutation_id: v7(), device_id: "tablet-juiz" };
       const desfazer = (id: string, dados = pedido) => post(`canchas/${canchaId}/julgamentos/${id}/desfazer`, juizToken, dados);
       expect((await desfazer(primeiroId)).statusCode).toBe(409);
@@ -105,6 +117,7 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       expect((await lancarSeguinte(b.competidor_id, 1)).statusCode).toBe(201);
       const finalSeguinte = await lancarSeguinte(b.competidor_id, 2);
       expect(finalSeguinte.statusCode).toBe(201);
+      expect((await revisarConsumo(corrigidoId, "REPETICAO")).statusCode).toBe(409);
       expect((await desfazer(corrigidoId, { client_mutation_id: v7(), device_id: "tablet-juiz" })).statusCode).toBe(409);
       const finalSeguinteId = z.object({ julgamento_id: z.string() }).parse(finalSeguinte.json()).julgamento_id;
       await new Promise((resolve) => setTimeout(resolve, 5100));

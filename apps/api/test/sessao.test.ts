@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hash } from "bcryptjs";
-import { openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import { audit_logs, homologacao_pin, openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { criarApi } from "../src/app.js";
@@ -36,7 +37,7 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
       ]);
       await db.insert(rodeios).values([20, 21, 22].map((n) => ({
         id: id(n), tenant_id: n === 22 ? id(2) : id(1), nome: `Rodeio ${n}`, slug: `rodeio-${n}`, local_parque: "Parque",
-        cidade: "Santo Ângelo", uf: "RS", data_inicio: "2026-12-08", data_fim: "2026-12-09", created_at: data, updated_at: data,
+        cidade: "Santo Ângelo", uf: "RS", data_inicio: "2026-12-08", data_fim: "2026-12-09", status: "INSCRICOES_ABERTAS", created_at: data, updated_at: data,
       })));
     } finally { client.close(); }
     api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000" });
@@ -57,6 +58,21 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
     const token = await obterToken(await login("login", { email: "DIRETOR@example.invalid", senha: "senha-de-teste" }));
     expect((await preVoo(20, token)).status).toBe(200);
     expect((await preVoo(22, token)).status).toBe(404);
+    const iniciar = (corpo: object, credencial: string) => fetch(`${base}/api/v1/rodeios/${id(20)}/iniciar-operacao`, {
+      method: "POST", headers: { authorization: `Bearer ${credencial}`, "content-type": "application/json" }, body: JSON.stringify(corpo),
+    });
+    const tentativa = { client_mutation_id: v7() };
+    expect((await iniciar(tentativa, token)).status).toBe(409);
+    expect((await iniciar({ ...tentativa, override: { pin: "654321", motivo: "Equipamento reserva disponível" } }, token)).status).toBe(403);
+    const autorizado = { ...tentativa, override: { pin: "123456", motivo: "Equipamento reserva disponível" } };
+    expect((await iniciar(autorizado, token)).status).toBe(200);
+    expect((await iniciar(autorizado, token)).status).toBe(200);
+    expect((await iniciar({ ...autorizado, override: { ...autorizado.override, motivo: "Outro motivo para liberação" } }, token)).status).toBe(409);
+    const { client: verificacao, db: banco } = await openDatabase({ url: databaseUrl });
+    try {
+      expect(await banco.select().from(audit_logs)).toHaveLength(1);
+      expect(await banco.select().from(homologacao_pin)).toHaveLength(1);
+    } finally { verificacao.close(); }
     const pinToken = await obterToken(await login("login-pin", { rodeio_id: id(20), pin: "123456" }));
     expect((await preVoo(20, pinToken)).status).toBe(200);
     expect((await preVoo(21, pinToken)).status).toBe(404);

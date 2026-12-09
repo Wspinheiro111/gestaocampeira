@@ -35,6 +35,12 @@ importers:
       '@gestao-campeira/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@gestao-campeira/engines':
+        specifier: workspace:*
+        version: link:../../packages/engines
+      '@gestao-campeira/thermal':
+        specifier: workspace:*
+        version: link:../../packages/thermal
       bcryptjs:
         specifier: 3.0.2
         version: 3.0.2

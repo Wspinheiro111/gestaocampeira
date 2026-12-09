@@ -7,6 +7,7 @@ import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { registrarResgate } from "./prefila/resgatar.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
@@ -60,7 +61,10 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     });
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
-    if (configuracao.servico === "HUB") registrarCaixa(api, db);
+    if (configuracao.servico === "HUB") {
+      registrarCaixa(api, db);
+      registrarResgate(api, db);
+    }
     if (configuracao.servico === "NUVEM") {
       registrarPreFilaPublica(api, db);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);

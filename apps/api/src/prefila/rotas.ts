@@ -63,9 +63,10 @@ export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): voi
       if (!rodeio || rodeio.status === "RASCUNHO") return { status: 404, erro: "Rodeio não encontrado." } as const;
 
       const hash = createHash("sha256").update(jsonCanonico(["pre-fila", rodeio.id, entrada.data])).digest("hex");
+      const hashAnterior = createHash("sha256").update(JSON.stringify(["pre-fila", rodeio.id, entrada.data])).digest("hex");
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
       if (recibo) {
-        if (recibo.tenant_id !== rodeio.tenantId || recibo.request_hash !== hash) {
+        if (recibo.tenant_id !== rodeio.tenantId || (recibo.request_hash !== hash && recibo.request_hash !== hashAnterior)) {
           return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
         }
         return { status: 201, dados: resultadoSchema.parse(JSON.parse(recibo.result_json)) } as const;

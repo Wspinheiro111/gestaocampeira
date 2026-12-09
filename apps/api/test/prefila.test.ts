@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
-import { codigoCurtoSchema } from "@gestao-campeira/contracts";
+import { codigoCurtoSchema, preFilaSchema } from "@gestao-campeira/contracts";
 import { mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
@@ -72,6 +73,13 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     const { client, db } = await openDatabase({ url: databaseUrl });
     try {
       expect(await db.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, id))).toHaveLength(1);
+      const antigo = v7();
+      const pedidoAntigo = { ...comConsentimento, client_mutation_id: antigo };
+      const hashAnterior = createHash("sha256").update(JSON.stringify(["pre-fila", rodeioId, preFilaSchema.parse(pedidoAntigo)])).digest("hex");
+      await db.insert(mutation_receipts).values({ client_mutation_id: antigo, tenant_id: "018f7f11-0000-7000-8000-000000000001", request_hash: hashAnterior, result_json: JSON.stringify(corpo), created_at: new Date().toISOString() });
+      const repeticaoAntiga = await enviar(pedidoAntigo);
+      expect(repeticaoAntiga.status).toBe(201);
+      expect(await repeticaoAntiga.json()).toEqual(corpo);
       await db.update(pre_inscricoes_fila).set({ expira_em: new Date(0).toISOString() })
         .where(eq(pre_inscricoes_fila.codigo_curto, corpo.codigo_curto));
     } finally { client.close(); }

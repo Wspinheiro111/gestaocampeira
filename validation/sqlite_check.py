@@ -40,7 +40,8 @@ def run():
                 db.execute(statement)
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
-        ok('25 tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == 25)
+        total_tabelas = 26 if 'hub_authorities' in SQL.read_text() else 25
+        ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):
             db.execute('INSERT INTO tenants (id,nome_entidade,slug,cidade,uf,created_at,updated_at) VALUES (?,?,?,?,?,?,?)', (uid(n),'Teste',f'teste-{n}','Santo Ângelo','RS',NOW,NOW))

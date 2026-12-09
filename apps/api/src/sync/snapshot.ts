@@ -1,33 +1,67 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { membroInscricaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import {
-  canchas, categorias, competidores, entidades_tradicionalistas, inscricao_membros, inscricoes,
+  audit_logs, canchas, categorias, competidores, entidades_tradicionalistas, homologacao_pin, hub_authorities, inscricao_membros, inscricoes, mutation_receipts,
   modalidades, openDatabase, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila,
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 
-function conferirToken(autorizacao: string | undefined, segredo: string): boolean {
+export function conferirToken(autorizacao: string | undefined, segredo: string): boolean {
   const valor = autorizacao?.startsWith("Bearer ") ? autorizacao.slice(7) : "";
   const enviado = Buffer.from(valor, "utf8");
   const esperado = Buffer.from(segredo, "utf8");
   return enviado.length === esperado.length && timingSafeEqual(enviado, esperado);
 }
 
-export function registrarSnapshot(api: FastifyInstance, banco: Banco, token: string | undefined): void {
+export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+  api.post("/api/v1/sync/claim/:rodeioId", {
+    config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+  }, async (request, reply) => {
+    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
+    const params = z.object({ rodeioId: uuidV7Schema }).safeParse(request.params);
+    const corpo = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: uuidV7Schema }).safeParse(request.body);
+    if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Confira os dados do Hub." });
+    const { rodeioId } = params.data;
+    const { client_mutation_id, device_id } = corpo.data;
+    const hash = createHash("sha256").update(JSON.stringify(["claim-hub", rodeioId, device_id])).digest("hex");
+    const resultado = await banco.transaction(async (tx) => {
+      const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
+      if (recibo) {
+        if (recibo.tenant_id !== credencial.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
+        return { status: 200, dados: z.object({ rodeio_id: uuidV7Schema, device_id: uuidV7Schema }).parse(JSON.parse(recibo.result_json)) } as const;
+      }
+      const [rodeio] = await tx.select().from(rodeios).where(and(eq(rodeios.id, rodeioId), eq(rodeios.tenant_id, credencial.tenantId)));
+      if (!rodeio) return { status: 404, erro: "Rodeio não encontrado." } as const;
+      if (rodeio.status !== "EM_ANDAMENTO") return { status: 409, erro: "Inicie a operação antes de reservar a autoridade do Hub." } as const;
+      const [autoridade] = await tx.select().from(hub_authorities).where(eq(hub_authorities.rodeio_id, rodeioId));
+      if (autoridade && autoridade.device_id !== device_id) return { status: 409, erro: "Outro Hub já possui autoridade para este rodeio." } as const;
+      const agora = new Date().toISOString();
+      if (!autoridade) await tx.insert(hub_authorities).values({ rodeio_id: rodeioId, tenant_id: credencial.tenantId, device_id, claimed_at: agora });
+      const dados = { rodeio_id: rodeioId, device_id };
+      await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: credencial.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });
+      return { status: 200, dados } as const;
+    });
+    if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
+    return reply.header("cache-control", "no-store").send(resultado.dados);
+  });
+
   api.get("/api/v1/sync/snapshot/:rodeioId", {
     config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
   }, async (request, reply) => {
-    if (!token) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
+    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.object({ rodeioId: uuidV7Schema }).safeParse(request.params);
     if (!params.success) return reply.code(422).send({ erro: "Rodeio inválido." });
     const resultado = await banco.transaction(async (tx) => {
-      const [rodeio] = await tx.select().from(rodeios).where(eq(rodeios.id, params.data.rodeioId));
+      const [rodeio] = await tx.select().from(rodeios).where(and(eq(rodeios.id, params.data.rodeioId), eq(rodeios.tenant_id, credencial.tenantId)));
       if (!rodeio) return null;
       const [tenant] = await tx.select().from(tenants).where(and(eq(tenants.id, rodeio.tenant_id), eq(tenants.ativo, 1)));
       if (!tenant) return null;
@@ -48,12 +82,16 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, token: str
         : [];
       const modalidadesDoRodeio = await tx.select().from(modalidades).where(and(eq(modalidades.rodeio_id, rodeio.id), eq(modalidades.tenant_id, tenant.id)));
       const idsModalidades = modalidadesDoRodeio.map(({ id }) => id);
+      const auditorias = await tx.select().from(audit_logs).where(and(eq(audit_logs.rodeio_id, rodeio.id), eq(audit_logs.tenant_id, tenant.id)));
+      const autorizacoes = await tx.select().from(homologacao_pin).where(and(eq(homologacao_pin.rodeio_id, rodeio.id), eq(homologacao_pin.tenant_id, tenant.id), eq(homologacao_pin.acao, "OVERRIDE_PREFLIGHT")));
       return {
         versao: 1, gerado_em: new Date().toISOString(), tenant, rodeio,
         usuarios: await tx.select().from(usuarios).where(eq(usuarios.tenant_id, tenant.id)),
         entidades: await tx.select().from(entidades_tradicionalistas),
         competidores: pessoas,
         preflight: preVoo ?? null,
+        auditorias,
+        autorizacoes,
         canchas: await tx.select().from(canchas).where(and(eq(canchas.rodeio_id, rodeio.id), eq(canchas.tenant_id, tenant.id))),
         modalidades: modalidadesDoRodeio,
         categorias: idsModalidades.length ? await tx.select().from(categorias).where(inArray(categorias.modalidade_id, idsModalidades)) : [],
@@ -65,16 +103,26 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, token: str
       };
     });
     if (!resultado) return reply.code(404).send({ erro: "Rodeio não encontrado." });
-    if (resultado.rodeio.status !== "INSCRICOES_ABERTAS") return reply.code(409).send({ erro: "O snapshot exige inscrições abertas antes da operação." });
+    if (!["INSCRICOES_ABERTAS", "EM_ANDAMENTO"].includes(resultado.rodeio.status)) return reply.code(409).send({ erro: "O rodeio não está disponível para transferência." });
     const preVoo = resultado.preflight;
-    if (!preVoo || preVoo.aprovado !== 1 || resultado.rodeio.preflight_aprovado_em === null
-      || preVoo.check_banco_wal_ok !== 1 || preVoo.check_https_lan_ok !== 1 || preVoo.check_impressora_ok !== 1
-      || preVoo.check_tablet_jurado_ok !== 1 || preVoo.check_ensaio_5_armadas_ok !== 1 || preVoo.check_contingencia_pdf_ok !== 1) {
+    const preVooAprovado = preVoo?.aprovado === 1 && resultado.rodeio.preflight_aprovado_em !== null
+      && preVoo.check_banco_wal_ok === 1 && preVoo.check_https_lan_ok === 1 && preVoo.check_impressora_ok === 1
+      && preVoo.check_tablet_jurado_ok === 1 && preVoo.check_ensaio_5_armadas_ok === 1 && preVoo.check_contingencia_pdf_ok === 1;
+    const excecaoAuditada = resultado.rodeio.status === "EM_ANDAMENTO" && resultado.autorizacoes.some((autorizacao) =>
+      resultado.auditorias.some((audit) => audit.id === autorizacao.audit_log_id && audit.acao === "OVERRIDE_PREFLIGHT"
+        && audit.pin_verificado === 1 && audit.usuario_id === autorizacao.usuario_id && audit.registro_id === resultado.rodeio.id));
+    if (!preVooAprovado && !excecaoAuditada) {
       return reply.code(409).send({ erro: "Aprove o pré-voo antes de transferir o rodeio." });
     }
     if (resultado.inscricoes.some(({ codigo_formacao }) => codigo_formacao.startsWith("SEC-"))
       || resultado.pagamentos.some(({ origem, sessao_caixa_id }) => origem === "SECRETARIA" || sessao_caixa_id !== null)) {
       return reply.code(409).send({ erro: "O rodeio já possui operações presenciais e exige recuperação do Hub existente." });
+    }
+    if (resultado.rodeio.status === "EM_ANDAMENTO") {
+      const deviceId = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
+      if (!deviceId.success) return reply.code(401).send({ erro: "Informe a identidade do Hub autorizado." });
+      const [autoridade] = await banco.select().from(hub_authorities).where(and(eq(hub_authorities.rodeio_id, resultado.rodeio.id), eq(hub_authorities.tenant_id, credencial.tenantId)));
+      if (!autoridade || autoridade.device_id !== deviceId.data) return reply.code(403).send({ erro: "Hub sem autoridade para este rodeio." });
     }
     reply.header("cache-control", "no-store");
     return resultado;

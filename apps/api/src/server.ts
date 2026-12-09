@@ -6,7 +6,7 @@ const api = await criarApi({
   databaseUrl: process.env.DATABASE_URL ?? "file:./data/cloud.db",
   databaseAuthToken: process.env.DATABASE_AUTH_TOKEN || undefined,
   jwtSecret: process.env.JWT_SECRET ?? "",
-  hubSyncToken: process.env.HUB_SYNC_TOKEN || undefined,
+  hubSyncCredentials: process.env.HUB_SYNC_CREDENTIALS ? JSON.parse(process.env.HUB_SYNC_CREDENTIALS) : [],
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
   log: true,
 });

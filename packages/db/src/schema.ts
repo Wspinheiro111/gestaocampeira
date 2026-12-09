@@ -503,6 +503,13 @@ export const hub_sync_receipts = sqliteTable("hub_sync_receipts", {
   check("ck_hub_sync_receipts_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
 ]);
 
+export const hub_authorities = sqliteTable("hub_authorities", {
+  rodeio_id: text("rodeio_id").primaryKey().notNull().references((): AnySQLiteColumn => rodeios.id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  device_id: text("device_id").notNull(),
+  claimed_at: text("claimed_at").notNull(),
+});
+
 export const homologacao_pin = sqliteTable("homologacao_pin", {
   id: text("id").primaryKey().notNull(),
   client_mutation_id: text("client_mutation_id").notNull().unique(),

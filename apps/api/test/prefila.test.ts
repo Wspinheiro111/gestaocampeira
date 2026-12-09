@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
 import { codigoCurtoSchema, preFilaSchema } from "@gestao-campeira/contracts";
-import { mutation_receipts, openDatabase, pre_inscricoes_fila, tenants, usuarios } from "@gestao-campeira/db";
+import { mutation_receipts, openDatabase, pre_inscricoes_fila, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -24,21 +24,24 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
       });
     }
     const hubSyncToken = "credencial-de-sincronizacao-para-teste-de-integracao";
-    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", hubSyncToken, webOrigin: "http://localhost:3000" });
+    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", hubSyncCredentials: [{ tenantId: "018f7f11-0000-7000-8000-000000000001", token: hubSyncToken }], webOrigin: "http://localhost:3000" });
     const base = await api.listen({ host: "127.0.0.1", port: 0 });
     const snapshot = `${base}/api/v1/sync/snapshot/018f7f11-0000-7000-8000-000000000002`;
     expect((await fetch(snapshot)).status).toBe(401);
     expect((await fetch(snapshot, { headers: { authorization: "Bearer credencial-incorreta" } })).status).toBe(401);
     const { client: outros, db: bancoOutros } = await openDatabase({ url: databaseUrl });
+    const outroRodeio = v7();
     try {
       const agora = new Date().toISOString();
       const tenantId = v7();
       await bancoOutros.insert(tenants).values({ id: tenantId, nome_entidade: "Outro CTG", slug: "outro-ctg", cidade: "Santa Maria", uf: "RS", created_at: agora, updated_at: agora });
       await bancoOutros.insert(usuarios).values({ id: v7(), tenant_id: tenantId, nome: "Outro patrão", role: "PATRAO", created_at: agora });
+      await bancoOutros.insert(rodeios).values({ id: outroRodeio, tenant_id: tenantId, nome: "Outro rodeio", slug: "outro-rodeio", local_parque: "Parque", cidade: "Santa Maria", uf: "RS", data_inicio: "2026-12-20", data_fim: "2026-12-21", status: "INSCRICOES_ABERTAS", created_at: agora, updated_at: agora });
     } finally { outros.close(); }
     const transferencia = await fetch(snapshot, { headers: { authorization: `Bearer ${hubSyncToken}` } });
     expect(transferencia.status).toBe(200);
     expect(transferencia.headers.get("cache-control")).toBe("no-store");
+    expect((await fetch(`${base}/api/v1/sync/snapshot/${outroRodeio}`, { headers: { authorization: `Bearer ${hubSyncToken}` } })).status).toBe(404);
     const dadosSnapshot = z.object({ tenant: z.object({ nome_entidade: z.string() }), usuarios: z.array(z.object({ nome: z.string() })), inscricoes: z.array(z.unknown()), membros: z.array(z.unknown()) }).parse(await transferencia.json());
     expect(dadosSnapshot.tenant.nome_entidade).toBe("CTG Sentinela das Missões");
     expect(dadosSnapshot.usuarios.map(({ nome }) => nome)).not.toContain("Outro patrão");

@@ -1,0 +1,127 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { eq } from "drizzle-orm";
+import { audit_logs, homologacao_pin, hub_authorities, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila, rodeios } from "@gestao-campeira/db";
+import { v7 } from "uuid";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { criarApi } from "../src/app.js";
+
+it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação existente", async () => {
+  const pasta = await mkdtemp(join(tmpdir(), "camp-bootstrap-"));
+  const urlCloud = pathToFileURL(join(pasta, "nuvem.db")).href;
+  const urlHub = pathToFileURL(join(pasta, "hub.db")).href;
+  const syncToken = "credencial-de-sincronizacao-para-teste-de-integracao";
+  const tenantId = "018f7f11-0000-7000-8000-000000000001";
+  const rodeioId = "018f7f11-0000-7000-8000-000000000002";
+  const opcoes = { jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000" };
+  let cloud: Awaited<ReturnType<typeof criarApi>> | undefined;
+  let hub: Awaited<ReturnType<typeof criarApi>> | undefined;
+  try {
+    for (const url of [urlCloud, urlHub]) {
+      execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], {
+        cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)),
+        env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url },
+      });
+    }
+    execFileSync(process.execPath, ["--import", "tsx", "src/seed.ts"], {
+      cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)),
+      env: { ...process.env, NODE_ENV: "test", DATABASE_URL: urlCloud },
+    });
+    cloud = await criarApi({ ...opcoes, databaseUrl: urlCloud, hubSyncCredentials: [{ tenantId, token: syncToken }] });
+    const cloudApiUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
+    const login = await fetch(`${cloudApiUrl}/api/v1/auth/login`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "patrao@sentinela.com.br", senha: "campeira123" }),
+    });
+    const loginCorpo = await login.json();
+    const credencial = z.object({ token: z.string() }).parse(loginCorpo).token;
+    const iniciada = await fetch(`${cloudApiUrl}/api/v1/rodeios/${rodeioId}/iniciar-operacao`, {
+      method: "POST", headers: { authorization: `Bearer ${credencial}`, "content-type": "application/json" },
+      body: JSON.stringify({ client_mutation_id: v7() }),
+    });
+    expect(iniciada.status).toBe(200);
+    const hubDeviceId = v7();
+    hub = await criarApi({ ...opcoes, databaseUrl: urlHub, servico: "HUB", cloudApiUrl, hubSyncToken: syncToken, hubDeviceId, portalUrl: "https://rodeio.example" });
+    const base = await hub.listen({ host: "127.0.0.1", port: 0 });
+    const mutationId = v7();
+    const importar = (id: string, token = syncToken) => fetch(`${base}/api/v1/sync/bootstrap/${rodeioId}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ client_mutation_id: id }),
+    });
+    expect((await importar(mutationId, "credencial-incorreta")).status).toBe(401);
+    const primeira = await importar(mutationId);
+    expect(primeira.status).toBe(200);
+    expect(await primeira.json()).toEqual({ tenant_id: tenantId, rodeio_id: rodeioId });
+    const disputa = await fetch(`${cloudApiUrl}/api/v1/sync/claim/${rodeioId}`, {
+      method: "POST", headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ client_mutation_id: v7(), device_id: v7() }),
+    });
+    expect(disputa.status).toBe(409);
+    const { client: origem, db: bancoOrigem } = await openDatabase({ url: urlCloud });
+    try {
+      expect(await bancoOrigem.select().from(hub_authorities)).toMatchObject([{ rodeio_id: rodeioId, tenant_id: tenantId, device_id: hubDeviceId }]);
+      await origem.execute("PRAGMA recursive_triggers = OFF");
+      await expect(origem.execute({ sql: "UPDATE hub_authorities SET device_id = ? WHERE rodeio_id = ?", args: [v7(), rodeioId] })).rejects.toThrow();
+      await expect(origem.execute({ sql: "DELETE FROM hub_authorities WHERE rodeio_id = ?", args: [rodeioId] })).rejects.toThrow();
+      await expect(origem.execute({ sql: "INSERT OR REPLACE INTO hub_authorities (rodeio_id, tenant_id, device_id, claimed_at) VALUES (?, ?, ?, ?)", args: [rodeioId, tenantId, v7(), new Date().toISOString()] })).rejects.toThrow();
+    } finally { origem.close(); }
+    const { client, db } = await openDatabase({ url: urlHub });
+    try {
+      expect(await db.select().from(inscricoes)).toHaveLength(38);
+      expect(await db.select().from(pre_inscricoes_fila)).toHaveLength(3);
+      expect(await db.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, mutationId))).toHaveLength(1);
+    } finally { client.close(); }
+    const loginHub = await fetch(`${base}/api/v1/auth/login-pin`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rodeio_id: rodeioId, pin: "666666" }),
+    });
+    const tokenHub = z.object({ token: z.string() }).parse(await loginHub.json()).token;
+    const balcao = async (rota: string, corpo: object) => fetch(`${base}/api/v1/${rota}`, {
+      method: "POST", headers: { authorization: `Bearer ${tokenHub}`, "content-type": "application/json" }, body: JSON.stringify(corpo),
+    });
+    const abertura = await balcao("financeiro/caixa/abrir", { client_mutation_id: v7(), rodeio_id: rodeioId, device_id: hubDeviceId, saldo_inicial_centavos: 1000 });
+    expect(abertura.status).toBe(201);
+    const { sessao_id } = z.object({ sessao_id: z.string() }).parse(await abertura.json());
+    const resgate = await balcao(`rodeios/${rodeioId}/inscricoes/turbo`, {
+      client_mutation_id: v7(), codigo_curto: "M4P9", sessao_caixa_id: sessao_id, device_id: hubDeviceId, metodo: "PIX",
+    });
+    expect(resgate.status).toBe(201);
+    const { client: verificacao, db: bancoHub } = await openDatabase({ url: urlHub });
+    try {
+      expect(await bancoHub.select().from(inscricoes)).toHaveLength(39);
+      expect(await bancoHub.select().from(local_event_store)).toHaveLength(2);
+    } finally { verificacao.close(); }
+    const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
+    const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });
+    try { await bancoCloud.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, segundoRodeio)); }
+    finally { preparo.close(); }
+    const inicioExcepcional = await fetch(`${cloudApiUrl}/api/v1/rodeios/${segundoRodeio}/iniciar-operacao`, {
+      method: "POST", headers: { authorization: `Bearer ${credencial}`, "content-type": "application/json" },
+      body: JSON.stringify({ client_mutation_id: v7(), override: { pin: "111111", motivo: "Impressora reserva instalada" } }),
+    });
+    expect(inicioExcepcional.status).toBe(200);
+    const importarExcecao = await fetch(`${base}/api/v1/sync/bootstrap/${segundoRodeio}`, {
+      method: "POST", headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ client_mutation_id: v7() }),
+    });
+    expect(importarExcecao.status).toBe(200);
+    const { client: conferencia, db: bancoConferencia } = await openDatabase({ url: urlHub });
+    try {
+      expect(await bancoConferencia.select().from(audit_logs).where(eq(audit_logs.rodeio_id, segundoRodeio))).toMatchObject([{ acao: "OVERRIDE_PREFLIGHT", pin_verificado: 1 }]);
+      expect(await bancoConferencia.select().from(homologacao_pin).where(eq(homologacao_pin.rodeio_id, segundoRodeio))).toMatchObject([{ acao: "OVERRIDE_PREFLIGHT" }]);
+    } finally { conferencia.close(); }
+    expect((await importar(v7())).status).toBe(409);
+    await cloud.close();
+    cloud = undefined;
+    const replay = await importar(mutationId);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ tenant_id: tenantId, rodeio_id: rodeioId });
+  } finally {
+    await hub?.close();
+    await cloud?.close();
+    await rm(pasta, { recursive: true, force: true });
+  }
+}, 35_000);

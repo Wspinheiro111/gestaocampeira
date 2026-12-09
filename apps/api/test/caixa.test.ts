@@ -78,6 +78,9 @@ it("abre e fecha caixa no Hub com reenvio idempotente e evento transacional", as
     const resposta = await encerrado.json();
     expect(await (await post(`${dados.sessao_id}/fechar`, fechamento)).json()).toEqual(resposta);
     expect((await post(`${dados.sessao_id}/fechar`, { ...fechamento, client_mutation_id: v7() })).status).toBe(409);
+    const resumo = await fetch(`${base}/api/v1/financeiro/caixa/${dados.sessao_id}`, { headers: { authorization: `Bearer ${token}` } });
+    expect(resumo.status).toBe(200);
+    expect(await resumo.json()).toMatchObject({ totais_centavos: { DINHEIRO: 0, PIX: 26000 }, esperado_centavos: 10000, declarado_centavos: 9900, diferenca_centavos: -100 });
     const { client: consulta, db: banco } = await openDatabase({ url: databaseUrl });
     try {
       expect(await banco.select().from(sessoes_caixa)).toHaveLength(1);

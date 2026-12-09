@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { centavosSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa } from "@gestao-campeira/db";
+import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa, transacoes_financeiras } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -22,6 +22,44 @@ const fechamento = z.strictObject({
 });
 
 export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
+  api.get("/api/v1/financeiro/caixa/:id", async (request, reply) => {
+    const params = parametros.safeParse(request.params);
+    if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
+    try { await request.jwtVerify(); }
+    catch { return reply.code(401).send({ erro: "Sessão inválida ou expirada." }); }
+    const [turno] = await banco.select().from(sessoes_caixa).where(eq(sessoes_caixa.id, params.data.id));
+    if (!turno) return reply.code(404).send({ erro: "Turno de caixa não encontrado." });
+    const sessao = await exigirSessao(banco, request, ["SECRETARIA", "TESOUREIRO"], turno.rodeio_id);
+    if (sessao.tenantId !== turno.tenant_id) return reply.code(404).send({ erro: "Turno de caixa não encontrado." });
+    if (sessao.papel === "SECRETARIA" && sessao.actorId !== turno.operador_id) return reply.code(403).send({ erro: "Este turno pertence a outro operador." });
+
+    const transacoes = await banco.select().from(transacoes_financeiras).where(and(
+      eq(transacoes_financeiras.tenant_id, sessao.tenantId), eq(transacoes_financeiras.rodeio_id, turno.rodeio_id),
+      eq(transacoes_financeiras.sessao_caixa_id, turno.id), eq(transacoes_financeiras.status, "PAGO"),
+    ));
+    const totais = { DINHEIRO: 0n, PIX: 0n, CARTAO_CREDITO: 0n, CARTAO_DEBITO: 0n, CREDITO: 0n };
+    for (const transacao of transacoes) {
+      const metodo = z.enum(["DINHEIRO", "PIX", "CARTAO_CREDITO", "CARTAO_DEBITO", "CREDITO"]).parse(transacao.metodo);
+      const saida = ["PREMIO_PAGO", "ESTORNO", "CREDITO_CHUVA"].includes(transacao.tipo);
+      totais[metodo] += BigInt(transacao.valor_bruto_centavos) * (saida ? -1n : 1n);
+    }
+    const inteiroSeguro = (valor: bigint) => {
+      const numero = Number(valor);
+      if (!Number.isSafeInteger(numero)) throw new RangeError("Total do caixa excede o limite suportado.");
+      return numero;
+    };
+    const esperado = BigInt(turno.saldo_inicial_centavos) + totais.DINHEIRO;
+    reply.header("cache-control", "no-store");
+    return {
+      sessao_id: turno.id, operador_id: turno.operador_id, aberto_em: turno.aberto_em, fechado_em: turno.fechado_em,
+      saldo_inicial_centavos: turno.saldo_inicial_centavos,
+      totais_centavos: Object.fromEntries(Object.entries(totais).map(([metodo, valor]) => [metodo, inteiroSeguro(valor)])),
+      esperado_centavos: inteiroSeguro(esperado), declarado_centavos: turno.saldo_declarado_fechamento_centavos,
+      diferenca_centavos: turno.saldo_declarado_fechamento_centavos === null ? null
+        : inteiroSeguro(BigInt(turno.saldo_declarado_fechamento_centavos) - esperado),
+    };
+  });
+
   api.post("/api/v1/financeiro/caixa/abrir", async (request, reply) => {
     const corpo = abertura.safeParse(request.body);
     if (!corpo.success) return reply.code(422).send({ erro: "Confira os dados de abertura do caixa." });

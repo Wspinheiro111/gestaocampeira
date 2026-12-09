@@ -67,13 +67,14 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
         const evento = { julgamento_id: params.data.id, substituto_id: v7(), audit_id: v7(), pin_evidencia_id: v7(), resultado_binario: entrada.resultado_binario, motivo: entrada.motivo, revisado_em: new Date().toISOString() };
         const detalhes = await aplicarRevisao(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id });
         const dados = { julgamento_id: evento.substituto_id };
-        await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "JULGAMENTO_REVISADO", payload_json: JSON.stringify(evento), occurred_at: evento.revisado_em });
+        const [registro] = await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "JULGAMENTO_REVISADO", payload_json: JSON.stringify(evento), occurred_at: evento.revisado_em }).returning({ seq: local_event_store.seq });
+        if (!registro) throw new Error("Evento de revisão não registrado.");
         await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.revisado_em });
-        return { status: 200, dados, detalhes, replay: false } as const;
+        return { status: 200, dados, detalhes, seq: registro.seq, replay: false } as const;
       });
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       if (!resultado.replay) {
-        placar.revisar(cancha.id, resultado.detalhes.anterior_id, { julgamento_id: resultado.dados.julgamento_id, volta_id: resultado.detalhes.volta_id, inscricao_id: resultado.detalhes.inscricao_id, resultado_binario: entrada.resultado_binario });
+        placar.revisar(cancha.id, resultado.detalhes.anterior_id, { seq: resultado.seq, julgamento_id: resultado.dados.julgamento_id, volta_id: resultado.detalhes.volta_id, inscricao_id: resultado.detalhes.inscricao_id, resultado_binario: entrada.resultado_binario });
         await emitirInterno(api, banco, cancha.id, "cancha:julgamento_revisado", { ...resultado.dados, revisado: true });
       }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);

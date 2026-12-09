@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
 import { julgamentos, openDatabase } from "@gestao-campeira/db";
 
-export type PlacarEvento = { julgamento_id: string; volta_id: string; inscricao_id: string; resultado_binario: string };
+export type PlacarEvento = { seq: number; julgamento_id: string; volta_id: string; inscricao_id: string; resultado_binario: string };
 
 // A mídia recebe apenas dados esportivos permitidos, após o intervalo de conferência.
 export function criarPlacar(api: FastifyInstance, banco: Awaited<ReturnType<typeof openDatabase>>["db"]) {
@@ -27,8 +27,8 @@ export function criarPlacar(api: FastifyInstance, banco: Awaited<ReturnType<type
       timer.unref();
       pendentes.set(dados.julgamento_id, timer);
     },
-    desfazer(canchaId: string, julgamentoId: string) {
-      if (!cancelar(julgamentoId)) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", { julgamento_id: julgamentoId, removido: true, revisado: true });
+    desfazer(canchaId: string, julgamentoId: string, seq: number) {
+      if (!cancelar(julgamentoId)) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", { seq, julgamento_id: julgamentoId, removido: true, revisado: true });
     },
     revisar(canchaId: string, anteriorId: string, dados: PlacarEvento) {
       cancelar(anteriorId);

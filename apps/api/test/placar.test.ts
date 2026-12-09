@@ -79,17 +79,20 @@ it("atrasa a mídia, cancela o lançamento desfeito e identifica correções já
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(eventos).toHaveLength(0);
     await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(eventos).toEqual([{ julgamento_id: segundo, volta_id, inscricao_id, resultado_binario: "NEGATIVA" }]);
+    expect(eventos).toMatchObject([{ seq: expect.any(Number), julgamento_id: segundo, volta_id, inscricao_id, resultado_binario: "NEGATIVA" }]);
     expect((await desfazer(segundo)).status).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(eventos[1]).toEqual({ julgamento_id: segundo, removido: true, revisado: true });
+    expect(eventos[1]).toMatchObject({ seq: expect.any(Number), julgamento_id: segundo, removido: true, revisado: true });
     const terceiro = z.object({ julgamento_id: z.string() }).parse(await (await julgar("NEGATIVA")).json()).julgamento_id;
     const revisao = await post(`canchas/${canchaId}/julgamentos/${terceiro}/revisar`, diretorToken, { client_mutation_id: v7(), pin: "222222", motivo: "Conferência da marcação", resultado_binario: "POSITIVA", device_id: "diretor" });
     expect(revisao.status).toBe(200);
     const revisado = z.object({ julgamento_id: z.string() }).parse(await revisao.json()).julgamento_id;
     await new Promise((resolve) => setTimeout(resolve, 1400));
     expect(eventos).toHaveLength(3);
-    expect(eventos[2]).toEqual({ julgamento_id: revisado, anterior_id: terceiro, volta_id, inscricao_id, resultado_binario: "POSITIVA", revisado: true });
+    expect(eventos[2]).toMatchObject({ seq: expect.any(Number), julgamento_id: revisado, anterior_id: terceiro, volta_id, inscricao_id, resultado_binario: "POSITIVA", revisado: true });
+    const sequencias = z.array(z.object({ seq: z.number().int().positive() })).parse(eventos).map((evento) => evento.seq);
+    expect(sequencias[1]).toBeGreaterThan(sequencias[0] ?? 0);
+    expect(sequencias[2]).toBeGreaterThan(sequencias[1] ?? 0);
     expect(JSON.stringify(eventos)).not.toMatch(/cpf|telefone|nascimento|responsavel|email/i);
   } finally {
     for (const socket of sockets) socket.disconnect();

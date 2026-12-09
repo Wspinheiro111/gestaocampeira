@@ -31,7 +31,7 @@ export function registrarJulgamentos(api: FastifyInstance, banco: Banco, placar:
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
-          return { status: 201, dados: respostaSchema.parse(JSON.parse(recibo.result_json)), replay: true, atraso: 0 } as const;
+          return { status: 201, dados: respostaSchema.parse(JSON.parse(recibo.result_json)), replay: true, atraso: 0, seq: 0 } as const;
         }
         const [rodeio] = await tx.select({ config: rodeios.config_midia_json }).from(rodeios).where(eq(rodeios.id, cancha.rodeio_id));
         let midia: z.infer<typeof configMidiaSchema>;
@@ -41,12 +41,13 @@ export function registrarJulgamentos(api: FastifyInstance, banco: Banco, placar:
         const agora = new Date().toISOString();
         const evento = { ...entrada, id: v7(), created_at: agora };
         const dados = await aplicarJulgamento(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, juiz_id: sessao.actorId });
-        await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "JULGAMENTO_REGISTRADO", payload_json: JSON.stringify(evento), occurred_at: agora });
+        const [registro] = await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "JULGAMENTO_REGISTRADO", payload_json: JSON.stringify(evento), occurred_at: agora }).returning({ seq: local_event_store.seq });
+        if (!registro) throw new Error("Evento de julgamento não registrado.");
         await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });
-        return { status: 201, dados, replay: false, atraso: midia.broadcastDelayMs } as const;
+        return { status: 201, dados, replay: false, atraso: midia.broadcastDelayMs, seq: registro.seq } as const;
       });
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
-      if (!resultado.replay && !resultado.dados.conflito) placar.agendar(cancha.id, { julgamento_id: resultado.dados.julgamento_id, volta_id: entrada.volta_id, inscricao_id: entrada.inscricao_id, resultado_binario: entrada.resultado_binario }, resultado.atraso);
+      if (!resultado.replay && !resultado.dados.conflito) placar.agendar(cancha.id, { seq: resultado.seq, julgamento_id: resultado.dados.julgamento_id, volta_id: entrada.volta_id, inscricao_id: entrada.inscricao_id, resultado_binario: entrada.resultado_binario }, resultado.atraso);
       if (!resultado.replay) await emitirInterno(api, banco, cancha.id, resultado.dados.conflito ? "cancha:conflito_julgamento" : "cancha:julgamento_interno", { ...resultado.dados, volta_id: entrada.volta_id, inscricao_id: entrada.inscricao_id, competidor_id: entrada.competidor_id, numero_tentativa: entrada.numero_tentativa, resultado_binario: entrada.resultado_binario });
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {

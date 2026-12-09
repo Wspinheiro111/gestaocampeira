@@ -84,18 +84,19 @@ export function registrarDesfazer(api: FastifyInstance, banco: Banco, placar: Pl
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, corpo.data.client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
-          return { status: 200, dados: respostaSchema.parse(JSON.parse(recibo.result_json)), replay: true } as const;
+          return { status: 200, dados: respostaSchema.parse(JSON.parse(recibo.result_json)), replay: true, seq: 0 } as const;
         }
         const evento = { julgamento_id: params.data.id, audit_id: v7(), desfeito_em: new Date().toISOString() };
         await aplicarDesfazer(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: corpo.data.device_id });
         const dados = { julgamento_id: evento.julgamento_id, desfeito_em: evento.desfeito_em };
-        await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: corpo.data.device_id, client_mutation_id: corpo.data.client_mutation_id, event_type: "JULGAMENTO_DESFEITO", payload_json: JSON.stringify(evento), occurred_at: evento.desfeito_em });
+        const [registro] = await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: corpo.data.device_id, client_mutation_id: corpo.data.client_mutation_id, event_type: "JULGAMENTO_DESFEITO", payload_json: JSON.stringify(evento), occurred_at: evento.desfeito_em }).returning({ seq: local_event_store.seq });
+        if (!registro) throw new Error("Evento de correção não registrado.");
         await tx.insert(mutation_receipts).values({ client_mutation_id: corpo.data.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.desfeito_em });
-        return { status: 200, dados, replay: false } as const;
+        return { status: 200, dados, replay: false, seq: registro.seq } as const;
       });
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       if (!resultado.replay) {
-        placar.desfazer(cancha.id, resultado.dados.julgamento_id);
+        placar.desfazer(cancha.id, resultado.dados.julgamento_id, resultado.seq);
         await emitirInterno(api, banco, cancha.id, "cancha:julgamento_desfeito", resultado.dados);
       }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);

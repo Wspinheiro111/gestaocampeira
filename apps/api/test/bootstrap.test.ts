@@ -227,6 +227,7 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     });
     const baseJulgamento = { volta_id: dadosOrdem.volta_id, inscricao_id: dadosChamada.inscricao_id, competidor_id: competidorId, device_id: hubDeviceId, occurred_at: new Date().toISOString() };
     const repeticao = { ...baseJulgamento, client_mutation_id: v7(), numero_tentativa: 1, resultado_binario: "REPETICAO" };
+    expect((await julgar({ ...repeticao, device_id: "x".repeat(201) })).status).toBe(422);
     expect((await julgar(repeticao, diretorToken)).status).toBe(403);
     const respostaRepeticao = await julgar(repeticao);
     expect(respostaRepeticao.status).toBe(201);

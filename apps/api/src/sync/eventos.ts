@@ -16,6 +16,7 @@ import { conferirToken } from "./snapshot.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
 const loteSchema = z.array(eventoSchema).min(1).max(100);
+const chamadaSchema = z.strictObject({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, ordem_id: uuidV7Schema, chamado_em: z.iso.datetime() });
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -70,7 +71,20 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
           if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
 
-          if (evento.event_type === "ORDEM_VOLTA_GERADA") {
+          if (evento.event_type === "BRETE_PONTEIRO_ATUALIZADO") {
+            const resultado = chamadaSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de chamada inválido.");
+            const p = resultado.data;
+            if (!["NARRADOR", "JUIZ", "DIRETOR_CAMPEIRO"].includes(ator.role) || p.chamado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da chamada inválido.");
+            const [cancha] = await tx.select().from(canchas).where(and(eq(canchas.id, evento.cancha_id), eq(canchas.tenant_id, evento.tenant_id), eq(canchas.rodeio_id, evento.rodeio_id), eq(canchas.ativa, 1)));
+            const [volta] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, p.volta_id), eq(voltas_baterias.cancha_id, evento.cancha_id), eq(voltas_baterias.tenant_id, evento.tenant_id), eq(voltas_baterias.status, "EM_ANDAMENTO")));
+            if (!cancha || cancha.volta_ativa_id !== p.volta_id || !volta) throw new ErroSync(409, "Volta não está ativa na cancha.");
+            const [brete] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "NA_BRETE")));
+            const [proxima] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "AGUARDANDO"))).orderBy(asc(ordem_chamada.posicao)).limit(1);
+            if (brete || !proxima || proxima.id !== p.ordem_id || proxima.inscricao_id !== p.inscricao_id || !proxima.competidor_atual_id) throw new ErroSync(409, "Chamada diverge da fila espelhada.");
+            await tx.update(ordem_chamada).set({ status: "NA_BRETE", chamado_em: p.chamado_em }).where(and(eq(ordem_chamada.id, proxima.id), eq(ordem_chamada.status, "AGUARDANDO")));
+            await tx.update(inscricoes).set({ check_in_cancha_em: p.chamado_em }).where(and(eq(inscricoes.id, p.inscricao_id), eq(inscricoes.tenant_id, evento.tenant_id), eq(inscricoes.rodeio_id, evento.rodeio_id), isNull(inscricoes.check_in_cancha_em)));
+          } else if (evento.event_type === "ORDEM_VOLTA_GERADA") {
             const resultado = ordemSchema.safeParse(evento.payload);
             if (!resultado.success) throw new ErroSync(422, "Evento de ordem inválido.");
             const p = resultado.data;

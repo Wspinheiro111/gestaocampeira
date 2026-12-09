@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
+import { io } from "socket.io-client";
+import type { Socket } from "socket.io-client";
 import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
@@ -20,6 +22,7 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
   const opcoes = { jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000" };
   let cloud: Awaited<ReturnType<typeof criarApi>> | undefined;
   let hub: Awaited<ReturnType<typeof criarApi>> | undefined;
+  let socket: Socket | undefined;
   try {
     for (const url of [urlCloud, urlHub]) {
       execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], {
@@ -163,6 +166,51 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
       expect(await bancoEspelhoOrdem.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, dadosOrdem.volta_id))).toHaveLength(1);
       expect(await bancoEspelhoOrdem.select().from(canchas).where(eq(canchas.id, canchaId))).toMatchObject([{ volta_ativa_id: dadosOrdem.volta_id }]);
     } finally { espelhoOrdem.close(); }
+    let pedidoChamada = { client_mutation_id: v7(), device_id: hubDeviceId };
+    const chamar = (pedido: object, token = diretorToken) => fetch(`${base}/api/v1/canchas/${canchaId}/chamar-proximo`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(pedido),
+    });
+    expect((await chamar(pedidoChamada, tokenHub)).status).toBe(403);
+    const pedidoConcorrente = { client_mutation_id: v7(), device_id: hubDeviceId };
+    socket = io(base, { auth: { token: diretorToken }, transports: ["websocket"] });
+    await new Promise<void>((resolve, reject) => { socket?.once("connect", resolve); socket?.once("connect_error", reject); });
+    expect(await socket.timeout(2000).emitWithAck("cancha:entrar", canchaId)).toEqual({ ok: true });
+    const eventoNaSala = new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Chamada não chegou à sala da cancha.")), 2000);
+      socket?.once("brete:atualizado", (evento: unknown) => { clearTimeout(timer); resolve(evento); });
+    });
+    const chamadas = await Promise.all([chamar(pedidoChamada), chamar(pedidoConcorrente)]);
+    expect(chamadas.map((resposta) => resposta.status).sort()).toEqual([200, 409]);
+    const chamada = chamadas.find((resposta) => resposta.status === 200);
+    if (!chamada) throw new Error("Chamada concorrente não foi aceita.");
+    if (chamadas[1] === chamada) pedidoChamada = pedidoConcorrente;
+    expect(chamada.status).toBe(200);
+    const dadosChamada = z.object({ volta_id: z.string(), inscricao_id: z.string(), ordem_id: z.string(), chamado_em: z.string() }).parse(await chamada.json());
+    expect(await eventoNaSala).toEqual(dadosChamada);
+    expect(dadosChamada.volta_id).toBe(dadosOrdem.volta_id);
+    expect(await (await chamar(pedidoChamada)).json()).toEqual(dadosChamada);
+    expect((await chamar({ ...pedidoChamada, device_id: "outro" })).status).toBe(409);
+    expect((await chamar({ ...pedidoChamada, client_mutation_id: v7() })).status).toBe(409);
+    const { client: eventosChamada, db: bancoEventosChamada } = await openDatabase({ url: urlHub });
+    try {
+      const [registro] = await bancoEventosChamada.select().from(local_event_store).where(eq(local_event_store.client_mutation_id, pedidoChamada.client_mutation_id));
+      if (!registro) throw new Error("Evento de chamada ausente.");
+      eventos = [{ seq: registro.seq, client_mutation_id: registro.client_mutation_id, device_id: registro.device_id,
+        tenant_id: registro.tenant_id, rodeio_id: registro.rodeio_id, cancha_id: canchaId, actor_user_id: registro.actor_user_id,
+        event_type: registro.event_type, occurred_at: registro.occurred_at, payload: JSON.parse(registro.payload_json) }];
+      expect(await bancoEventosChamada.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "NA_BRETE", chamado_em: dadosChamada.chamado_em }]);
+      expect(await bancoEventosChamada.select().from(inscricoes).where(eq(inscricoes.id, dadosChamada.inscricao_id))).toMatchObject([{ check_in_cancha_em: dadosChamada.chamado_em }]);
+    } finally { eventosChamada.close(); }
+    const [eventoChamada] = eventos;
+    if (!eventoChamada) throw new Error("Evento de chamada ausente.");
+    expect((await enviarEventos([{ ...eventoChamada, payload: { ...dadosChamada, inscricao_id: v7() } }])).status).toBe(409);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    const { client: espelhoChamada, db: bancoEspelhoChamada } = await openDatabase({ url: urlCloud });
+    try {
+      expect(await bancoEspelhoChamada.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "NA_BRETE", chamado_em: dadosChamada.chamado_em }]);
+      expect(await bancoEspelhoChamada.select().from(inscricoes).where(eq(inscricoes.id, dadosChamada.inscricao_id))).toMatchObject([{ check_in_cancha_em: dadosChamada.chamado_em }]);
+    } finally { espelhoChamada.close(); }
     const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
     const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });
     try { await bancoCloud.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, segundoRodeio)); }
@@ -189,6 +237,7 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     expect(replay.status).toBe(200);
     expect(await replay.json()).toEqual({ tenant_id: tenantId, rodeio_id: rodeioId });
   } finally {
+    socket?.disconnect();
     await hub?.close();
     await cloud?.close();
     await rm(pasta, { recursive: true, force: true });

@@ -8,6 +8,7 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
+import { registrarSnapshot } from "./sync/snapshot.js";
 import { registrarResgate } from "./prefila/resgatar.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
@@ -16,6 +17,7 @@ import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rot
 const configSchema = z.object({
   databaseUrl: z.string().min(1),
   databaseAuthToken: z.string().optional(),
+  hubSyncToken: z.string().min(32).optional(),
   jwtSecret: z.string().min(32),
   webOrigin: z.url().refine((value) => {
     const url = new URL(value);
@@ -75,6 +77,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     }
     if (configuracao.servico === "NUVEM") {
       registrarPreFilaPublica(api, db);
+      registrarSnapshot(api, db, configuracao.hubSyncToken);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
     }
 

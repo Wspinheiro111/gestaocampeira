@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
 import { codigoCurtoSchema, preFilaSchema } from "@gestao-campeira/contracts";
-import { mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
+import { mutation_receipts, openDatabase, pre_inscricoes_fila, tenants, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -23,8 +23,27 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
         env: { ...process.env, NODE_ENV: "test", DATABASE_URL: databaseUrl },
       });
     }
-    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000" });
+    const hubSyncToken = "credencial-de-sincronizacao-para-teste-de-integracao";
+    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", hubSyncToken, webOrigin: "http://localhost:3000" });
     const base = await api.listen({ host: "127.0.0.1", port: 0 });
+    const snapshot = `${base}/api/v1/sync/snapshot/018f7f11-0000-7000-8000-000000000002`;
+    expect((await fetch(snapshot)).status).toBe(401);
+    expect((await fetch(snapshot, { headers: { authorization: "Bearer credencial-incorreta" } })).status).toBe(401);
+    const { client: outros, db: bancoOutros } = await openDatabase({ url: databaseUrl });
+    try {
+      const agora = new Date().toISOString();
+      const tenantId = v7();
+      await bancoOutros.insert(tenants).values({ id: tenantId, nome_entidade: "Outro CTG", slug: "outro-ctg", cidade: "Santa Maria", uf: "RS", created_at: agora, updated_at: agora });
+      await bancoOutros.insert(usuarios).values({ id: v7(), tenant_id: tenantId, nome: "Outro patrão", role: "PATRAO", created_at: agora });
+    } finally { outros.close(); }
+    const transferencia = await fetch(snapshot, { headers: { authorization: `Bearer ${hubSyncToken}` } });
+    expect(transferencia.status).toBe(200);
+    expect(transferencia.headers.get("cache-control")).toBe("no-store");
+    const dadosSnapshot = z.object({ tenant: z.object({ nome_entidade: z.string() }), usuarios: z.array(z.object({ nome: z.string() })), inscricoes: z.array(z.unknown()), membros: z.array(z.unknown()) }).parse(await transferencia.json());
+    expect(dadosSnapshot.tenant.nome_entidade).toBe("CTG Sentinela das Missões");
+    expect(dadosSnapshot.usuarios.map(({ nome }) => nome)).not.toContain("Outro patrão");
+    expect(dadosSnapshot.inscricoes).toHaveLength(38);
+    expect(dadosSnapshot.membros.length).toBeGreaterThan(38);
     const enviar = (corpo: object) => fetch(`${base}/api/v1/publico/rodeios/38-rodeio-santo-angelo/pre-fila`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo),
     });

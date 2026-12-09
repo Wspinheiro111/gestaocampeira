@@ -245,14 +245,25 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     if (!resultadoPositivo || !resultadoConflito) throw new Error("Conflito de tablets não preservado.");
     expect(resultadoConflito.julgamento_ativo_id).toBe(resultadoPositivo.julgamento_id);
     expect((await julgar({ ...baseJulgamento, client_mutation_id: v7(), numero_tentativa: 3, resultado_binario: "NEGATIVA" })).status).toBe(409);
+    const pedidoDesfazer = { client_mutation_id: v7(), device_id: hubDeviceId };
+    const desfazer = (dados: object) => fetch(`${base}/api/v1/canchas/${canchaId}/julgamentos/${resultadoPositivo.julgamento_id}/desfazer`, {
+      method: "POST", headers: { authorization: `Bearer ${juizToken}`, "content-type": "application/json" }, body: JSON.stringify(dados),
+    });
+    const desfeito = await desfazer(pedidoDesfazer);
+    expect(desfeito.status).toBe(200);
+    expect(await (await desfazer(pedidoDesfazer)).json()).toEqual(await desfeito.json());
+    const corrigido = await julgar({ ...positivo, client_mutation_id: v7(), resultado_binario: "POSITIVA" });
+    expect(corrigido.status).toBe(201);
+    const corrigidoId = z.object({ julgamento_id: z.string() }).parse(await corrigido.json()).julgamento_id;
     const { client: lerJulgamentos, db: bancoJulgamentos } = await openDatabase({ url: urlHub });
     try {
       const registros = await bancoJulgamentos.select().from(julgamentos).where(eq(julgamentos.volta_id, dadosOrdem.volta_id));
-      expect(registros).toHaveLength(3);
+      expect(registros).toHaveLength(4);
       expect(registros.filter((item) => item.is_superseded === 0)).toHaveLength(2);
+      expect(registros.find((item) => item.id === resultadoPositivo.julgamento_id)).toMatchObject({ is_superseded: 1, superseded_by: corrigidoId });
       expect(registros.filter((item) => item.conflict_review_required === 1)).toMatchObject([{ is_superseded: 1, superseded_by: resultadoPositivo.julgamento_id }]);
       expect(await bancoJulgamentos.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "CONCLUIDO" }]);
-      const eventosNovos = (await bancoJulgamentos.select().from(local_event_store).orderBy(asc(local_event_store.seq))).filter((item) => item.event_type === "JULGAMENTO_REGISTRADO");
+      const eventosNovos = (await bancoJulgamentos.select().from(local_event_store).orderBy(asc(local_event_store.seq))).filter((item) => ["JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO"].includes(item.event_type));
       eventos = eventosNovos.map((registro) => ({ seq: registro.seq, client_mutation_id: registro.client_mutation_id, device_id: registro.device_id,
         tenant_id: registro.tenant_id, rodeio_id: registro.rodeio_id, cancha_id: canchaId, actor_user_id: registro.actor_user_id,
         event_type: registro.event_type, occurred_at: registro.occurred_at, payload: JSON.parse(registro.payload_json) }));
@@ -262,9 +273,12 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     const { client: espelhoJulgamentos, db: bancoEspelhoJulgamentos } = await openDatabase({ url: urlCloud });
     try {
       const registros = await bancoEspelhoJulgamentos.select().from(julgamentos).where(eq(julgamentos.volta_id, dadosOrdem.volta_id));
-      expect(registros).toHaveLength(3);
+      expect(registros).toHaveLength(4);
       expect(registros.filter((item) => item.conflict_review_required === 1)).toMatchObject([{ is_superseded: 1, superseded_by: resultadoPositivo.julgamento_id }]);
+      expect(registros.filter((item) => item.is_superseded === 0)).toHaveLength(2);
+      expect(registros.find((item) => item.id === resultadoPositivo.julgamento_id)).toMatchObject({ is_superseded: 1, superseded_by: corrigidoId });
       expect(await bancoEspelhoJulgamentos.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "CONCLUIDO" }]);
+      expect(await bancoEspelhoJulgamentos.select().from(audit_logs).where(eq(audit_logs.registro_id, resultadoPositivo.julgamento_id))).toMatchObject([{ acao: "DESFAZER_JULGAMENTO" }]);
     } finally { espelhoJulgamentos.close(); }
     const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
     const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });

@@ -16,6 +16,7 @@ import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarOrdem } from "./voltas/ordem.js";
 import { registrarChamada } from "./cancha/chamar.js";
 import { registrarJulgamentos } from "./cancha/julgamentos.js";
+import { registrarDesfazer } from "./cancha/desfazer.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
@@ -96,6 +97,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarOrdem(api, db);
       registrarChamada(api, db);
       registrarJulgamentos(api, db);
+      registrarDesfazer(api, db);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {

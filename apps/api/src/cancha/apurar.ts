@@ -45,6 +45,13 @@ export async function aplicarJulgamento(tx: Transacao, entrada: Entrada) {
   const nova = engine.avaliarVolta(membros.map((m) => m.competidor_id), [...ativas, { competidor_id: entrada.competidor_id, numero_tentativa: entrada.numero_tentativa, resultado_binario: entrada.resultado_binario, is_superseded: 0 }], volta.numero_volta);
   const proximo = resolveNextPointer(nova.membros);
   await tx.insert(julgamentos).values(entrada);
+  // Um lançamento desfeito permanece no histórico; a próxima versão fecha o vínculo de supersessão.
+  for (const anterior of anteriores) {
+    if (anterior.is_superseded === 1 && anterior.superseded_by === null && anterior.conflict_review_required === 0
+      && anterior.competidor_id === entrada.competidor_id && anterior.numero_tentativa === entrada.numero_tentativa) {
+      await tx.update(julgamentos).set({ superseded_by: entrada.id }).where(and(eq(julgamentos.id, anterior.id), isNull(julgamentos.superseded_by)));
+    }
+  }
   let proximaInscricaoId: string | null = null;
   if (proximo.status === "NA_BRETE") {
     await tx.update(ordem_chamada).set({ ordem_membro_atual: proximo.ordem_membro_atual, competidor_atual_id: proximo.competidor_atual_id }).where(eq(ordem_chamada.id, fila.id));

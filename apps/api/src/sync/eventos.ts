@@ -14,6 +14,7 @@ import { jsonCanonico } from "../prefila/rotas.js";
 import { conferirToken } from "./snapshot.js";
 import { aplicarJulgamento, ErroApuracao } from "../cancha/apurar.js";
 import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
+import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
@@ -73,7 +74,12 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
           if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
 
-          if (evento.event_type === "JULGAMENTO_REGISTRADO") {
+          if (evento.event_type === "JULGAMENTO_DESFEITO") {
+            const resultado = desfazerEventoSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de correção inválido.");
+            if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || resultado.data.desfeito_em !== evento.occurred_at) throw new ErroSync(409, "Correção fora do escopo do evento.");
+            await aplicarDesfazer(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
+          } else if (evento.event_type === "JULGAMENTO_REGISTRADO") {
             const resultado = julgamentoEventoSchema.safeParse(evento.payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de julgamento inválido.");
             const p = resultado.data;

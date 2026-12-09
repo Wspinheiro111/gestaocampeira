@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq, inArray } from "drizzle-orm";
-import { inscricao_membros, inscricoes, modalidades, openDatabase, ordem_chamada, rodeios, usuarios } from "@gestao-campeira/db";
+import { audit_logs, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, rodeios, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -56,17 +56,53 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
         client_mutation_id: v7(), volta_id, inscricao_id, competidor_id, numero_tentativa, resultado_binario, device_id: "tablet-juiz", occurred_at: new Date().toISOString(),
       });
       expect((await lancar(segundo.competidor_id, 1, "POSITIVA")).statusCode).toBe(409);
-      expect((await lancar(primeiro.competidor_id, 1, "POSITIVA")).statusCode).toBe(201);
+      const primeiroLancamento = await lancar(primeiro.competidor_id, 1, "POSITIVA");
+      expect(primeiroLancamento.statusCode).toBe(201);
+      const primeiroId = z.object({ julgamento_id: z.string() }).parse(primeiroLancamento.json()).julgamento_id;
       expect(await banco.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, inscricao_id))).toMatchObject([{ status: "NA_BRETE", ordem_membro_atual: 2, competidor_atual_id: segundo.competidor_id }]);
       expect((await lancar(segundo.competidor_id, 1, "REPETICAO")).statusCode).toBe(201);
       expect((await lancar(segundo.competidor_id, 2, "FALTA")).statusCode).toBe(201);
-      expect((await lancar(segundo.competidor_id, 3, "POSITIVA")).statusCode).toBe(201);
+      const ultimo = await lancar(segundo.competidor_id, 3, "POSITIVA");
+      expect(ultimo.statusCode).toBe(201);
+      const ultimoId = z.object({ julgamento_id: z.string() }).parse(ultimo.json()).julgamento_id;
       const fila = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta_id)).orderBy(asc(ordem_chamada.posicao));
       expect(fila).toHaveLength(2);
       expect(fila[0]).toMatchObject({ inscricao_id, status: "CONCLUIDO" });
       expect(fila[1]).toMatchObject({ status: "NA_BRETE", chamado_em: expect.any(String) });
       const [seguinte] = fila[1] ? await banco.select().from(inscricoes).where(eq(inscricoes.id, fila[1].inscricao_id)) : [];
       expect(seguinte?.check_in_cancha_em).toBe(fila[1]?.chamado_em);
+      const pedido = { client_mutation_id: v7(), device_id: "tablet-juiz" };
+      const desfazer = (id: string, dados = pedido) => post(`canchas/${canchaId}/julgamentos/${id}/desfazer`, juizToken, dados);
+      expect((await desfazer(primeiroId)).statusCode).toBe(409);
+      const desfeito = await desfazer(ultimoId);
+      expect(desfeito.statusCode).toBe(200);
+      expect((await desfazer(ultimoId)).json()).toEqual(desfeito.json());
+      expect((await desfazer(ultimoId, { ...pedido, device_id: "outro" })).statusCode).toBe(409);
+      const filaRestaurada = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta_id)).orderBy(asc(ordem_chamada.posicao));
+      expect(filaRestaurada[0]).toMatchObject({ status: "NA_BRETE", competidor_atual_id: segundo.competidor_id, concluido_em: null });
+      expect(filaRestaurada[1]).toMatchObject({ status: "AGUARDANDO", chamado_em: null });
+      expect(await banco.select().from(julgamentos).where(eq(julgamentos.id, ultimoId))).toMatchObject([{ is_superseded: 1 }]);
+      expect(await banco.select().from(audit_logs).where(eq(audit_logs.registro_id, ultimoId))).toMatchObject([{ acao: "DESFAZER_JULGAMENTO", pin_verificado: 0 }]);
+      const corrigido = await lancar(segundo.competidor_id, 3, "NEGATIVA");
+      expect(corrigido.statusCode).toBe(201);
+      const corrigidoId = z.object({ julgamento_id: z.string() }).parse(corrigido.json()).julgamento_id;
+      expect(await banco.select().from(julgamentos).where(eq(julgamentos.id, ultimoId))).toMatchObject([{ is_superseded: 1, superseded_by: corrigidoId }]);
+      const proximaInscricao = filaRestaurada[1]?.inscricao_id;
+      if (!proximaInscricao) throw new Error("Próxima equipe ausente.");
+      const proximaEquipe = await banco.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, proximaInscricao)).orderBy(asc(inscricao_membros.ordem_na_equipe));
+      const [a, b] = proximaEquipe;
+      if (!a || !b) throw new Error("Próxima equipe incompleta.");
+      const lancarSeguinte = (competidor_id: string, numero_tentativa: number) => post(`canchas/${canchaId}/julgamentos`, juizToken, {
+        client_mutation_id: v7(), volta_id, inscricao_id: proximaInscricao, competidor_id, numero_tentativa, resultado_binario: "POSITIVA", device_id: "tablet-juiz", occurred_at: new Date().toISOString(),
+      });
+      expect((await lancarSeguinte(a.competidor_id, 1)).statusCode).toBe(201);
+      expect((await lancarSeguinte(b.competidor_id, 1)).statusCode).toBe(201);
+      const finalSeguinte = await lancarSeguinte(b.competidor_id, 2);
+      expect(finalSeguinte.statusCode).toBe(201);
+      expect((await desfazer(corrigidoId, { client_mutation_id: v7(), device_id: "tablet-juiz" })).statusCode).toBe(409);
+      const finalSeguinteId = z.object({ julgamento_id: z.string() }).parse(finalSeguinte.json()).julgamento_id;
+      await new Promise((resolve) => setTimeout(resolve, 5100));
+      expect((await desfazer(finalSeguinteId, { client_mutation_id: v7(), device_id: "tablet-juiz" })).statusCode).toBe(409);
     } finally { leitura.close(); }
   } finally { await api?.close(); await rm(pasta, { recursive: true, force: true }); }
 }, 30_000);

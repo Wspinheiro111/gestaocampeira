@@ -18,7 +18,8 @@
   },
   "pnpm": {
     "overrides": {
-      "@esbuild-kit/core-utils>esbuild": "0.25.12"
+      "@esbuild-kit/core-utils>esbuild": "0.25.12",
+      "engine.io-client>ws": "8.23.0"
     }
   }
 }

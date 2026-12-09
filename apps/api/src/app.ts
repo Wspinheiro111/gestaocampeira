@@ -7,6 +7,7 @@ import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { criarSalas } from "./realtime/salas.js";
 import { registrarResgate } from "./prefila/resgatar.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
@@ -64,6 +65,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       request.log.error({ id: request.id }, "Falha ao processar requisição");
       return reply.code(500).send({ erro: "Falha ao processar a requisição." });
     });
+    const io = criarSalas(api, db, configuracao.webOrigin);
+    api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
     if (configuracao.servico === "HUB") {

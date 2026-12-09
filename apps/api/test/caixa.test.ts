@@ -25,7 +25,7 @@ it("abre e fecha caixa no Hub com reenvio idempotente e evento transacional", as
     const { client, db } = await openDatabase({ url: databaseUrl });
     try { await db.update(rodeios).set({ status: "EM_ANDAMENTO" }).where(eq(rodeios.id, rodeioId)); }
     finally { client.close(); }
-    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
+    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example", servico: "HUB" });
     const base = await api.listen({ host: "127.0.0.1", port: 0 });
     const login = await fetch(`${base}/api/v1/auth/login-pin`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rodeio_id: rodeioId, pin: "666666" }),
@@ -70,7 +70,9 @@ it("abre e fecha caixa no Hub com reenvio idempotente e evento transacional", as
     const inscrito = await inscrever();
     expect(inscrito.status).toBe(201);
     const inscricao = await inscrito.json();
-    expect(inscricao).toMatchObject({ posicao: 6 });
+    expect(inscricao).toMatchObject({ posicao: 6, comprovante_base64: expect.any(String) });
+    const comprovante = z.object({ comprovante_base64: z.string() }).parse(inscricao);
+    expect(Buffer.from(comprovante.comprovante_base64, "base64").includes(Buffer.from("https://rodeio.example/r/38-rodeio-santo-angelo"))).toBe(true);
     expect(await (await inscrever()).json()).toEqual(inscricao);
     const fechamento = { client_mutation_id: v7(), device_id: "balcao-1", saldo_declarado_centavos: 9900 };
     const encerrado = await post(`${dados.sessao_id}/fechar`, fechamento);

@@ -36,14 +36,14 @@ export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRod
   codigo: string;
   modalidade: string;
   integrantes: readonly string[];
-  posicao: number;
+  posicao: number | null;
   valorCentavos: number;
   pagamento: Pagamento;
   origemPortal: string;
   slug: string;
   turbo?: boolean;
 }): Uint8Array {
-  if (!Number.isSafeInteger(inscricao.posicao) || inscricao.posicao < 1) throw new RangeError("Posição de chamada inválida.");
+  if (inscricao.posicao !== null && (!Number.isSafeInteger(inscricao.posicao) || inscricao.posicao < 1)) throw new RangeError("Posição de chamada inválida.");
   const portal = new URL(inscricao.origemPortal);
   if (!["https:", "http:"].includes(portal.protocol) || portal.username || portal.password) throw new RangeError("Endereço do portal inválido.");
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(inscricao.slug)) throw new RangeError("Identificador do rodeio inválido.");
@@ -52,7 +52,7 @@ export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRod
     { texto: inscricao.codigo, destaque: true, centro: true },
     texto(inscricao.modalidade),
     ...inscricao.integrantes.map((nome, indice) => texto(`${indice + 1}. ${nome}`)),
-    texto(`Posição na fila: ${inscricao.posicao}`),
+    texto(`Posição na fila: ${inscricao.posicao ?? "a definir"}`),
     texto(`Valor: ${formatarReais(valorPago(inscricao.valorCentavos))}`),
     texto(`Pagamento: ${inscricao.pagamento}`),
     separador,

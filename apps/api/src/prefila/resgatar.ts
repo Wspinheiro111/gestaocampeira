@@ -5,9 +5,11 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { calculateAgeOnDate, codigoCurtoSchema, membroInscricaoSchema, membrosParaRodeioSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { insertIntoLiveQueue } from "@gestao-campeira/engines";
+import { imprimirInscricao } from "@gestao-campeira/thermal";
+import type { PerfilBobina } from "@gestao-campeira/thermal";
 import {
   categorias, competidores, inscricao_membros, inscricoes, local_event_store, modalidades, mutation_receipts,
-  openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias,
+  openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, tenants, transacoes_financeiras, voltas_baterias,
 } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 
@@ -19,10 +21,10 @@ const bodySchema = z.strictObject({
   device_id: z.string().trim().min(1).max(200),
   metodo: z.enum(["DINHEIRO", "PIX", "CARTAO_CREDITO", "CARTAO_DEBITO"]),
 });
-const resultadoSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: z.number().int().positive().nullable() });
+const resultadoSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: z.number().int().positive().nullable(), comprovante_base64: z.string().optional() });
 class SemPosicao extends Error {}
 
-export function registrarResgate(api: FastifyInstance, banco: Banco): void {
+export function registrarResgate(api: FastifyInstance, banco: Banco, portalUrl: string | undefined, perfil: PerfilBobina): void {
   api.post("/api/v1/rodeios/:id/inscricoes/turbo", async (request, reply) => {
     const params = z.object({ id: uuidV7Schema }).safeParse(request.params);
     const body = bodySchema.safeParse(request.body);
@@ -37,6 +39,7 @@ export function registrarResgate(api: FastifyInstance, banco: Banco): void {
         if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
         return { status: 201, dados: resultadoSchema.parse(JSON.parse(recibo.result_json)) } as const;
       }
+      if (!portalUrl) return { status: 503, erro: "Configure o endereço público do portal para gerar o comprovante." } as const;
       const [rodeio] = await tx.select().from(rodeios).where(and(eq(rodeios.id, rodeioId), eq(rodeios.tenant_id, sessao.tenantId)));
       if (!rodeio || rodeio.status !== "EM_ANDAMENTO") return { status: 409, erro: "O rodeio precisa estar em andamento." } as const;
       const [caixa] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, entrada.sessao_caixa_id),
@@ -146,7 +149,15 @@ export function registrarResgate(api: FastifyInstance, banco: Banco): void {
       });
       await tx.update(pre_inscricoes_fila).set({ status: "RESGATADA", inscricao_gerada_id: inscricaoId })
         .where(and(eq(pre_inscricoes_fila.id, fila.id), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO")));
-      const dados = { inscricao_id: inscricaoId, codigo_formacao: codigo, posicao };
+      const [entidade] = await tx.select({ nome: tenants.nome_entidade }).from(tenants).where(eq(tenants.id, sessao.tenantId));
+      if (!entidade) throw new Error("Entidade indisponível para o comprovante.");
+      const comprovante = imprimirInscricao(perfil, {
+        entidade: entidade.nome, evento: rodeio.nome, codigo, modalidade: modalidade.nome,
+        integrantes: competidoresParaInscricao.map((membro) => membro.nome), posicao, valorCentavos: valor,
+        pagamento: entrada.metodo === "DINHEIRO" ? "DINHEIRO" : entrada.metodo === "PIX" ? "PIX" : "CARTÃO",
+        origemPortal: portalUrl, slug: rodeio.slug, turbo: true,
+      });
+      const dados = { inscricao_id: inscricaoId, codigo_formacao: codigo, posicao, comprovante_base64: Buffer.from(comprovante).toString("base64") };
       const [inscricaoPersistida] = await tx.select().from(inscricoes).where(eq(inscricoes.id, inscricaoId));
       const integrantesPersistidos = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricaoId));
       const cadastros = await tx.select().from(competidores).where(inArray(competidores.id, competidoresParaInscricao.map((membro) => membro.competidor_id)));

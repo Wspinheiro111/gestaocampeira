@@ -22,6 +22,11 @@ const configSchema = z.object({
   }),
   log: z.boolean().optional(),
   servico: z.enum(["NUVEM", "HUB"]).default("NUVEM"),
+  portalUrl: z.url().refine((valor) => {
+    const url = new URL(valor);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && valor === url.origin;
+  }).optional(),
+  perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
 });
 export type ConfiguracaoApi = z.input<typeof configSchema>;
 
@@ -63,7 +68,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarConsultaPreFila(api, db);
     if (configuracao.servico === "HUB") {
       registrarCaixa(api, db);
-      registrarResgate(api, db);
+      registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
       registrarPreFilaPublica(api, db);

@@ -61,11 +61,16 @@ it("abre e fecha caixa no Hub com reenvio idempotente e evento transacional", as
     try {
       expect(await bancoVerificacao.select().from(inscricoes)).toHaveLength(38);
       expect(await bancoVerificacao.select().from(local_event_store)).toHaveLength(1);
-      await bancoVerificacao.update(voltas_baterias).set({ status: "ENCERRADA" }).where(eq(voltas_baterias.id, voltaId));
+      const candidatas = await bancoVerificacao.select().from(inscricoes)
+        .where(eq(inscricoes.modalidade_id, "018f7f11-0000-7000-8000-000000000014"));
+      for (const [indice, candidata] of candidatas.slice(0, 4).entries()) {
+        await bancoVerificacao.insert(ordem_chamada).values({ id: v7(), volta_id: voltaId, inscricao_id: candidata.id, posicao: indice + 2, status: "AGUARDANDO" });
+      }
     } finally { verificacao.close(); }
     const inscrito = await inscrever();
     expect(inscrito.status).toBe(201);
     const inscricao = await inscrito.json();
+    expect(inscricao).toMatchObject({ posicao: 6 });
     expect(await (await inscrever()).json()).toEqual(inscricao);
     const fechamento = { client_mutation_id: v7(), device_id: "balcao-1", saldo_declarado_centavos: 9900 };
     const encerrado = await post(`${dados.sessao_id}/fechar`, fechamento);

@@ -59,6 +59,12 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       const primeiroLancamento = await lancar(primeiro.competidor_id, 1, "POSITIVA");
       expect(primeiroLancamento.statusCode).toBe(201);
       const primeiroId = z.object({ julgamento_id: z.string() }).parse(primeiroLancamento.json()).julgamento_id;
+      const revisaoSemPapel = await post(`canchas/${canchaId}/julgamentos/${primeiroId}/revisar`, juizToken, { client_mutation_id: v7(), pin: "444444", motivo: "Conferência da marcação", resultado_binario: "NEGATIVA", device_id: "tablet-juiz" });
+      expect(revisaoSemPapel.statusCode).toBe(403);
+      await banco.update(modalidades).set({ tipo_motor: "GINETEADA" }).where(eq(modalidades.id, modalidadeId));
+      const revisaoOutroMotor = await post(`canchas/${canchaId}/julgamentos/${primeiroId}/revisar`, diretorToken, { client_mutation_id: v7(), pin: "222222", motivo: "Conferência da marcação", resultado_binario: "NEGATIVA", device_id: "diretor" });
+      expect(revisaoOutroMotor.statusCode).toBe(409);
+      await banco.update(modalidades).set({ tipo_motor: "TIRO_DE_LACO" }).where(eq(modalidades.id, modalidadeId));
       expect(await banco.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, inscricao_id))).toMatchObject([{ status: "NA_BRETE", ordem_membro_atual: 2, competidor_atual_id: segundo.competidor_id }]);
       expect((await lancar(segundo.competidor_id, 1, "REPETICAO")).statusCode).toBe(201);
       expect((await lancar(segundo.competidor_id, 2, "FALTA")).statusCode).toBe(201);

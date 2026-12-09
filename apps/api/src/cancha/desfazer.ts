@@ -9,6 +9,8 @@ import type { Armada } from "@gestao-campeira/engines";
 import { audit_logs, canchas, inscricao_membros, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
+import type { Placar } from "../realtime/placar.js";
+import { emitirInterno } from "../realtime/salas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -66,7 +68,7 @@ export async function aplicarDesfazer(tx: Transacao, entrada: Desfazer): Promise
   await tx.insert(audit_logs).values({ id: entrada.audit_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, entidade_alvo: "julgamentos", registro_id: alvo.id, acao: "DESFAZER_JULGAMENTO", usuario_id: entrada.actor_id, motivo: "Correção imediata na janela de cinco segundos", device_id: entrada.device_id, valor_anterior_json: JSON.stringify({ resultado_binario: alvo.resultado_binario }), valor_novo_json: JSON.stringify({ is_superseded: 1 }), created_at: entrada.desfeito_em });
 }
 
-export function registrarDesfazer(api: FastifyInstance, banco: Banco): void {
+export function registrarDesfazer(api: FastifyInstance, banco: Banco, placar: Placar): void {
   api.post("/api/v1/canchas/:canchaId/julgamentos/:id/desfazer", async (request, reply) => {
     const params = z.strictObject({ canchaId: uuidV7Schema, id: uuidV7Schema }).safeParse(request.params);
     const corpo = corpoSchema.safeParse(request.body);
@@ -92,7 +94,10 @@ export function registrarDesfazer(api: FastifyInstance, banco: Banco): void {
         return { status: 200, dados, replay: false } as const;
       });
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
-      if (!resultado.replay) api.salas.to(`cancha:${cancha.id}`).emit("cancha:julgamento_desfeito", resultado.dados);
+      if (!resultado.replay) {
+        placar.desfazer(cancha.id, resultado.dados.julgamento_id);
+        await emitirInterno(api, banco, cancha.id, "cancha:julgamento_desfeito", resultado.dados);
+      }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });

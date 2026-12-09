@@ -9,6 +9,8 @@ import { audit_logs, canchas, homologacao_pin, julgamentos, local_event_store, m
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
 import { recalcularRevisao } from "./recalcular-revisao.js";
+import type { Placar } from "../realtime/placar.js";
+import { emitirInterno } from "../realtime/salas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -37,9 +39,10 @@ export async function aplicarRevisao(tx: Transacao, entrada: Revisao) {
   if (alvo.conflict_review_required === 1) await tx.update(julgamentos).set({ conflict_review_required: 0 }).where(eq(julgamentos.id, alvo.id));
   await tx.insert(audit_logs).values({ id: entrada.audit_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, entidade_alvo: "julgamentos", registro_id: alvo.id, acao: "REVISAR_JULGAMENTO", usuario_id: entrada.actor_id, pin_verificado: 1, valor_anterior_json: JSON.stringify({ julgamento_ativo_id: ativo.id, resultado_binario: ativo.resultado_binario }), valor_novo_json: JSON.stringify({ julgamento_id: entrada.substituto_id, resultado_binario: entrada.resultado_binario }), motivo: entrada.motivo, device_id: entrada.device_id, created_at: entrada.revisado_em });
   await tx.insert(homologacao_pin).values({ id: entrada.pin_evidencia_id, client_mutation_id: entrada.client_mutation_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, volta_id: alvo.volta_id, usuario_id: entrada.actor_id, audit_log_id: entrada.audit_id, acao: "REVISAR_JULGAMENTO", verificado_em: entrada.revisado_em });
+  return { anterior_id: ativo.id, volta_id: ativo.volta_id, inscricao_id: ativo.inscricao_id };
 }
 
-export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: string): void {
+export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: string, placar: Placar): void {
   api.post("/api/v1/canchas/:canchaId/julgamentos/:id/revisar", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ canchaId: uuidV7Schema, id: uuidV7Schema }).safeParse(request.params);
     const corpo = corpoSchema.safeParse(request.body);
@@ -62,14 +65,17 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
         const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
         if (!ator?.pin || !await compare(entrada.pin, ator.pin)) return { status: 403, erro: "PIN inválido." } as const;
         const evento = { julgamento_id: params.data.id, substituto_id: v7(), audit_id: v7(), pin_evidencia_id: v7(), resultado_binario: entrada.resultado_binario, motivo: entrada.motivo, revisado_em: new Date().toISOString() };
-        await aplicarRevisao(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id });
+        const detalhes = await aplicarRevisao(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id });
         const dados = { julgamento_id: evento.substituto_id };
         await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "JULGAMENTO_REVISADO", payload_json: JSON.stringify(evento), occurred_at: evento.revisado_em });
         await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.revisado_em });
-        return { status: 200, dados, replay: false } as const;
+        return { status: 200, dados, detalhes, replay: false } as const;
       });
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
-      if (!resultado.replay) api.salas.to(`cancha:${cancha.id}`).emit("cancha:julgamento_revisado", { ...resultado.dados, revisado: true });
+      if (!resultado.replay) {
+        placar.revisar(cancha.id, resultado.detalhes.anterior_id, { julgamento_id: resultado.dados.julgamento_id, volta_id: resultado.detalhes.volta_id, inscricao_id: resultado.detalhes.inscricao_id, resultado_binario: entrada.resultado_binario });
+        await emitirInterno(api, banco, cancha.id, "cancha:julgamento_revisado", { ...resultado.dados, revisado: true });
+      }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });

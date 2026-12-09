@@ -8,6 +8,7 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
+import { criarPlacar } from "./realtime/placar.js";
 import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
@@ -89,6 +90,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       return reply.code(500).send({ erro: "Falha ao processar a requisição." });
     });
     const io = criarSalas(api, db, configuracao.webOrigin);
+    const placar = criarPlacar(api, db);
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
@@ -97,9 +99,9 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarCaixa(api, db);
       registrarOrdem(api, db);
       registrarChamada(api, db);
-      registrarJulgamentos(api, db);
-      registrarDesfazer(api, db);
-      registrarRevisao(api, db, configuracao.jwtSecret);
+      registrarJulgamentos(api, db, placar);
+      registrarDesfazer(api, db, placar);
+      registrarRevisao(api, db, configuracao.jwtSecret, placar);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {

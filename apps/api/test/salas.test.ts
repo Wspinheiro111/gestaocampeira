@@ -5,9 +5,13 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
+import { openDatabase, usuarios } from "@gestao-campeira/db";
+import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { criarApi } from "../src/app.js";
+import { emitirInterno } from "../src/realtime/salas.js";
+import { eq } from "drizzle-orm";
 
 it("entrega eventos apenas à cancha autorizada e rejeita assinaturas fora do rodeio", async () => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-salas-"));
@@ -21,6 +25,11 @@ it("entrega eventos apenas à cancha autorizada e rejeita assinaturas fora do ro
         env: { ...process.env, NODE_ENV: "test", DATABASE_URL: databaseUrl },
       });
     }
+    const tenantId = "018f7f11-0000-7000-8000-000000000001";
+    const midiaId = v7();
+    const { client, db } = await openDatabase({ url: databaseUrl });
+    try { await db.insert(usuarios).values({ id: midiaId, tenant_id: tenantId, nome: "Mídia", role: "MIDIA", created_at: new Date().toISOString() }); }
+    finally { client.close(); }
     api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
     const base = await api.listen({ host: "127.0.0.1", port: 0 });
     const login = await fetch(`${base}/api/v1/auth/login-pin`, {
@@ -39,14 +48,31 @@ it("entrega eventos apenas à cancha autorizada e rejeita assinaturas fora do ro
     const cancha2 = "018f7f11-0000-7000-8000-000000000005";
     expect(await c1.timeout(2000).emitWithAck("cancha:entrar", cancha1)).toEqual({ ok: true });
     expect(await c2.timeout(2000).emitWithAck("cancha:entrar", cancha2)).toEqual({ ok: true });
+    const midia = io(base, { auth: { token: api.jwt.sign({ sub: midiaId, tenant_id: tenantId, rodeio_id: "018f7f11-0000-7000-8000-000000000002" }) }, transports: ["websocket"] });
+    sockets.push(midia);
+    await new Promise<void>((resolve, reject) => { midia.once("connect", resolve); midia.once("connect_error", reject); });
+    expect(await midia.timeout(2000).emitWithAck("cancha:entrar", cancha1)).toEqual({ ok: true });
     expect(await c1.timeout(2000).emitWithAck("cancha:entrar", "018f7f11-0000-7000-8000-000000000099")).toEqual({ ok: false });
     const recebida = new Promise<unknown>((resolve) => c1.once("cancha:julgamento_interno", resolve));
     let vazou = false;
+    let vazouParaMidia = false;
     c2.on("cancha:julgamento_interno", () => { vazou = true; });
-    api.salas.to(`cancha:${cancha1}`).emit("cancha:julgamento_interno", { resultado: "POSITIVA" });
+    midia.on("cancha:julgamento_interno", () => { vazouParaMidia = true; });
+    api.salas.to(`cancha:${cancha1}:interno`).emit("cancha:julgamento_interno", { resultado: "POSITIVA" });
     expect(await recebida).toEqual({ resultado: "POSITIVA" });
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(vazou).toBe(false);
+    expect(vazouParaMidia).toBe(false);
+    const juizId = z.object({ sub: z.string() }).parse(api.jwt.verify(token)).sub;
+    const { client: atualizacao, db: bancoAtualizado } = await openDatabase({ url: databaseUrl });
+    try {
+      await bancoAtualizado.update(usuarios).set({ role: "MIDIA" }).where(eq(usuarios.id, juizId));
+      let recebidoAposMudanca = false;
+      c1.once("cancha:conflito_julgamento", () => { recebidoAposMudanca = true; });
+      await emitirInterno(api, bancoAtualizado, cancha1, "cancha:conflito_julgamento", { resultado: "NEGATIVA" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(recebidoAposMudanca).toBe(false);
+    } finally { atualizacao.close(); }
     const desconectado = new Promise<void>((resolve) => c1.once("disconnect", () => resolve()));
     await api.close();
     await desconectado;

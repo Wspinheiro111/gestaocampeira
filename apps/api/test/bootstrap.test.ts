@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
-import { audit_logs, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras } from "@gestao-campeira/db";
+import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -90,7 +90,7 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     });
     expect(resgate.status).toBe(201);
     const { client: verificacao, db: bancoHub } = await openDatabase({ url: urlHub });
-    let eventos: Array<{ seq: number; client_mutation_id: string; device_id: string; tenant_id: string; rodeio_id: string; actor_user_id: string; event_type: string; occurred_at: string; payload: unknown }> = [];
+    let eventos: Array<{ seq: number; client_mutation_id: string; device_id: string; tenant_id: string; rodeio_id: string; cancha_id?: string; actor_user_id: string; event_type: string; occurred_at: string; payload: unknown }> = [];
     try {
       expect(await bancoHub.select().from(inscricoes)).toHaveLength(39);
       const registros = await bancoHub.select().from(local_event_store);
@@ -119,6 +119,50 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
       expect(await bancoEspelho.select().from(transacoes_financeiras)).toHaveLength(1);
       expect(await bancoEspelho.select().from(hub_sync_receipts)).toHaveLength(2);
     } finally { espelho.close(); }
+    const diretorLogin = await fetch(`${base}/api/v1/auth/login-pin`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rodeio_id: rodeioId, pin: "222222" }),
+    });
+    const diretorToken = z.object({ token: z.string() }).parse(await diretorLogin.json()).token;
+    const { client: consultaOrdem, db: bancoOrdem } = await openDatabase({ url: urlHub });
+    let modalidadeId: string;
+    try {
+      const [pre] = await bancoOrdem.select().from(pre_inscricoes_fila).where(eq(pre_inscricoes_fila.codigo_curto, "M4P9"));
+      if (!pre) throw new Error("Pré-fila ausente.");
+      modalidadeId = pre.modalidade_id;
+    } finally { consultaOrdem.close(); }
+    const canchaId = "018f7f11-0000-7000-8000-000000000004";
+    const pedidoOrdem = { client_mutation_id: v7(), cancha_id: canchaId, device_id: hubDeviceId };
+    const gerar = (pedido: object, token = diretorToken) => fetch(`${base}/api/v1/modalidades/${modalidadeId}/voltas/gerar-ordem`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(pedido),
+    });
+    expect((await gerar(pedidoOrdem, tokenHub)).status).toBe(403);
+    const gerada = await gerar(pedidoOrdem);
+    expect(gerada.status).toBe(201);
+    const dadosOrdem = z.object({ volta_id: z.string(), quantidade: z.number() }).parse(await gerada.json());
+    expect(dadosOrdem.quantidade).toBe(1);
+    expect(await (await gerar(pedidoOrdem)).json()).toEqual(dadosOrdem);
+    expect((await gerar({ ...pedidoOrdem, device_id: "outro" })).status).toBe(409);
+    expect((await gerar({ ...pedidoOrdem, client_mutation_id: v7() })).status).toBe(409);
+    const { client: eventosOrdem, db: bancoEventosOrdem } = await openDatabase({ url: urlHub });
+    try {
+      const [registro] = await bancoEventosOrdem.select().from(local_event_store).where(eq(local_event_store.client_mutation_id, pedidoOrdem.client_mutation_id));
+      if (!registro) throw new Error("Evento de ordem ausente.");
+      eventos = [{ seq: registro.seq, client_mutation_id: registro.client_mutation_id, device_id: registro.device_id,
+        tenant_id: registro.tenant_id, rodeio_id: registro.rodeio_id, cancha_id: canchaId, actor_user_id: registro.actor_user_id,
+        event_type: registro.event_type, occurred_at: registro.occurred_at, payload: JSON.parse(registro.payload_json) }];
+    } finally { eventosOrdem.close(); }
+    const [eventoOrdem] = eventos;
+    if (!eventoOrdem) throw new Error("Evento de ordem ausente.");
+    const payloadOrdem = z.object({ ordem: z.array(z.object({ posicao: z.number() }).passthrough()) }).passthrough().parse(eventoOrdem.payload);
+    expect((await enviarEventos([{ ...eventoOrdem, payload: { ...payloadOrdem, ordem: payloadOrdem.ordem.map((item) => ({ ...item, posicao: item.posicao + 1 })) } }])).status).toBe(409);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    const { client: espelhoOrdem, db: bancoEspelhoOrdem } = await openDatabase({ url: urlCloud });
+    try {
+      expect(await bancoEspelhoOrdem.select().from(voltas_baterias).where(eq(voltas_baterias.id, dadosOrdem.volta_id))).toMatchObject([{ status: "EM_ANDAMENTO", cancha_id: canchaId }]);
+      expect(await bancoEspelhoOrdem.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, dadosOrdem.volta_id))).toHaveLength(1);
+      expect(await bancoEspelhoOrdem.select().from(canchas).where(eq(canchas.id, canchaId))).toMatchObject([{ volta_ativa_id: dadosOrdem.volta_id }]);
+    } finally { espelhoOrdem.close(); }
     const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
     const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });
     try { await bancoCloud.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, segundoRodeio)); }

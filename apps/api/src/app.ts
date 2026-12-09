@@ -13,6 +13,7 @@ import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
 import { registrarResgate } from "./prefila/resgatar.js";
 import { registrarCaixa } from "./caixa/rotas.js";
+import { registrarOrdem } from "./voltas/ordem.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
@@ -90,6 +91,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     if (configuracao.servico === "HUB") {
       registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarCaixa(api, db);
+      registrarOrdem(api, db);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { canchaEventEnvelopeSchema, centavosSchema, cpfSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import {
   canchas, competidores, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, mutation_receipts,
-  openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, usuarios, voltas_baterias,
+  modalidades, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, usuarios, voltas_baterias,
 } from "@gestao-campeira/db";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { conferirToken } from "./snapshot.js";
@@ -15,6 +16,9 @@ import { conferirToken } from "./snapshot.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
 const loteSchema = z.array(eventoSchema).min(1).max(100);
+const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
+  seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
+    inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
 const caixaSchema = z.discriminatedUnion("acao", [
   z.strictObject({ acao: z.literal("ABRIR_TURNO"), sessao_id: uuidV7Schema, saldo_inicial_centavos: centavosSchema }),
   z.strictObject({ acao: z.literal("FECHAR_TURNO"), sessao_id: uuidV7Schema, saldo_declarado_centavos: centavosSchema }),
@@ -66,7 +70,30 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
           if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
 
-          if (evento.event_type === "CAIXA_MOVIMENTO_REGISTRADO") {
+          if (evento.event_type === "ORDEM_VOLTA_GERADA") {
+            const resultado = ordemSchema.safeParse(evento.payload);
+            if (!resultado.success) throw new ErroSync(422, "Evento de ordem inválido.");
+            const p = resultado.data;
+            if (ator.role !== "DIRETOR_CAMPEIRO" || evento.cancha_id !== p.cancha_id) throw new ErroSync(409, "Ator ou cancha fora do escopo.");
+            const [modalidade] = await tx.select().from(modalidades).where(and(eq(modalidades.id, p.modalidade_id), eq(modalidades.tenant_id, evento.tenant_id), eq(modalidades.rodeio_id, evento.rodeio_id)));
+            const [cancha] = await tx.select().from(canchas).where(and(eq(canchas.id, p.cancha_id), eq(canchas.tenant_id, evento.tenant_id), eq(canchas.rodeio_id, evento.rodeio_id)));
+            const [existente] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, p.modalidade_id), eq(voltas_baterias.tenant_id, evento.tenant_id)));
+            if (!modalidade || !cancha || cancha.ativa !== 1 || cancha.volta_ativa_id || existente) throw new ErroSync(409, "Modalidade ou cancha indisponível para a primeira volta.");
+            const candidatas = await tx.select().from(inscricoes).where(and(eq(inscricoes.modalidade_id, modalidade.id), eq(inscricoes.tenant_id, evento.tenant_id), eq(inscricoes.rodeio_id, evento.rodeio_id), eq(inscricoes.status_pagamento, "PAGO"), eq(inscricoes.eliminado, 0))).orderBy(asc(inscricoes.id));
+            const entradas = [];
+            for (const inscricao of candidatas) {
+              const membros = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricao.id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
+              if (membros.length !== modalidade.tamanho_equipe || membros.some((m, i) => m.ordem_na_equipe !== i + 1)) throw new ErroSync(409, "Integrantes inconsistentes.");
+              entradas.push({ id: inscricao.id, membros });
+            }
+            let sorteio: typeof entradas;
+            try { sorteio = generateRestSafeOrder(entradas, modalidade.intervalo_minimo_descanso, p.seed); }
+            catch { throw new ErroSync(409, "Sorteio não respeita o descanso configurado."); }
+            if (p.ordem.length !== sorteio.length || p.ordem.some((linha, i) => linha.posicao !== i + 1 || linha.inscricao_id !== sorteio[i]?.id || linha.competidor_atual_id !== sorteio[i]?.membros[0]?.competidor_id)) throw new ErroSync(409, "Ordem recebida diverge do sorteio.");
+            await tx.insert(voltas_baterias).values({ id: p.volta_id, tenant_id: evento.tenant_id, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: 1, status: "EM_ANDAMENTO", seed_sorteio: p.seed, iniciada_em: evento.occurred_at, created_at: evento.occurred_at });
+            await tx.insert(ordem_chamada).values(p.ordem.map((linha) => ({ ...linha, volta_id: p.volta_id })));
+            await tx.update(canchas).set({ volta_ativa_id: p.volta_id }).where(eq(canchas.id, cancha.id));
+          } else if (evento.event_type === "CAIXA_MOVIMENTO_REGISTRADO") {
             const payload = caixaSchema.safeParse(evento.payload);
             if (!payload.success) throw new ErroSync(422, "Evento de caixa inválido.");
             if (!["SECRETARIA", "TESOUREIRO"].includes(ator.role)) throw new ErroSync(409, "Ator sem atribuição para o caixa.");

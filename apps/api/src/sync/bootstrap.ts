@@ -33,6 +33,8 @@ export function registrarBootstrap(api: FastifyInstance, banco: Banco, cloudUrl?
       if (anterior.request_hash !== hash) return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." });
       return reply.header("cache-control", "no-store").send(resultadoSchema.parse(JSON.parse(anterior.result_json)));
     }
+    const [jaImportado] = await banco.select({ id: rodeios.id }).from(rodeios).where(eq(rodeios.id, rodeioId));
+    if (jaImportado) return reply.code(409).send({ erro: "Este rodeio já existe no Hub. Preserve o banco para retomar a operação existente." });
 
     let resposta: Response;
     try {

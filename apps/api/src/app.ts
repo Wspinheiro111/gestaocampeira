@@ -8,6 +8,7 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
+import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
 import { registrarResgate } from "./prefila/resgatar.js";
@@ -94,6 +95,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     if (configuracao.servico === "NUVEM") {
       registrarPreFilaPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
+      registrarEventos(api, db, configuracao.hubSyncCredentials);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
     }
 

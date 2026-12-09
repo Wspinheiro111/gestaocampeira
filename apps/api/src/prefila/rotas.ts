@@ -12,7 +12,7 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const resultadoSchema = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: z.iso.datetime() });
 
-function jsonCanonico(valor: unknown): string {
+export function jsonCanonico(valor: unknown): string {
   if (Array.isArray(valor)) return `[${valor.map(jsonCanonico).join(",")}]`;
   if (valor !== null && typeof valor === "object") {
     const entradas = Object.entries(valor).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b));

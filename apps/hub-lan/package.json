@@ -7,6 +7,7 @@
     "@gestao-campeira/thermal": "workspace:*",
     "@types/node": "22.15.30",
     "typescript": "5.8.3",
+    "uuid": "14.0.3",
     "vitest": "4.1.12"
   },
   "scripts": {
@@ -16,6 +17,9 @@
   },
   "dependencies": {
     "@gestao-campeira/api": "workspace:*",
+    "@gestao-campeira/contracts": "workspace:*",
+    "@gestao-campeira/db": "workspace:*",
+    "drizzle-orm": "0.45.2",
     "tsx": "4.19.4",
     "zod": "4.6.6"
   }

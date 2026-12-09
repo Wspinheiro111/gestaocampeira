@@ -85,6 +85,15 @@ importers:
       '@gestao-campeira/api':
         specifier: workspace:*
         version: link:../api
+      '@gestao-campeira/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@gestao-campeira/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      drizzle-orm:
+        specifier: 0.45.2
+        version: 0.45.2(@libsql/client@0.15.9)
       tsx:
         specifier: 4.19.4
         version: 4.19.4
@@ -101,6 +110,9 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
+      uuid:
+        specifier: 14.0.3
+        version: 14.0.3
       vitest:
         specifier: 4.1.12
         version: 4.1.12(@types/node@22.15.30)(vite@7.3.8(@types/node@22.15.30)(tsx@4.19.4))

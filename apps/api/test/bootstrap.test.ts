@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { eq } from "drizzle-orm";
-import { audit_logs, homologacao_pin, hub_authorities, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila, rodeios } from "@gestao-campeira/db";
+import { audit_logs, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -90,10 +90,35 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     });
     expect(resgate.status).toBe(201);
     const { client: verificacao, db: bancoHub } = await openDatabase({ url: urlHub });
+    let eventos: Array<{ seq: number; client_mutation_id: string; device_id: string; tenant_id: string; rodeio_id: string; actor_user_id: string; event_type: string; occurred_at: string; payload: unknown }> = [];
     try {
       expect(await bancoHub.select().from(inscricoes)).toHaveLength(39);
-      expect(await bancoHub.select().from(local_event_store)).toHaveLength(2);
+      const registros = await bancoHub.select().from(local_event_store);
+      expect(registros).toHaveLength(2);
+      eventos = registros.map((item) => ({ seq: item.seq, client_mutation_id: item.client_mutation_id, device_id: item.device_id,
+        tenant_id: item.tenant_id, rodeio_id: item.rodeio_id, actor_user_id: item.actor_user_id, event_type: item.event_type,
+        occurred_at: item.occurred_at, payload: JSON.parse(item.payload_json) }));
     } finally { verificacao.close(); }
+    const enviarEventos = (lote: typeof eventos, deviceId = hubDeviceId) => fetch(`${cloudApiUrl}/api/v1/sync/events`, {
+      method: "POST", headers: { authorization: `Bearer ${syncToken}`, "x-hub-device-id": deviceId, "content-type": "application/json" },
+      body: JSON.stringify(lote),
+    });
+    expect((await enviarEventos(eventos, v7())).status).toBe(409);
+    expect((await enviarEventos(eventos.slice(1))).status).toBe(409);
+    const sync = await enviarEventos(eventos);
+    expect(sync.status).toBe(200);
+    const confirmacao = await sync.json();
+    expect(await (await enviarEventos(eventos)).json()).toEqual(confirmacao);
+    const primeiroEvento = eventos[0];
+    if (!primeiroEvento) throw new Error("Evento de caixa ausente.");
+    expect((await enviarEventos([{ ...primeiroEvento, device_id: "outro-dispositivo" }])).status).toBe(409);
+    const { client: espelho, db: bancoEspelho } = await openDatabase({ url: urlCloud });
+    try {
+      expect(await bancoEspelho.select().from(inscricoes)).toHaveLength(39);
+      expect(await bancoEspelho.select().from(sessoes_caixa)).toHaveLength(1);
+      expect(await bancoEspelho.select().from(transacoes_financeiras)).toHaveLength(1);
+      expect(await bancoEspelho.select().from(hub_sync_receipts)).toHaveLength(2);
+    } finally { espelho.close(); }
     const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
     const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });
     try { await bancoCloud.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, segundoRodeio)); }

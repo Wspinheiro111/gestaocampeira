@@ -115,7 +115,7 @@ export const publicCompetidorDTOSchema = z.object({ id: uuidV7Schema, nomeExibic
 export type PublicCompetidorDTO = z.infer<typeof publicCompetidorDTOSchema>;
 export function formatPublicDisplayName(nome: string, apelidoCancha: string | null, isMenor: boolean, mascararNomePublico: boolean): string {
   const base = (apelidoCancha?.trim() || nome).trim();
-  if (!isMenor || !mascararNomePublico) return base;
+  if (!mascararNomePublico) return base;
   const [first = "", ...parts] = base.split(/\s+/);
   return [first, ...parts.map((part) => `${part.charAt(0).toUpperCase()}.`)].join(" ");
 }

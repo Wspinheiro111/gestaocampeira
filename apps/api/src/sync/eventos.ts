@@ -12,6 +12,8 @@ import {
 } from "@gestao-campeira/db";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { conferirToken } from "./snapshot.js";
+import { aplicarJulgamento, ErroApuracao } from "../cancha/apurar.js";
+import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
@@ -71,7 +73,13 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
           if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
 
-          if (evento.event_type === "BRETE_PONTEIRO_ATUALIZADO") {
+          if (evento.event_type === "JULGAMENTO_REGISTRADO") {
+            const resultado = julgamentoEventoSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de julgamento inválido.");
+            const p = resultado.data;
+            if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || p.client_mutation_id !== evento.client_mutation_id || p.device_id !== evento.device_id || p.created_at !== evento.occurred_at) throw new ErroSync(409, "Julgamento fora do escopo do evento.");
+            await aplicarJulgamento(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, juiz_id: evento.actor_user_id });
+          } else if (evento.event_type === "BRETE_PONTEIRO_ATUALIZADO") {
             const resultado = chamadaSchema.safeParse(evento.payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de chamada inválido.");
             const p = resultado.data;
@@ -205,6 +213,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
       return reply.header("cache-control", "no-store").send({ recebidos });
     } catch (erro) {
       if (erro instanceof ErroSync) return reply.code(erro.status).send({ erro: erro.message });
+      if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });
       throw erro;
     }
   });

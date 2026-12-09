@@ -3,10 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
-import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, julgamentos, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -211,6 +211,60 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
       expect(await bancoEspelhoChamada.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "NA_BRETE", chamado_em: dadosChamada.chamado_em }]);
       expect(await bancoEspelhoChamada.select().from(inscricoes).where(eq(inscricoes.id, dadosChamada.inscricao_id))).toMatchObject([{ check_in_cancha_em: dadosChamada.chamado_em }]);
     } finally { espelhoChamada.close(); }
+    const juizLogin = await fetch(`${base}/api/v1/auth/login-pin`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rodeio_id: rodeioId, pin: "444444" }),
+    });
+    const juizToken = z.object({ token: z.string() }).parse(await juizLogin.json()).token;
+    const { client: leituraEquipe, db: bancoEquipe } = await openDatabase({ url: urlHub });
+    let competidorId: string;
+    try {
+      const [linha] = await bancoEquipe.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id));
+      if (!linha?.competidor_atual_id) throw new Error("Integrante na brete ausente.");
+      competidorId = linha.competidor_atual_id;
+    } finally { leituraEquipe.close(); }
+    const julgar = (pedido: object, token = juizToken) => fetch(`${base}/api/v1/canchas/${canchaId}/julgamentos`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(pedido),
+    });
+    const baseJulgamento = { volta_id: dadosOrdem.volta_id, inscricao_id: dadosChamada.inscricao_id, competidor_id: competidorId, device_id: hubDeviceId, occurred_at: new Date().toISOString() };
+    const repeticao = { ...baseJulgamento, client_mutation_id: v7(), numero_tentativa: 1, resultado_binario: "REPETICAO" };
+    expect((await julgar(repeticao, diretorToken)).status).toBe(403);
+    const respostaRepeticao = await julgar(repeticao);
+    expect(respostaRepeticao.status).toBe(201);
+    expect(await (await julgar(repeticao)).json()).toEqual(await respostaRepeticao.json());
+    expect((await julgar({ ...repeticao, resultado_binario: "POSITIVA" })).status).toBe(409);
+    const foraDeSequencia = { ...baseJulgamento, client_mutation_id: v7(), numero_tentativa: 3, resultado_binario: "POSITIVA" };
+    expect((await julgar(foraDeSequencia)).status).toBe(409);
+    const positivo = { ...baseJulgamento, client_mutation_id: v7(), numero_tentativa: 2, resultado_binario: "POSITIVA" };
+    const conflitante = { ...positivo, client_mutation_id: v7(), device_id: "outro-tablet", resultado_binario: "NEGATIVA" };
+    const respostasConcorrentes = await Promise.all([julgar(positivo), julgar(conflitante)]);
+    expect(respostasConcorrentes.map((item) => item.status)).toEqual([201, 201]);
+    const resultados = await Promise.all(respostasConcorrentes.map(async (item) => z.object({ julgamento_id: z.string(), conflito: z.boolean(), julgamento_ativo_id: z.string() }).parse(await item.json())));
+    const resultadoPositivo = resultados.find((item) => !item.conflito);
+    const resultadoConflito = resultados.find((item) => item.conflito);
+    if (!resultadoPositivo || !resultadoConflito) throw new Error("Conflito de tablets não preservado.");
+    expect(resultadoConflito.julgamento_ativo_id).toBe(resultadoPositivo.julgamento_id);
+    expect((await julgar({ ...baseJulgamento, client_mutation_id: v7(), numero_tentativa: 3, resultado_binario: "NEGATIVA" })).status).toBe(409);
+    const { client: lerJulgamentos, db: bancoJulgamentos } = await openDatabase({ url: urlHub });
+    try {
+      const registros = await bancoJulgamentos.select().from(julgamentos).where(eq(julgamentos.volta_id, dadosOrdem.volta_id));
+      expect(registros).toHaveLength(3);
+      expect(registros.filter((item) => item.is_superseded === 0)).toHaveLength(2);
+      expect(registros.filter((item) => item.conflict_review_required === 1)).toMatchObject([{ is_superseded: 1, superseded_by: resultadoPositivo.julgamento_id }]);
+      expect(await bancoJulgamentos.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "CONCLUIDO" }]);
+      const eventosNovos = (await bancoJulgamentos.select().from(local_event_store).orderBy(asc(local_event_store.seq))).filter((item) => item.event_type === "JULGAMENTO_REGISTRADO");
+      eventos = eventosNovos.map((registro) => ({ seq: registro.seq, client_mutation_id: registro.client_mutation_id, device_id: registro.device_id,
+        tenant_id: registro.tenant_id, rodeio_id: registro.rodeio_id, cancha_id: canchaId, actor_user_id: registro.actor_user_id,
+        event_type: registro.event_type, occurred_at: registro.occurred_at, payload: JSON.parse(registro.payload_json) }));
+    } finally { lerJulgamentos.close(); }
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    const { client: espelhoJulgamentos, db: bancoEspelhoJulgamentos } = await openDatabase({ url: urlCloud });
+    try {
+      const registros = await bancoEspelhoJulgamentos.select().from(julgamentos).where(eq(julgamentos.volta_id, dadosOrdem.volta_id));
+      expect(registros).toHaveLength(3);
+      expect(registros.filter((item) => item.conflict_review_required === 1)).toMatchObject([{ is_superseded: 1, superseded_by: resultadoPositivo.julgamento_id }]);
+      expect(await bancoEspelhoJulgamentos.select().from(ordem_chamada).where(eq(ordem_chamada.id, dadosChamada.ordem_id))).toMatchObject([{ status: "CONCLUIDO" }]);
+    } finally { espelhoJulgamentos.close(); }
     const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
     const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });
     try { await bancoCloud.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, segundoRodeio)); }

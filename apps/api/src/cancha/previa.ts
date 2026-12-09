@@ -44,6 +44,7 @@ export function registrarPrevia(api: FastifyInstance, banco: Banco): void {
           const anteriores: AvaliacaoVolta[] = [];
           let conflitos = atual.conflitos;
           let historicoCompleto = false;
+          const historicoObrigatorio = config.modo_avaliacao === "ACUMULATIVO_FORCAS" && volta.fase === "CLASSIFICATORIA" && volta.numero_volta === config.voltas_classificatorias;
           if (config.modo_avaliacao === "ACUMULATIVO_FORCAS" && volta.fase === "CLASSIFICATORIA") {
             const voltas = historico.filter((item) => item.numero_volta < volta.numero_volta);
             historicoCompleto = volta.numero_volta === config.voltas_classificatorias && voltas.length === volta.numero_volta - 1
@@ -56,13 +57,14 @@ export function registrarPrevia(api: FastifyInstance, banco: Banco): void {
               }
             }
           }
+          const historicoPendente = historicoObrigatorio && (!historicoCompleto || anteriores.some((item) => !item.concluida));
           resultados.push({ inscricao_id: inscricao.id, codigo_formacao: inscricao.codigo_formacao, posicao: linha.posicao, status: linha.status,
             positivas: atual.avaliacao.positivas, concluida: atual.avaliacao.concluida, classificacao_sugerida: atual.avaliacao.classificacao,
-            forca_sugerida: historicoCompleto && conflitos === 0 ? engine.sugerirForca([...anteriores, atual.avaliacao]) : null, conflitos_pendentes: conflitos });
+            forca_sugerida: historicoCompleto && conflitos === 0 ? engine.sugerirForca([...anteriores, atual.avaliacao]) : null, conflitos_pendentes: conflitos, historico_pendente: historicoPendente });
         } catch { return { status: 409, erro: "A sequência de armadas exige conferência." } as const; }
       }
       return { status: 200, dados: { volta_id: volta.id, status: volta.status, modo_avaliacao: config.modo_avaliacao, resultados,
-        pronta_para_conferencia: resultados.length > 0 && resultados.every((item) => item.status === "CONCLUIDO" && item.concluida && item.conflitos_pendentes === 0) } } as const;
+        pronta_para_conferencia: resultados.length > 0 && resultados.every((item) => item.status === "CONCLUIDO" && item.concluida && item.conflitos_pendentes === 0 && !item.historico_pendente) } } as const;
     });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.header("cache-control", "no-store").send(resultado.dados);

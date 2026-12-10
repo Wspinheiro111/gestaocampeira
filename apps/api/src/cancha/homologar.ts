@@ -11,6 +11,7 @@ import { calcularPrevia } from "./previa.js";
 import { ErroApuracao } from "./apurar.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { possuiHomologacao } from "../voltas/evidencia.js";
+import { inscricoesAssinadas } from "../voltas/decisao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -52,11 +53,13 @@ export async function aplicarHomologacao(tx: Transacao, entrada: Homologacao) {
     const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, entrada.tenant_id), eq(voltas_baterias.numero_volta, volta.numero_volta - 1), eq(voltas_baterias.status, "HOMOLOGADA"), eq(voltas_baterias.fase, faseAnterior)));
     const elegiveis = volta.fase === "FORCA_FINAL" ? anteriores : anteriores.filter((item) => item.forca === volta.forca);
     if (elegiveis.length !== 1 || !elegiveis[0] || !await possuiHomologacao(tx, elegiveis[0], entrada.rodeio_id)) throw new ErroApuracao("A rodada anterior não possui homologação por PIN válida.");
+    const assinadas = await inscricoesAssinadas(tx, elegiveis[0], volta, entrada.rodeio_id);
+    if (!assinadas) throw new ErroApuracao("A rodada não corresponde à decisão homologada por PIN.");
     const filaAnterior = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, elegiveis[0].id));
     const idsAnteriores = new Set(filaAnterior.map((item) => item.inscricao_id));
     const participantes = await tx.select().from(inscricoes).where(and(eq(inscricoes.modalidade_id, modalidade.id), eq(inscricoes.tenant_id, entrada.tenant_id), eq(inscricoes.rodeio_id, entrada.rodeio_id), eq(inscricoes.forca_atribuida, volta.forca), eq(inscricoes.status_pagamento, "PAGO"), eq(inscricoes.eliminado, 0)));
     const esperados = participantes.filter((item) => idsAnteriores.has(item.id));
-    if (!filaAnterior.length || filaAnterior.some((item) => item.status !== "CONCLUIDO") || participantes.length !== esperados.length || esperados.length !== previa.dados.resultados.length
+    if (!filaAnterior.length || filaAnterior.some((item) => item.status !== "CONCLUIDO") || participantes.length !== esperados.length || esperados.length !== assinadas.length || assinadas.some((id) => !idsAnteriores.has(id)) || esperados.some((item) => !assinadas.includes(item.id)) || esperados.length !== previa.dados.resultados.length
       || esperados.some((item) => !previa.dados.resultados.some((resultado) => resultado.inscricao_id === item.id))) throw new ErroApuracao("A composição da força diverge da rodada homologada anterior.");
   }
   if (eFinalForcas && previa.dados.resultados.some((item) => item.situacao_forca_sugerida === "SEM_FORCA") && entrada.confirmar_sem_forca !== true) throw new ErroApuracao("Há inscrições sem força; confirme sua exclusão das finais antes de homologar.");

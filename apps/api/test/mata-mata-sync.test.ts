@@ -87,6 +87,12 @@ it("repete todos erram e continua empate por força, com PIN e sincronização r
       expect(avancou.statusCode, avancou.body).toBe(200);
       const mata2: string = avancou.json().proxima_volta_id;
       expect((await db.select().from(inscricoes).where(eq(inscricoes.id, filaMata[2]!.inscricao_id)))[0]?.eliminado).toBe(1);
+      // Divergência simulada em banco isolado: uma alteração de estado não pode contrariar a assinatura anterior.
+      await db.update(inscricoes).set({ eliminado: 0 }).where(eq(inscricoes.id, filaMata[2]!.inscricao_id));
+      const divergente = await gerar(mata2);
+      expect(divergente.statusCode).toBe(409);
+      expect(divergente.json().erro).toContain("divergem da decisão homologada");
+      await db.update(inscricoes).set({ eliminado: 1 }).where(eq(inscricoes.id, filaMata[2]!.inscricao_id));
       const proxima = await gerar(mata2);
       expect(proxima.statusCode, proxima.body).toBe(201);
       const filaSeguinte = await db.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, mata2));

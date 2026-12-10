@@ -68,6 +68,10 @@ it("mantém mata-matas de forças distintas independentes no Hub e na nuvem", as
       expect(distribuicao.statusCode, distribuicao.body).toBe(200);
       const finais = distribuicao.json().finais;
       expect(finais.map((item: { forca: string }) => item.forca)).toEqual(["A", "B"]);
+      // A força registrada na homologação prevalece sobre um estado divergente da inscrição.
+      await db.update(inscricoes).set({ forca_atribuida: "B" }).where(eq(inscricoes.id, classificadas[0]!.inscricao_id));
+      expect((await gerar(finais[0].volta_id)).statusCode).toBe(409);
+      await db.update(inscricoes).set({ forca_atribuida: "A" }).where(eq(inscricoes.id, classificadas[0]!.inscricao_id));
       const proximas: string[] = [];
       for (const [indice, final] of finais.entries()) {
         const ordem = await gerar(final.volta_id);
@@ -76,6 +80,12 @@ it("mantém mata-matas de forças distintas independentes no Hub e na nuvem", as
         expect(fila.map((item) => item.inscricao_id).sort()).toEqual(classificadas.slice(indice * 2, indice * 2 + 2).map((item) => item.inscricao_id).sort());
         const resultado = await previa(final.volta_id);
         expect(resultado.apuracao_final_sugerida.status).toBe("REPETIR_RODADA_TODOS_ERRARAM");
+        if (indice === 0) {
+          await db.update(inscricoes).set({ forca_atribuida: "B" }).where(eq(inscricoes.id, classificadas[0]!.inscricao_id));
+          const divergente = await homologar(final.volta_id, (await previa(final.volta_id)).versao);
+          expect(divergente.statusCode).toBe(409);
+          await db.update(inscricoes).set({ forca_atribuida: "A" }).where(eq(inscricoes.id, classificadas[0]!.inscricao_id));
+        }
         const homologada = await homologar(final.volta_id, resultado.versao);
         expect(homologada.statusCode, homologada.body).toBe(200);
         proximas.push(homologada.json().proxima_volta_id);

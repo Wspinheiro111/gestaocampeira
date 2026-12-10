@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
 import { inscricao_membros, inscricoes, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
 import { possuiHomologacao } from "./evidencia.js";
+import { inscricoesAssinadas } from "./decisao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -14,6 +15,7 @@ export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxi
   let idsAnteriores: Set<string> | undefined;
   let forcaFinal: string | undefined;
   let faseAnterior = "CLASSIFICATORIA";
+  let idsAssinados: Set<string> | undefined;
   if (proxima) {
     if (proxima.numero_volta < 2 || proxima.status !== "PENDENTE") throw new ErroOrdem("A volta pendente não está disponível para sorteio.");
     try {
@@ -40,6 +42,11 @@ export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxi
     const filas = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, anterior.id));
     if (!filas.length || filas.some((item) => item.status !== "CONCLUIDO")) throw new ErroOrdem("A ordem anterior não está concluída.");
     idsAnteriores = new Set(filas.map((item) => item.inscricao_id));
+    if (proxima.fase === "FORCA_FINAL" || proxima.fase === "MATA_MATA") {
+      const assinadas = await inscricoesAssinadas(tx, anterior, proxima, modalidade.rodeio_id);
+      if (!assinadas || assinadas.some((id) => !idsAnteriores?.has(id))) throw new ErroOrdem("A programação não corresponde à decisão homologada por PIN.");
+      idsAssinados = new Set(assinadas);
+    }
     const [jaGerada] = await tx.select({ id: ordem_chamada.id }).from(ordem_chamada).where(eq(ordem_chamada.volta_id, proxima.id)).limit(1);
     if (jaGerada) throw new ErroOrdem("A volta pendente já possui ordem de chamada.");
   }
@@ -48,6 +55,7 @@ export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxi
     throw new ErroOrdem("Há recompra posterior à volta anterior; valide sua elegibilidade antes do sorteio.");
   }
   const candidatas = idsAnteriores ? inscritas.filter((item) => idsAnteriores?.has(item.id) && (!forcaFinal || item.forca_atribuida === forcaFinal)) : inscritas;
+  if (idsAssinados && (candidatas.length !== idsAssinados.size || candidatas.some((item) => !idsAssinados?.has(item.id)))) throw new ErroOrdem("As inscrições elegíveis divergem da decisão homologada por PIN.");
   if (!candidatas.length) throw new ErroOrdem("Não há inscrições elegíveis para sortear.");
   const entradas = [];
   for (const inscricao of candidatas) {

@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { criarApi } from "@gestao-campeira/api";
 import { expect, it } from "vitest";
 import { criarHub } from "../src/app.js";
@@ -13,6 +14,10 @@ it("sobe o Hub local com audiência própria e sem a entrada pública de escrita
   let hub: Awaited<ReturnType<typeof criarHub>> | undefined;
   let nuvem: Awaited<ReturnType<typeof criarApi>> | undefined;
   try {
+    execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], {
+      cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)),
+      env: { ...process.env, NODE_ENV: "test", DATABASE_URL: databaseUrl },
+    });
     await expect(criarHub({ ...opcoes, databaseUrl: "libsql://gestaocampeira.example" })).rejects.toThrow(/arquivo local/);
     hub = await criarHub(opcoes);
     nuvem = await criarApi({ ...opcoes, databaseUrl: pathToFileURL(join(pasta, "cloud.db")).href });

@@ -9,6 +9,7 @@ import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarPlacar } from "./realtime/placar.js";
+import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
 import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
@@ -96,6 +97,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
     if (configuracao.servico === "HUB") {
+      await placar.restaurar();
+      registrarSnapshotPlacar(api, db);
       registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarCaixa(api, db);
       registrarOrdem(api, db);

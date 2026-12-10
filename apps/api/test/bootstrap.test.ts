@@ -291,6 +291,10 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
         tenant_id: registro.tenant_id, rodeio_id: registro.rodeio_id, cancha_id: canchaId, actor_user_id: registro.actor_user_id,
         event_type: registro.event_type, occurred_at: registro.occurred_at, payload: JSON.parse(registro.payload_json) }));
     } finally { lerJulgamentos.close(); }
+    const [primeiroJulgamento, ...demaisJulgamentos] = eventos;
+    if (!primeiroJulgamento) throw new Error("Eventos de julgamento ausentes.");
+    const payloadInvalido = z.record(z.string(), z.unknown()).parse(primeiroJulgamento.payload);
+    expect((await enviarEventos([{ ...primeiroJulgamento, payload: { ...payloadInvalido, media_exibir_em: new Date(Date.parse(primeiroJulgamento.occurred_at) - 1000).toISOString() } }, ...demaisJulgamentos])).status).toBe(422);
     expect((await enviarEventos(eventos)).status).toBe(200);
     expect((await enviarEventos(eventos)).status).toBe(200);
     const { client: espelhoJulgamentos, db: bancoEspelhoJulgamentos } = await openDatabase({ url: urlCloud });

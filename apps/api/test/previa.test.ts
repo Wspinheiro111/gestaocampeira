@@ -47,7 +47,9 @@ it("apresenta classificação sugerida conforme o corte da entidade e destaca co
     expect((await post(`canchas/${canchaId}/chamar-proximo`, diretor, { client_mutation_id: v7(), device_id: "diretor" })).statusCode).toBe(200);
     const previa = (credencial = diretor) => api!.inject({ method: "GET", url: `/api/v1/canchas/${canchaId}/voltas/${volta_id}/previa-homologacao`, headers: { authorization: `Bearer ${credencial}` } });
     expect((await previa(juiz)).statusCode).toBe(403);
-    expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: false, resultados: [{ classificacao_sugerida: "AGUARDANDO" }] });
+    const primeiraPrevia = (await previa()).json();
+    expect(primeiraPrevia).toMatchObject({ pronta_para_conferencia: false, resultados: [{ classificacao_sugerida: "AGUARDANDO" }], versao: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect((await previa()).json().versao).toBe(primeiraPrevia.versao);
     const { client: consulta, db: banco } = await openDatabase({ url: databaseUrl });
     try {
       const membros = await banco.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricaoId)).orderBy(asc(inscricao_membros.ordem_na_equipe));
@@ -58,8 +60,10 @@ it("apresenta classificação sugerida conforme o corte da entidade e destaca co
       expect((await julgar(segundo.competidor_id, 1, "NEGATIVA")).statusCode).toBe(201);
       expect((await julgar(segundo.competidor_id, 2, "NEGATIVA")).statusCode).toBe(201);
       expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: true, resultados: [{ positivas: 1, classificacao_sugerida: "CLASSIFICA" }] });
+      const versaoAntesDoCorte = z.object({ versao: z.string() }).parse((await previa()).json()).versao;
       await banco.update(modalidades).set({ config_regras_json: JSON.stringify({ ...regras, eliminacao_direta: { ...regras.eliminacao_direta, min_armadas_por_volta_para_seguir: 2 } }) }).where(eq(modalidades.id, modalidadeId));
       expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: true, resultados: [{ positivas: 1, classificacao_sugerida: "NAO_CLASSIFICA" }] });
+      expect((await previa()).json().versao).not.toBe(versaoAntesDoCorte);
       expect((await banco.select().from(inscricoes).where(eq(inscricoes.id, inscricaoId)))[0]?.eliminado).toBe(0);
       const regrasForca = { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: 3, armadas_por_integrante: [1, 2], voltas_classificatorias: 1,
         forcas: [{ nome: "A", min_armadas: 1, max_armadas: 1 }], desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: false, premiacao: regras.premiacao };

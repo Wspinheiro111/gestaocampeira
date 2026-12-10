@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as aguardar } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq } from "drizzle-orm";
 import { audit_logs, canchas, homologacao_pin, inscricoes, local_event_store, modalidades, openDatabase, ordem_chamada, premiacoes_homologadas, usuarios, voltas_baterias } from "@gestao-campeira/db";
@@ -118,7 +119,10 @@ it("repete todos erram e continua empate por força, com PIN e sincronização r
       expect(decisao.statusCode, decisao.body).toBe(200);
       expect(decisao.json()).toMatchObject({ volta_id: mata2, campeao_inscricao_id: filaDecisiva[0]!.inscricao_id });
       expect(decisao.json()).not.toHaveProperty("proxima_volta_id");
-      if (outra.statusCode === 503) expect(outra.headers["retry-after"]).toBe("1");
+      if (outra.statusCode === 503) {
+        expect(outra.headers["retry-after"]).toBe("1");
+        await aguardar(1000);
+      }
       else expect(outra.statusCode, outra.body).toBe(200);
       const repeticao = outra.statusCode === 503 ? await homologar(mata2, previaCampeao.versao, "222222", mutationCampeao) : outra;
       expect(repeticao.statusCode, repeticao.body).toBe(200);

@@ -124,6 +124,10 @@ export function registrarHomologacao(api: FastifyInstance, banco: Banco, segredo
     const pinHash = createHmac("sha256", segredo).update(entrada.pin).digest("hex");
     const hash = createHash("sha256").update(JSON.stringify(["homologar-volta", cancha.id, params.data.voltaId, sessao.actorId, entrada.client_mutation_id, entrada.device_id, entrada.motivo, entrada.versao_previa, pinHash, ...(entrada.confirmar_sem_forca ? [true] : [])])).digest("hex");
     try {
+      // Bcrypt é custoso: não mantenha a trava de escrita enquanto o PIN é conferido.
+      // O hash e o perfil são relidos na transação para impedir uma decisão com credencial alterada.
+      const [atorAntes] = await banco.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
+      const pinConfere = !!atorAntes?.pin && ["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(atorAntes.papel) && await compare(entrada.pin, atorAntes.pin);
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
         if (recibo) {
@@ -131,7 +135,7 @@ export function registrarHomologacao(api: FastifyInstance, banco: Banco, segredo
           return { status: 200, dados: respostaSchema.parse(JSON.parse(recibo.result_json)), replay: true } as const;
         }
         const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
-        if (!ator?.pin || !["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.papel) || !await compare(entrada.pin, ator.pin)) return { status: 403, erro: "PIN inválido ou perfil sem autorização." } as const;
+        if (!pinConfere || !ator?.pin || ator.pin !== atorAntes?.pin || ator.papel !== atorAntes?.papel || !["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.papel)) return { status: 403, erro: "PIN inválido ou perfil sem autorização." } as const;
         const [volta] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, params.data.voltaId), eq(voltas_baterias.tenant_id, sessao.tenantId), eq(voltas_baterias.cancha_id, cancha.id)));
         const [modalidade] = volta ? await tx.select().from(modalidades).where(and(eq(modalidades.id, volta.modalidade_id), eq(modalidades.tenant_id, sessao.tenantId), eq(modalidades.rodeio_id, cancha.rodeio_id))) : [];
         let finais: z.infer<typeof finalSchema>[] | undefined;

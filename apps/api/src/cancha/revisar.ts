@@ -57,14 +57,17 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
     const pinHash = createHmac("sha256", segredo).update(entrada.pin).digest("hex");
     const hash = createHash("sha256").update(JSON.stringify(["revisar-julgamento", cancha.id, params.data.id, sessao.actorId, entrada.client_mutation_id, entrada.device_id, entrada.resultado_binario, entrada.motivo, pinHash])).digest("hex");
     try {
+      // A conferência bcrypt ocorre fora da trava; hash e perfil são revalidados na transação.
+      const [atorAntes] = await banco.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
+      const pinConfere = !!atorAntes?.pin && ["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(atorAntes.papel) && await compare(entrada.pin, atorAntes.pin);
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
           return { status: 200, dados: z.strictObject({ julgamento_id: uuidV7Schema }).parse(JSON.parse(recibo.result_json)), replay: true } as const;
         }
-        const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
-        if (!ator?.pin || !await compare(entrada.pin, ator.pin)) return { status: 403, erro: "PIN inválido." } as const;
+        const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
+        if (!pinConfere || !ator?.pin || ator.pin !== atorAntes?.pin || ator.papel !== atorAntes?.papel || !["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.papel)) return { status: 403, erro: "PIN inválido ou perfil sem autorização." } as const;
         const evento = { julgamento_id: params.data.id, substituto_id: v7(), audit_id: v7(), pin_evidencia_id: v7(), resultado_binario: entrada.resultado_binario, motivo: entrada.motivo, revisado_em: new Date().toISOString() };
         const detalhes = await aplicarRevisao(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id });
         const dados = { julgamento_id: evento.substituto_id };

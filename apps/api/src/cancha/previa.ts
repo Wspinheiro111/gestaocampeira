@@ -81,14 +81,18 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
         }
       }
       const historicoPendente = historicoObrigatorio && (!historicoCompleto || anteriores.some((item) => !item.concluida));
+      const forcaSugerida = historicoCompleto && conflitos === 0 ? engine.sugerirForca([...anteriores, atual.avaliacao]) : null;
+      const situacaoForca = historicoObrigatorio && !historicoPendente && conflitos === 0 && atual.avaliacao.concluida ? (forcaSugerida ? "CLASSIFICADA_EM_FORCA" : "SEM_FORCA") : null;
       resultados.push({ inscricao_id: inscricao.id, codigo_formacao: inscricao.codigo_formacao, posicao: linha.posicao, status: linha.status,
         positivas: atual.avaliacao.positivas, concluida: atual.avaliacao.concluida, classificacao_sugerida: atual.avaliacao.classificacao,
-        forca_sugerida: historicoCompleto && conflitos === 0 ? engine.sugerirForca([...anteriores, atual.avaliacao]) : null, conflitos_pendentes: conflitos, historico_pendente: historicoPendente });
+        forca_sugerida: forcaSugerida, situacao_forca_sugerida: situacaoForca, conflitos_pendentes: conflitos, historico_pendente: historicoPendente });
     } catch { return { status: 409, erro: "A sequência de armadas exige conferência." } as const; }
   }
   const dados = { volta_id: volta.id, status: volta.status, modo_avaliacao: config.modo_avaliacao, resultados,
     pronta_para_conferencia: resultados.length > 0 && resultados.every((item) => item.status === "CONCLUIDO" && item.concluida && item.conflitos_pendentes === 0 && !item.historico_pendente) };
-  const versao = createHash("sha256").update(serializarPrevia(jsonValueSchema.parse(["gestao-campeira-previa-v1", { dados, config, fase: volta.fase, numero_volta: volta.numero_volta, evidencias }]))).digest("hex");
+  // O campo de apresentação é derivado dos dados já versionados; mantemos o hash v1 compatível com eventos pendentes.
+  const dadosVersionados = { ...dados, resultados: resultados.map(({ situacao_forca_sugerida: _situacao, ...item }) => item) };
+  const versao = createHash("sha256").update(serializarPrevia(jsonValueSchema.parse(["gestao-campeira-previa-v1", { dados: dadosVersionados, config, fase: volta.fase, numero_volta: volta.numero_volta, evidencias }]))).digest("hex");
   return { status: 200, dados: { ...dados, versao } } as const;
 }
 

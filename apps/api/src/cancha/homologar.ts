@@ -14,9 +14,10 @@ import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
 const versaoSchema = z.string().regex(/^[0-9a-f]{64}$/);
-const corpoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), pin: pinSchema, motivo: z.string().trim().min(1).max(1000), versao_previa: versaoSchema });
-export const homologacaoEventoSchema = z.strictObject({ volta_id: uuidV7Schema, proxima_volta_id: uuidV7Schema, audit_id: uuidV7Schema, pin_evidencia_id: uuidV7Schema, versao_previa: versaoSchema, motivo: z.string().trim().min(1).max(1000), homologada_em: utcTimestampSchema });
-const respostaSchema = z.strictObject({ volta_id: uuidV7Schema, proxima_volta_id: uuidV7Schema, homologada_em: utcTimestampSchema });
+const corpoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), pin: pinSchema, motivo: z.string().trim().min(1).max(1000), versao_previa: versaoSchema, confirmar_sem_forca: z.boolean().optional() });
+const finalSchema = z.strictObject({ volta_id: uuidV7Schema, forca: z.string().trim().min(1).max(200) });
+export const homologacaoEventoSchema = z.strictObject({ volta_id: uuidV7Schema, proxima_volta_id: uuidV7Schema, finais: z.array(finalSchema).min(1).optional(), confirmar_sem_forca: z.literal(true).optional(), audit_id: uuidV7Schema, pin_evidencia_id: uuidV7Schema, versao_previa: versaoSchema, motivo: z.string().trim().min(1).max(1000), homologada_em: utcTimestampSchema });
+const respostaSchema = z.strictObject({ volta_id: uuidV7Schema, proxima_volta_id: uuidV7Schema, finais: z.array(finalSchema).min(1).optional(), homologada_em: utcTimestampSchema });
 type Homologacao = z.infer<typeof homologacaoEventoSchema> & { tenant_id: string; rodeio_id: string; cancha_id: string; actor_id: string; device_id: string; client_mutation_id: string };
 
 // Reaplica no espelho a mesma decisão que foi assinada no Hub, sem transportar PIN.
@@ -30,15 +31,25 @@ export async function aplicarHomologacao(tx: Transacao, entrada: Homologacao) {
   let regras: z.infer<typeof tiroDeLacoConfigSchema>;
   try { regras = tiroDeLacoConfigSchema.parse(JSON.parse(modalidade.config_regras_json)); }
   catch { throw new ErroApuracao("Configuração esportiva inválida."); }
-  if (volta.fase !== "CLASSIFICATORIA" || volta.numero_volta < 1 || volta.numero_volta >= regras.voltas_classificatorias) throw new ErroApuracao("A geração das fases finais desta modalidade ainda não está disponível.");
+  if (volta.fase !== "CLASSIFICATORIA" || volta.numero_volta < 1 || volta.numero_volta > regras.voltas_classificatorias
+    || (volta.numero_volta === regras.voltas_classificatorias && regras.modo_avaliacao !== "ACUMULATIVO_FORCAS")) throw new ErroApuracao("A geração das fases finais desta modalidade ainda não está disponível.");
   const previa = await calcularPrevia(tx, { voltaId: volta.id, canchaId: cancha.id, rodeioId: entrada.rodeio_id, tenantId: entrada.tenant_id });
   if ("erro" in previa) throw new ErroApuracao(previa.erro);
   if (previa.dados.versao !== entrada.versao_previa) throw new ErroApuracao("A prévia mudou; confira novamente antes de assinar.");
   if (!previa.dados.pronta_para_conferencia) throw new ErroApuracao("Conclua as armadas e resolva os conflitos antes de homologar.");
-  const [existente] = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, entrada.tenant_id), eq(voltas_baterias.numero_volta, volta.numero_volta + 1), eq(voltas_baterias.fase, "CLASSIFICATORIA"))).limit(1);
+  const eFinalForcas = volta.numero_volta === regras.voltas_classificatorias && regras.modo_avaliacao === "ACUMULATIVO_FORCAS";
+  if (eFinalForcas && previa.dados.resultados.some((item) => item.situacao_forca_sugerida === "SEM_FORCA") && entrada.confirmar_sem_forca !== true) throw new ErroApuracao("Há inscrições sem força; confirme sua exclusão das finais antes de homologar.");
+  if (!eFinalForcas && entrada.confirmar_sem_forca) throw new ErroApuracao("A confirmação de inscrições sem força não corresponde à etapa da volta.");
+  const nomesForcas = eFinalForcas ? regras.forcas.filter((forca) => previa.dados.resultados.some((item) => item.forca_sugerida === forca.nome)).map((forca) => forca.nome) : [];
+  if (eFinalForcas && (!entrada.finais || nomesForcas.length === 0 || entrada.finais.length !== nomesForcas.length
+    || entrada.finais.some((item, i) => item.forca !== nomesForcas[i]) || entrada.finais[0]?.volta_id !== entrada.proxima_volta_id
+    || new Set(entrada.finais.map((item) => item.volta_id)).size !== entrada.finais.length)) throw new ErroApuracao("Confira as forças classificadas e a programação das finais.");
+  if (!eFinalForcas && entrada.finais) throw new ErroApuracao("A programação das finais não corresponde à etapa da volta.");
+  const [existente] = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, entrada.tenant_id), eq(voltas_baterias.numero_volta, volta.numero_volta + 1), eq(voltas_baterias.fase, eFinalForcas ? "FORCA_FINAL" : "CLASSIFICATORIA"))).limit(1);
   const [outraAtiva] = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, entrada.tenant_id), ne(voltas_baterias.id, volta.id), inArray(voltas_baterias.status, ["EM_ANDAMENTO", "PAUSADA"]))).limit(1);
-  const [idUtilizado] = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).where(eq(voltas_baterias.id, entrada.proxima_volta_id));
-  if (existente || idUtilizado || outraAtiva) throw new ErroApuracao("Já existe uma próxima volta ou outra volta ativa nesta modalidade.");
+  const idsProximos = entrada.finais?.map((item) => item.volta_id) ?? [entrada.proxima_volta_id];
+  const idsUtilizados = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).where(inArray(voltas_baterias.id, idsProximos));
+  if (existente || idsUtilizados.length || outraAtiva) throw new ErroApuracao("Já existe uma próxima volta ou outra volta ativa nesta modalidade.");
   if (regras.modo_avaliacao === "ELIMINACAO_DIRETA") {
     if (previa.dados.resultados.some((item) => !["CLASSIFICA", "NAO_CLASSIFICA"].includes(item.classificacao_sugerida))) throw new ErroApuracao("Há classificação pendente de conferência.");
     if (!previa.dados.resultados.some((item) => item.classificacao_sugerida === "CLASSIFICA")) throw new ErroApuracao("Nenhuma inscrição atingiu o corte; confira o regulamento antes de avançar.");
@@ -46,12 +57,21 @@ export async function aplicarHomologacao(tx: Transacao, entrada: Homologacao) {
       if (item.classificacao_sugerida === "NAO_CLASSIFICA") await tx.update(inscricoes).set({ eliminado: 1, updated_at: entrada.homologada_em }).where(and(eq(inscricoes.id, item.inscricao_id), eq(inscricoes.tenant_id, entrada.tenant_id), eq(inscricoes.rodeio_id, entrada.rodeio_id), eq(inscricoes.modalidade_id, modalidade.id)));
     }
   }
+  if (eFinalForcas) {
+    for (const item of previa.dados.resultados) {
+      if (!["CLASSIFICADA_EM_FORCA", "SEM_FORCA"].includes(item.situacao_forca_sugerida ?? "")) throw new ErroApuracao("Há força pendente de conferência.");
+      await tx.update(inscricoes).set({ forca_atribuida: item.forca_sugerida, eliminado: item.forca_sugerida ? 0 : 1, updated_at: entrada.homologada_em })
+        .where(and(eq(inscricoes.id, item.inscricao_id), eq(inscricoes.tenant_id, entrada.tenant_id), eq(inscricoes.rodeio_id, entrada.rodeio_id), eq(inscricoes.modalidade_id, modalidade.id)));
+    }
+  }
   await tx.insert(audit_logs).values({ id: entrada.audit_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, entidade_alvo: "voltas_baterias", registro_id: volta.id, acao: "HOMOLOGAR_VOLTA", usuario_id: entrada.actor_id, pin_verificado: 1,
-    valor_anterior_json: JSON.stringify({ status: volta.status, versao_previa: entrada.versao_previa }), valor_novo_json: JSON.stringify({ status: "HOMOLOGADA", proxima_volta_id: entrada.proxima_volta_id }), motivo: entrada.motivo, device_id: entrada.device_id, created_at: entrada.homologada_em });
+    valor_anterior_json: JSON.stringify({ status: volta.status, versao_previa: entrada.versao_previa }), valor_novo_json: JSON.stringify({ status: "HOMOLOGADA", proxima_volta_id: entrada.proxima_volta_id, ...(entrada.finais ? { finais: entrada.finais, confirmar_sem_forca: entrada.confirmar_sem_forca === true, classificacoes: previa.dados.resultados.map((item) => ({ inscricao_id: item.inscricao_id, forca: item.forca_sugerida, situacao: item.situacao_forca_sugerida })) } : {}) }), motivo: entrada.motivo, device_id: entrada.device_id, created_at: entrada.homologada_em });
   await tx.insert(homologacao_pin).values({ id: entrada.pin_evidencia_id, client_mutation_id: entrada.client_mutation_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, volta_id: volta.id, usuario_id: entrada.actor_id, audit_log_id: entrada.audit_id, acao: "HOMOLOGAR_VOLTA", verificado_em: entrada.homologada_em });
   await tx.update(voltas_baterias).set({ status: "HOMOLOGADA", encerrada_em: volta.encerrada_em ?? entrada.homologada_em, homologada_por: entrada.actor_id, homologada_por_pin_em: entrada.homologada_em }).where(and(eq(voltas_baterias.id, volta.id), inArray(voltas_baterias.status, ["EM_ANDAMENTO", "ENCERRADA"])));
   await tx.update(canchas).set({ volta_ativa_id: null }).where(and(eq(canchas.id, cancha.id), eq(canchas.volta_ativa_id, volta.id)));
-  await tx.insert(voltas_baterias).values({ id: entrada.proxima_volta_id, tenant_id: entrada.tenant_id, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: volta.numero_volta + 1, fase: "CLASSIFICATORIA", status: "PENDENTE", created_at: entrada.homologada_em });
+  if (entrada.finais) {
+    for (const final of entrada.finais) await tx.insert(voltas_baterias).values({ id: final.volta_id, tenant_id: entrada.tenant_id, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: volta.numero_volta + 1, fase: "FORCA_FINAL", forca: final.forca, status: "PENDENTE", created_at: entrada.homologada_em });
+  } else await tx.insert(voltas_baterias).values({ id: entrada.proxima_volta_id, tenant_id: entrada.tenant_id, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: volta.numero_volta + 1, fase: "CLASSIFICATORIA", status: "PENDENTE", created_at: entrada.homologada_em });
 }
 
 export function registrarHomologacao(api: FastifyInstance, banco: Banco, segredo: string): void {
@@ -70,7 +90,7 @@ export function registrarHomologacao(api: FastifyInstance, banco: Banco, segredo
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const entrada = corpo.data;
     const pinHash = createHmac("sha256", segredo).update(entrada.pin).digest("hex");
-    const hash = createHash("sha256").update(JSON.stringify(["homologar-volta", cancha.id, params.data.voltaId, sessao.actorId, entrada.client_mutation_id, entrada.device_id, entrada.motivo, entrada.versao_previa, pinHash])).digest("hex");
+    const hash = createHash("sha256").update(JSON.stringify(["homologar-volta", cancha.id, params.data.voltaId, sessao.actorId, entrada.client_mutation_id, entrada.device_id, entrada.motivo, entrada.versao_previa, pinHash, ...(entrada.confirmar_sem_forca ? [true] : [])])).digest("hex");
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
@@ -80,9 +100,26 @@ export function registrarHomologacao(api: FastifyInstance, banco: Banco, segredo
         }
         const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
         if (!ator?.pin || !["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.papel) || !await compare(entrada.pin, ator.pin)) return { status: 403, erro: "PIN inválido ou perfil sem autorização." } as const;
-        const evento = { volta_id: params.data.voltaId, proxima_volta_id: v7(), audit_id: v7(), pin_evidencia_id: v7(), versao_previa: entrada.versao_previa, motivo: entrada.motivo, homologada_em: new Date().toISOString() };
+        const [volta] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, params.data.voltaId), eq(voltas_baterias.tenant_id, sessao.tenantId), eq(voltas_baterias.cancha_id, cancha.id)));
+        const [modalidade] = volta ? await tx.select().from(modalidades).where(and(eq(modalidades.id, volta.modalidade_id), eq(modalidades.tenant_id, sessao.tenantId), eq(modalidades.rodeio_id, cancha.rodeio_id))) : [];
+        let finais: z.infer<typeof finalSchema>[] | undefined;
+        if (volta && modalidade && volta.fase === "CLASSIFICATORIA") {
+          let regras: z.infer<typeof tiroDeLacoConfigSchema>;
+          try { regras = tiroDeLacoConfigSchema.parse(JSON.parse(modalidade.config_regras_json)); }
+          catch { throw new ErroApuracao("Configuração esportiva inválida."); }
+          if (regras.modo_avaliacao === "ACUMULATIVO_FORCAS" && volta.numero_volta === regras.voltas_classificatorias) {
+            const previa = await calcularPrevia(tx, { voltaId: volta.id, canchaId: cancha.id, rodeioId: cancha.rodeio_id, tenantId: sessao.tenantId });
+            if ("erro" in previa) throw new ErroApuracao(previa.erro);
+            if (previa.dados.versao !== entrada.versao_previa) throw new ErroApuracao("A prévia mudou; confira novamente antes de assinar.");
+            if (!previa.dados.pronta_para_conferencia) throw new ErroApuracao("Conclua as armadas e resolva os conflitos antes de homologar.");
+            finais = regras.forcas.filter((forca) => previa.dados.resultados.some((item) => item.forca_sugerida === forca.nome)).map((forca) => ({ volta_id: v7(), forca: forca.nome }));
+            if (!finais.length) throw new ErroApuracao("Nenhuma inscrição foi distribuída em força; confira o regulamento.");
+          }
+        }
+        const evento = { volta_id: params.data.voltaId, proxima_volta_id: finais?.[0]?.volta_id ?? v7(), ...(finais ? { finais } : {}), ...(entrada.confirmar_sem_forca ? { confirmar_sem_forca: true as const } : {}), audit_id: v7(), pin_evidencia_id: v7(), versao_previa: entrada.versao_previa, motivo: entrada.motivo, homologada_em: new Date().toISOString() };
+        if (Buffer.byteLength(JSON.stringify(evento)) > 90_000) throw new ErroApuracao("A programação excede o tamanho suportado para sincronização.");
         await aplicarHomologacao(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id });
-        const dados = { volta_id: evento.volta_id, proxima_volta_id: evento.proxima_volta_id, homologada_em: evento.homologada_em };
+        const dados = { volta_id: evento.volta_id, proxima_volta_id: evento.proxima_volta_id, ...(evento.finais ? { finais: evento.finais } : {}), homologada_em: evento.homologada_em };
         await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "VOLTA_HOMOLOGADA_PIN", payload_json: JSON.stringify(evento), occurred_at: evento.homologada_em });
         await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.homologada_em });
         return { status: 200, dados, replay: false } as const;

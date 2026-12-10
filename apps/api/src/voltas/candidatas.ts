@@ -12,12 +12,20 @@ export class ErroOrdem extends Error {}
 // Para uma volta posterior, só participam inscrições presentes na volta homologada anterior e ainda elegíveis.
 export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxima: Volta | undefined) {
   let idsAnteriores: Set<string> | undefined;
+  let forcaFinal: string | undefined;
   if (proxima) {
-    if (proxima.fase !== "CLASSIFICATORIA" || proxima.numero_volta < 2 || proxima.status !== "PENDENTE" || proxima.forca !== null) throw new ErroOrdem("A volta pendente não é uma classificatória posterior válida.");
+    if (proxima.numero_volta < 2 || proxima.status !== "PENDENTE") throw new ErroOrdem("A volta pendente não está disponível para sorteio.");
     try {
       const regras = tiroDeLacoConfigSchema.parse(JSON.parse(modalidade.config_regras_json));
-      if (!["TIRO_DE_LACO", "VACA_PARADA"].includes(modalidade.tipo_motor) || proxima.numero_volta > regras.voltas_classificatorias) throw new Error("Volta fora da configuração.");
-    } catch { throw new ErroOrdem("A volta não corresponde às regras classificatórias da modalidade."); }
+      if (!["TIRO_DE_LACO", "VACA_PARADA"].includes(modalidade.tipo_motor)) throw new Error("Motor indisponível.");
+      if (proxima.fase === "CLASSIFICATORIA") {
+        if (proxima.forca !== null || proxima.numero_volta > regras.voltas_classificatorias) throw new Error("Classificatória fora da configuração.");
+      } else if (proxima.fase === "FORCA_FINAL") {
+        if (regras.modo_avaliacao !== "ACUMULATIVO_FORCAS" || proxima.numero_volta !== regras.voltas_classificatorias + 1
+          || !proxima.forca || !regras.forcas.some((forca) => forca.nome === proxima.forca)) throw new Error("Força fora da configuração.");
+        forcaFinal = proxima.forca;
+      } else throw new Error("Fase indisponível.");
+    } catch { throw new ErroOrdem("A volta não corresponde às regras da modalidade."); }
     const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id), eq(voltas_baterias.numero_volta, proxima.numero_volta - 1), eq(voltas_baterias.fase, "CLASSIFICATORIA"), eq(voltas_baterias.status, "HOMOLOGADA")));
     if (anteriores.length !== 1 || !anteriores[0]) throw new ErroOrdem("A volta classificatória anterior não está homologada de forma única.");
     const anterior = anteriores[0];
@@ -32,7 +40,7 @@ export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxi
   if (idsAnteriores && inscritas.some((item) => item.is_recompra === 1 && !idsAnteriores?.has(item.id))) {
     throw new ErroOrdem("Há recompra posterior à volta anterior; valide sua elegibilidade antes do sorteio.");
   }
-  const candidatas = idsAnteriores ? inscritas.filter((item) => idsAnteriores?.has(item.id)) : inscritas;
+  const candidatas = idsAnteriores ? inscritas.filter((item) => idsAnteriores?.has(item.id) && (!forcaFinal || item.forca_atribuida === forcaFinal)) : inscritas;
   if (!candidatas.length) throw new ErroOrdem("Não há inscrições elegíveis para sortear.");
   const entradas = [];
   for (const inscricao of candidatas) {

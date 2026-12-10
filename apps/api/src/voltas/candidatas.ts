@@ -13,6 +13,7 @@ export class ErroOrdem extends Error {}
 export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxima: Volta | undefined) {
   let idsAnteriores: Set<string> | undefined;
   let forcaFinal: string | undefined;
+  let faseAnterior = "CLASSIFICATORIA";
   if (proxima) {
     if (proxima.numero_volta < 2 || proxima.status !== "PENDENTE") throw new ErroOrdem("A volta pendente não está disponível para sorteio.");
     try {
@@ -24,10 +25,16 @@ export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxi
         if (regras.modo_avaliacao !== "ACUMULATIVO_FORCAS" || proxima.numero_volta !== regras.voltas_classificatorias + 1
           || !proxima.forca || !regras.forcas.some((forca) => forca.nome === proxima.forca)) throw new Error("Força fora da configuração.");
         forcaFinal = proxima.forca;
+      } else if (proxima.fase === "MATA_MATA") {
+        if (regras.modo_avaliacao !== "ACUMULATIVO_FORCAS" || regras.desempate !== "MATA_MATA_MORTE_SUBITA"
+          || proxima.numero_volta <= regras.voltas_classificatorias + 1 || !proxima.forca
+          || !regras.forcas.some((forca) => forca.nome === proxima.forca)) throw new Error("Mata-mata fora da configuração.");
+        forcaFinal = proxima.forca;
+        faseAnterior = proxima.numero_volta === regras.voltas_classificatorias + 2 ? "FORCA_FINAL" : "MATA_MATA";
       } else throw new Error("Fase indisponível.");
     } catch { throw new ErroOrdem("A volta não corresponde às regras da modalidade."); }
-    const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id), eq(voltas_baterias.numero_volta, proxima.numero_volta - 1), eq(voltas_baterias.fase, "CLASSIFICATORIA"), eq(voltas_baterias.status, "HOMOLOGADA")));
-    if (anteriores.length !== 1 || !anteriores[0]) throw new ErroOrdem("A volta classificatória anterior não está homologada de forma única.");
+    const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id), eq(voltas_baterias.numero_volta, proxima.numero_volta - 1), eq(voltas_baterias.fase, faseAnterior), proxima.fase === "MATA_MATA" && proxima.forca ? eq(voltas_baterias.forca, proxima.forca) : undefined, eq(voltas_baterias.status, "HOMOLOGADA")));
+    if (anteriores.length !== 1 || !anteriores[0]) throw new ErroOrdem("A volta anterior não está homologada de forma única.");
     const anterior = anteriores[0];
     if (!await possuiHomologacao(tx, anterior, modalidade.rodeio_id)) throw new ErroOrdem("A volta anterior não possui evidência válida de homologação por PIN.");
     const filas = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, anterior.id));

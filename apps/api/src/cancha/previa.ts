@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { jsonValueSchema, resultadoBinarioSchema, tiroDeLacoConfigSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { JsonValue } from "@gestao-campeira/contracts";
-import { TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
+import { avaliarMataMata, TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
 import type { Armada, AvaliacaoVolta } from "@gestao-campeira/engines";
 import { canchas, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
@@ -90,10 +90,14 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
   }
   const dados = { volta_id: volta.id, status: volta.status, modo_avaliacao: config.modo_avaliacao, resultados,
     pronta_para_conferencia: resultados.length > 0 && resultados.every((item) => item.status === "CONCLUIDO" && item.concluida && item.conflitos_pendentes === 0 && !item.historico_pendente) };
+  // Sugestão apenas: publicar o resultado depende de homologação humana e PIN.
+  const apuracaoFinal = dados.pronta_para_conferencia && ["FORCA_FINAL", "MATA_MATA"].includes(volta.fase)
+    && config.desempate === "MATA_MATA_MORTE_SUBITA" && resultados.length >= 2
+    ? avaliarMataMata(resultados.map(({ inscricao_id, positivas }) => ({ inscricao_id, positivas }))) : null;
   // O campo de apresentação é derivado dos dados já versionados; mantemos o hash v1 compatível com eventos pendentes.
   const dadosVersionados = { ...dados, resultados: resultados.map(({ situacao_forca_sugerida: _situacao, ...item }) => item) };
   const versao = createHash("sha256").update(serializarPrevia(jsonValueSchema.parse(["gestao-campeira-previa-v1", { dados: dadosVersionados, config, fase: volta.fase, numero_volta: volta.numero_volta, evidencias }]))).digest("hex");
-  return { status: 200, dados: { ...dados, versao } } as const;
+  return { status: 200, dados: { ...dados, apuracao_final_sugerida: apuracaoFinal, versao } } as const;
 }
 
 export function registrarPrevia(api: FastifyInstance, banco: Banco): void {

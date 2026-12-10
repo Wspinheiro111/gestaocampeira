@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq } from "drizzle-orm";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
-import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, julgamentos, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, julgamentos, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -313,6 +313,44 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
       expect(await bancoEspelhoJulgamentos.select().from(audit_logs).where(eq(audit_logs.registro_id, resultadoConflito.julgamento_id))).toMatchObject([{ acao: "REVISAR_JULGAMENTO", pin_verificado: 1 }]);
       expect(await bancoEspelhoJulgamentos.select().from(homologacao_pin).where(eq(homologacao_pin.client_mutation_id, pedidoRevisao.client_mutation_id))).toMatchObject([{ acao: "REVISAR_JULGAMENTO" }]);
     } finally { espelhoJulgamentos.close(); }
+    // Fixture explícita: a assinatura real da volta será exercitada quando a rota de homologação existir.
+    const proximaVoltaId = v7(), criadaEm = new Date().toISOString(), fixtureAuditId = v7(), fixturePinId = v7(), fixtureMutacaoId = v7();
+    for (const url of [urlHub, urlCloud]) {
+      const { client: preparoVolta, db: bancoVolta } = await openDatabase({ url });
+      try {
+        const [diretor] = await bancoVolta.select().from(usuarios).where(eq(usuarios.role, "DIRETOR_CAMPEIRO"));
+        if (!diretor) throw new Error("Diretor da fixture ausente.");
+        await bancoVolta.update(voltas_baterias).set({ status: "HOMOLOGADA", homologada_por: diretor.id, homologada_por_pin_em: criadaEm }).where(eq(voltas_baterias.id, dadosOrdem.volta_id));
+        await bancoVolta.insert(audit_logs).values({ id: fixtureAuditId, tenant_id: tenantId, rodeio_id: rodeioId, entidade_alvo: "voltas_baterias", registro_id: dadosOrdem.volta_id, acao: "HOMOLOGAR_VOLTA", usuario_id: diretor.id, pin_verificado: 1, motivo: "Conferência da comissão", created_at: criadaEm });
+        await bancoVolta.insert(homologacao_pin).values({ id: fixturePinId, client_mutation_id: fixtureMutacaoId, tenant_id: tenantId, rodeio_id: rodeioId, volta_id: dadosOrdem.volta_id, usuario_id: diretor.id, audit_log_id: fixtureAuditId, acao: "HOMOLOGAR_VOLTA", verificado_em: criadaEm });
+        await bancoVolta.update(canchas).set({ volta_ativa_id: null }).where(eq(canchas.id, canchaId));
+        await bancoVolta.insert(voltas_baterias).values({ id: proximaVoltaId, tenant_id: tenantId, modalidade_id: modalidadeId, cancha_id: canchaId, numero_volta: 2, fase: "CLASSIFICATORIA", status: "PENDENTE", created_at: criadaEm });
+      } finally { preparoVolta.close(); }
+    }
+    const pedidoProxima = { client_mutation_id: v7(), cancha_id: canchaId, volta_id: proximaVoltaId, device_id: hubDeviceId };
+    const ordemProxima = await gerar(pedidoProxima);
+    expect(ordemProxima.status).toBe(201);
+    expect(await ordemProxima.json()).toEqual({ volta_id: proximaVoltaId, quantidade: 1 });
+    expect((await gerar(pedidoProxima)).status).toBe(201);
+    const { client: eventosProxima, db: bancoEventosProxima } = await openDatabase({ url: urlHub });
+    try {
+      const [registro] = await bancoEventosProxima.select().from(local_event_store).where(eq(local_event_store.client_mutation_id, pedidoProxima.client_mutation_id));
+      if (!registro) throw new Error("Evento da próxima ordem ausente.");
+      eventos = [{ seq: registro.seq, client_mutation_id: registro.client_mutation_id, device_id: registro.device_id,
+        tenant_id: registro.tenant_id, rodeio_id: registro.rodeio_id, cancha_id: canchaId, actor_user_id: registro.actor_user_id,
+        event_type: registro.event_type, occurred_at: registro.occurred_at, payload: JSON.parse(registro.payload_json) }];
+    } finally { eventosProxima.close(); }
+    const [eventoProxima] = eventos;
+    if (!eventoProxima) throw new Error("Evento da próxima ordem ausente.");
+    const payloadProxima = z.object({ ordem: z.array(z.object({ posicao: z.number() }).passthrough()) }).passthrough().parse(eventoProxima.payload);
+    expect((await enviarEventos([{ ...eventoProxima, payload: { ...payloadProxima, ordem: payloadProxima.ordem.map((item) => ({ ...item, posicao: item.posicao + 1 })) } }])).status).toBe(409);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    expect((await enviarEventos(eventos)).status).toBe(200);
+    const { client: espelhoProxima, db: bancoEspelhoProxima } = await openDatabase({ url: urlCloud });
+    try {
+      expect(await bancoEspelhoProxima.select().from(voltas_baterias).where(eq(voltas_baterias.id, proximaVoltaId))).toMatchObject([{ numero_volta: 2, status: "EM_ANDAMENTO" }]);
+      expect(await bancoEspelhoProxima.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, proximaVoltaId))).toHaveLength(1);
+    } finally { espelhoProxima.close(); }
     const segundoRodeio = "018f7f11-0000-7000-8000-000000000003";
     const { client: preparo, db: bancoCloud } = await openDatabase({ url: urlCloud });
     try { await bancoCloud.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, segundoRodeio)); }

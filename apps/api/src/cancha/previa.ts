@@ -8,6 +8,7 @@ import { TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
 import type { Armada, AvaliacaoVolta } from "@gestao-campeira/engines";
 import { canchas, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { possuiHomologacao } from "../voltas/evidencia.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -65,8 +66,14 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
         const voltas = historico.filter((item) => item.numero_volta < volta.numero_volta);
         historicoCompleto = volta.numero_volta === config.voltas_classificatorias && voltas.length === volta.numero_volta - 1
           && voltas.every((item, i) => item.numero_volta === i + 1);
+      if (historicoCompleto) {
+        for (const anterior of voltas) {
+          if (!await possuiHomologacao(tx, anterior, contexto.rodeioId)) { historicoCompleto = false; break; }
+        }
+      }
         if (historicoCompleto) {
           for (const anterior of voltas) {
+            evidencias.push({ volta_id: anterior.id, homologada_por: anterior.homologada_por, homologada_por_pin_em: anterior.homologada_por_pin_em });
             const apuracao = await consultar(anterior.id, anterior.numero_volta);
             anteriores.push(apuracao.avaliacao);
             conflitos += apuracao.conflitos;

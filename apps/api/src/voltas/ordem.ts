@@ -1,15 +1,16 @@
 import { createHash, randomInt } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
-import { canchas, inscricao_membros, inscricoes, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
+import { canchas, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { ErroOrdem, obterEntradas } from "./candidatas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
-const entradaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, cancha_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200) });
+const entradaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, cancha_id: uuidV7Schema, volta_id: uuidV7Schema.optional(), device_id: z.string().trim().min(1).max(200) });
 const respostaSchema = z.strictObject({ volta_id: uuidV7Schema, quantidade: z.number().int().positive() });
 
 export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
@@ -33,33 +34,29 @@ export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
       const [rodeio] = await tx.select().from(rodeios).where(and(eq(rodeios.id, modalidade.rodeio_id), eq(rodeios.tenant_id, sessao.tenantId)));
       const [cancha] = await tx.select().from(canchas).where(and(eq(canchas.id, entrada.cancha_id), eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, modalidade.rodeio_id)));
       const [existente] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, sessao.tenantId)));
-      if (!rodeio || rodeio.status !== "EM_ANDAMENTO" || !cancha || cancha.ativa !== 1 || cancha.volta_ativa_id || existente)
-        return { status: 409, erro: "Rodeio, cancha ou modalidade indisponível para a primeira volta." } as const;
-      const candidatas = await tx.select().from(inscricoes).where(and(eq(inscricoes.modalidade_id, modalidade.id), eq(inscricoes.tenant_id, sessao.tenantId), eq(inscricoes.rodeio_id, modalidade.rodeio_id), eq(inscricoes.status_pagamento, "PAGO"), eq(inscricoes.eliminado, 0))).orderBy(asc(inscricoes.id));
-      if (!candidatas.length) return { status: 409, erro: "Não há inscrições pagas para sortear." } as const;
-      const entradas = [];
-      for (const inscricao of candidatas) {
-        const membros = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricao.id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
-        if (membros.length !== modalidade.tamanho_equipe || membros.some((m, i) => m.ordem_na_equipe !== i + 1)) return { status: 409, erro: "Confira a formação e a ordem dos integrantes antes do sorteio." } as const;
-        entradas.push({ id: inscricao.id, membros });
-      }
+      const [ativa] = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, sessao.tenantId), inArray(voltas_baterias.status, ["EM_ANDAMENTO", "PAUSADA"])));
+      const [proxima] = entrada.volta_id ? await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, entrada.volta_id), eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, sessao.tenantId), eq(voltas_baterias.cancha_id, entrada.cancha_id))) : [];
+      if (!rodeio || rodeio.status !== "EM_ANDAMENTO" || !cancha || cancha.ativa !== 1 || cancha.volta_ativa_id || ativa || (entrada.volta_id ? !proxima : !!existente))
+        return { status: 409, erro: "Rodeio, cancha ou volta indisponível para o sorteio." } as const;
+      const entradas = await obterEntradas(tx, modalidade, proxima);
       const seed = randomInt(0, 2147483647);
       let sorteio: typeof entradas;
       try { sorteio = generateRestSafeOrder(entradas, modalidade.intervalo_minimo_descanso, seed); }
       catch (erro) { if (erro instanceof RangeError) return { status: 409, erro: erro.message } as const; throw erro; }
       const agora = new Date().toISOString();
-      const voltaId = v7();
+      const voltaId = proxima?.id ?? v7();
       const ordem = sorteio.map((item, indice) => ({ id: v7(), inscricao_id: item.id, posicao: indice + 1, competidor_atual_id: item.membros[0]?.competidor_id ?? null }));
       const payload = { volta_id: voltaId, modalidade_id: modalidade.id, cancha_id: cancha.id, seed, ordem };
       if (Buffer.byteLength(JSON.stringify(payload)) > 90_000) return { status: 409, erro: "A ordem excede o tamanho suportado para sincronização." } as const;
-      await tx.insert(voltas_baterias).values({ id: voltaId, tenant_id: sessao.tenantId, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: 1, status: "EM_ANDAMENTO", seed_sorteio: seed, iniciada_em: agora, created_at: agora });
+      if (proxima) await tx.update(voltas_baterias).set({ status: "EM_ANDAMENTO", seed_sorteio: seed, iniciada_em: agora }).where(and(eq(voltas_baterias.id, proxima.id), eq(voltas_baterias.status, "PENDENTE")));
+      else await tx.insert(voltas_baterias).values({ id: voltaId, tenant_id: sessao.tenantId, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: 1, status: "EM_ANDAMENTO", seed_sorteio: seed, iniciada_em: agora, created_at: agora });
       await tx.insert(ordem_chamada).values(ordem.map((item) => ({ ...item, volta_id: voltaId })));
       await tx.update(canchas).set({ volta_ativa_id: voltaId }).where(eq(canchas.id, cancha.id));
       const dados = { volta_id: voltaId, quantidade: ordem.length };
       await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: modalidade.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "ORDEM_VOLTA_GERADA", payload_json: JSON.stringify(payload), occurred_at: agora });
       await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });
       return { status: 201, dados, replay: false } as const;
-    });
+    }).catch((erro: unknown) => { if (erro instanceof ErroOrdem) return { status: 409, erro: erro.message } as const; throw erro; });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     if (!resultado.replay) api.salas.to(`cancha:${entrada.cancha_id}`).emit("ordem:gerada", resultado.dados);
     return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq } from "drizzle-orm";
-import { canchas, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, homologacao_pin, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { criarApi } from "../src/app.js";
@@ -49,9 +49,17 @@ it("sugere força apenas com histórico classificatório completo e sem conflito
     api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
     const token = api.jwt.sign({ sub: diretorId, tenant_id: tenantId, rodeio_id: rodeioId });
     const previa = () => api!.inject({ method: "GET", url: `/api/v1/canchas/${canchaId}/voltas/${atualId}/previa-homologacao`, headers: { authorization: `Bearer ${token}` } });
-    expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: true, resultados: [{ forca_sugerida: "A", conflitos_pendentes: 0 }] });
+    expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: false, resultados: [{ forca_sugerida: null, historico_pendente: true }] });
     const { client: conflitoClient, db: banco } = await openDatabase({ url: databaseUrl });
     try {
+      // Evidências de fixture exercitam a leitura; não representam uma assinatura real fora do teste.
+      for (const voltaId of [anteriorId, segundoId]) {
+        const auditId = v7();
+        await banco.update(voltas_baterias).set({ homologada_por: diretorId, homologada_por_pin_em: agora }).where(eq(voltas_baterias.id, voltaId));
+        await banco.insert(audit_logs).values({ id: auditId, tenant_id: tenantId, rodeio_id: rodeioId, entidade_alvo: "voltas_baterias", registro_id: voltaId, acao: "HOMOLOGAR_VOLTA", usuario_id: diretorId, pin_verificado: 1, motivo: "Conferência da comissão", created_at: agora });
+        await banco.insert(homologacao_pin).values({ id: v7(), client_mutation_id: v7(), tenant_id: tenantId, rodeio_id: rodeioId, volta_id: voltaId, usuario_id: diretorId, audit_log_id: auditId, acao: "HOMOLOGAR_VOLTA", verificado_em: agora });
+      }
+      expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: true, resultados: [{ forca_sugerida: "A", conflitos_pendentes: 0 }] });
       await banco.update(voltas_baterias).set({ status: "ENCERRADA" }).where(eq(voltas_baterias.id, segundoId));
       expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: false, resultados: [{ forca_sugerida: null, historico_pendente: true }] });
       await banco.update(voltas_baterias).set({ status: "HOMOLOGADA" }).where(eq(voltas_baterias.id, segundoId));

@@ -1,0 +1,44 @@
+import { and, asc, eq } from "drizzle-orm";
+import { tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
+import { inscricao_membros, inscricoes, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
+import { possuiHomologacao } from "./evidencia.js";
+
+type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
+type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
+type Modalidade = { id: string; tenant_id: string; rodeio_id: string; tamanho_equipe: number; tipo_motor: string; config_regras_json: string };
+type Volta = typeof voltas_baterias.$inferSelect;
+export class ErroOrdem extends Error {}
+
+// Para uma volta posterior, só participam inscrições presentes na volta homologada anterior e ainda elegíveis.
+export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxima: Volta | undefined) {
+  let idsAnteriores: Set<string> | undefined;
+  if (proxima) {
+    if (proxima.fase !== "CLASSIFICATORIA" || proxima.numero_volta < 2 || proxima.status !== "PENDENTE" || proxima.forca !== null) throw new ErroOrdem("A volta pendente não é uma classificatória posterior válida.");
+    try {
+      const regras = tiroDeLacoConfigSchema.parse(JSON.parse(modalidade.config_regras_json));
+      if (!["TIRO_DE_LACO", "VACA_PARADA"].includes(modalidade.tipo_motor) || proxima.numero_volta > regras.voltas_classificatorias) throw new Error("Volta fora da configuração.");
+    } catch { throw new ErroOrdem("A volta não corresponde às regras classificatórias da modalidade."); }
+    const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id), eq(voltas_baterias.numero_volta, proxima.numero_volta - 1), eq(voltas_baterias.fase, "CLASSIFICATORIA"), eq(voltas_baterias.status, "HOMOLOGADA")));
+    if (anteriores.length !== 1 || !anteriores[0]) throw new ErroOrdem("A volta classificatória anterior não está homologada de forma única.");
+    const anterior = anteriores[0];
+    if (!await possuiHomologacao(tx, anterior, modalidade.rodeio_id)) throw new ErroOrdem("A volta anterior não possui evidência válida de homologação por PIN.");
+    const filas = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, anterior.id));
+    if (!filas.length || filas.some((item) => item.status !== "CONCLUIDO")) throw new ErroOrdem("A ordem anterior não está concluída.");
+    idsAnteriores = new Set(filas.map((item) => item.inscricao_id));
+    const [jaGerada] = await tx.select({ id: ordem_chamada.id }).from(ordem_chamada).where(eq(ordem_chamada.volta_id, proxima.id)).limit(1);
+    if (jaGerada) throw new ErroOrdem("A volta pendente já possui ordem de chamada.");
+  }
+  const inscritas = await tx.select().from(inscricoes).where(and(eq(inscricoes.modalidade_id, modalidade.id), eq(inscricoes.tenant_id, modalidade.tenant_id), eq(inscricoes.rodeio_id, modalidade.rodeio_id), eq(inscricoes.status_pagamento, "PAGO"), eq(inscricoes.eliminado, 0))).orderBy(asc(inscricoes.id));
+  if (idsAnteriores && inscritas.some((item) => item.is_recompra === 1 && !idsAnteriores?.has(item.id))) {
+    throw new ErroOrdem("Há recompra posterior à volta anterior; valide sua elegibilidade antes do sorteio.");
+  }
+  const candidatas = idsAnteriores ? inscritas.filter((item) => idsAnteriores?.has(item.id)) : inscritas;
+  if (!candidatas.length) throw new ErroOrdem("Não há inscrições elegíveis para sortear.");
+  const entradas = [];
+  for (const inscricao of candidatas) {
+    const membros = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricao.id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
+    if (membros.length !== modalidade.tamanho_equipe || membros.some((m, i) => m.ordem_na_equipe !== i + 1)) throw new ErroOrdem("Confira a formação e a ordem dos integrantes antes do sorteio.");
+    entradas.push({ id: inscricao.id, membros });
+  }
+  return entradas;
+}

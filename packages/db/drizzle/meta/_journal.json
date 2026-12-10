@@ -15,6 +15,13 @@
       "when": 1796783257007,
       "tag": "0001_hub_authority",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796863458307,
+      "tag": "0002_homologacao_guard",
+      "breakpoints": true
     }
   ]
 }

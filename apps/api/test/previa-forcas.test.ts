@@ -37,7 +37,7 @@ it("sugere força apenas com histórico classificatório completo e sem conflito
       const regras = { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: 1, voltas_classificatorias: 3, forcas: [{ nome: "A", min_armadas: 2, max_armadas: 3 }], desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: false, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { 1: 10000 } } };
       await db.update(modalidades).set({ config_regras_json: JSON.stringify(regras) }).where(eq(modalidades.id, modalidade.id));
       anteriorId = v7(); segundoId = v7(); julgamentoId = v7();
-      for (const [id, numero, status] of [[anteriorId, 1, "HOMOLOGADA"], [segundoId, 2, "HOMOLOGADA"], [atualId, 3, "EM_ANDAMENTO"]] as const) {
+      for (const [id, numero, status] of [[anteriorId, 1, "ENCERRADA"], [segundoId, 2, "ENCERRADA"], [atualId, 3, "EM_ANDAMENTO"]] as const) {
         await db.insert(voltas_baterias).values({ id, tenant_id: tenantId, modalidade_id: modalidade.id, cancha_id: canchaId, numero_volta: numero, fase: "CLASSIFICATORIA", status, created_at: agora });
       }
       await db.update(canchas).set({ volta_ativa_id: atualId }).where(eq(canchas.id, canchaId));
@@ -55,14 +55,12 @@ it("sugere força apenas com histórico classificatório completo e sem conflito
       // Evidências de fixture exercitam a leitura; não representam uma assinatura real fora do teste.
       for (const voltaId of [anteriorId, segundoId]) {
         const auditId = v7();
-        await banco.update(voltas_baterias).set({ homologada_por: diretorId, homologada_por_pin_em: agora }).where(eq(voltas_baterias.id, voltaId));
         await banco.insert(audit_logs).values({ id: auditId, tenant_id: tenantId, rodeio_id: rodeioId, entidade_alvo: "voltas_baterias", registro_id: voltaId, acao: "HOMOLOGAR_VOLTA", usuario_id: diretorId, pin_verificado: 1, motivo: "Conferência da comissão", created_at: agora });
         await banco.insert(homologacao_pin).values({ id: v7(), client_mutation_id: v7(), tenant_id: tenantId, rodeio_id: rodeioId, volta_id: voltaId, usuario_id: diretorId, audit_log_id: auditId, acao: "HOMOLOGAR_VOLTA", verificado_em: agora });
+        await banco.update(voltas_baterias).set({ status: "HOMOLOGADA", homologada_por: diretorId, homologada_por_pin_em: agora }).where(eq(voltas_baterias.id, voltaId));
       }
       expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: true, resultados: [{ forca_sugerida: "A", conflitos_pendentes: 0 }] });
-      await banco.update(voltas_baterias).set({ status: "ENCERRADA" }).where(eq(voltas_baterias.id, segundoId));
-      expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: false, resultados: [{ forca_sugerida: null, historico_pendente: true }] });
-      await banco.update(voltas_baterias).set({ status: "HOMOLOGADA" }).where(eq(voltas_baterias.id, segundoId));
+      await expect(banco.update(voltas_baterias).set({ status: "ENCERRADA" }).where(eq(voltas_baterias.id, segundoId))).rejects.toThrow();
       await banco.insert(julgamentos).values({ id: v7(), client_mutation_id: v7(), tenant_id: tenantId, rodeio_id: rodeioId, cancha_id: canchaId, volta_id: anteriorId, inscricao_id: inscricaoId, competidor_id: competidorId, numero_tentativa: 1, resultado_binario: "NEGATIVA", is_superseded: 1, superseded_by: julgamentoId, conflict_review_required: 1, juiz_id: juizId, device_id: "tablet-2", occurred_at: agora, created_at: agora });
       expect((await previa()).json()).toMatchObject({ pronta_para_conferencia: false, resultados: [{ forca_sugerida: null, conflitos_pendentes: 1 }] });
     } finally { conflitoClient.close(); }

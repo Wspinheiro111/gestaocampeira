@@ -16,6 +16,7 @@ import { aplicarJulgamento, ErroApuracao } from "../cancha/apurar.js";
 import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
 import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
 import { aplicarRevisao, revisaoEventoSchema } from "../cancha/revisar.js";
+import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -76,7 +77,12 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
           if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
 
-          if (evento.event_type === "JULGAMENTO_REVISADO") {
+          if (evento.event_type === "VOLTA_HOMOLOGADA_PIN") {
+            const resultado = homologacaoEventoSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de homologação inválido.");
+            if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.homologada_em !== evento.occurred_at) throw new ErroSync(409, "Homologação fora do escopo do evento.");
+            await aplicarHomologacao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
+          } else if (evento.event_type === "JULGAMENTO_REVISADO") {
             const resultado = revisaoEventoSchema.safeParse(evento.payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de revisão inválido.");
             if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.revisado_em !== evento.occurred_at) throw new ErroSync(409, "Revisão fora do escopo do evento.");

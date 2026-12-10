@@ -51,13 +51,13 @@ it("sorteia a próxima classificatória somente após a anterior homologada, sem
     expect((await gerar(pedido)).statusCode).toBe(409);
     const { client: preparo, db: banco } = await openDatabase({ url: databaseUrl });
     try {
-      await banco.update(voltas_baterias).set({ status: "HOMOLOGADA" }).where(eq(voltas_baterias.id, voltaAnteriorId));
+      await expect(banco.update(voltas_baterias).set({ status: "HOMOLOGADA" }).where(eq(voltas_baterias.id, voltaAnteriorId))).rejects.toThrow();
       expect((await gerar(pedido)).statusCode).toBe(409);
       // A fixture de evidência cobre o sorteio; a verificação real do PIN pertence à futura rota de homologação.
       const assinadoEm = new Date().toISOString(), auditId = v7();
-      await banco.update(voltas_baterias).set({ homologada_por: diretorId, homologada_por_pin_em: assinadoEm }).where(eq(voltas_baterias.id, voltaAnteriorId));
       await banco.insert(audit_logs).values({ id: auditId, tenant_id: tenantId, rodeio_id: rodeioId, entidade_alvo: "voltas_baterias", registro_id: voltaAnteriorId, acao: "HOMOLOGAR_VOLTA", usuario_id: diretorId, pin_verificado: 1, motivo: "OK", created_at: assinadoEm });
       await banco.insert(homologacao_pin).values({ id: v7(), client_mutation_id: v7(), tenant_id: tenantId, rodeio_id: rodeioId, volta_id: voltaAnteriorId, usuario_id: diretorId, audit_log_id: auditId, acao: "HOMOLOGAR_VOLTA", verificado_em: assinadoEm });
+      await banco.update(voltas_baterias).set({ status: "HOMOLOGADA", homologada_por: diretorId, homologada_por_pin_em: assinadoEm }).where(eq(voltas_baterias.id, voltaAnteriorId));
       const recompraBloqueada = await gerar(pedido);
       expect(recompraBloqueada.statusCode).toBe(409);
       expect(recompraBloqueada.json()).toMatchObject({ erro: expect.stringContaining("recompra") });

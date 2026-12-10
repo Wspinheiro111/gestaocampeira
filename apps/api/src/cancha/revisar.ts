@@ -11,6 +11,7 @@ import { ErroApuracao } from "./apurar.js";
 import { recalcularRevisao } from "./recalcular-revisao.js";
 import type { Placar } from "../realtime/placar.js";
 import { emitirInterno } from "../realtime/salas.js";
+import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -56,7 +57,7 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
     const pinHash = createHmac("sha256", segredo).update(entrada.pin).digest("hex");
     const hash = createHash("sha256").update(JSON.stringify(["revisar-julgamento", cancha.id, params.data.id, sessao.actorId, entrada.client_mutation_id, entrada.device_id, entrada.resultado_binario, entrada.motivo, pinHash])).digest("hex");
     try {
-      const resultado = await banco.transaction(async (tx) => {
+      const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
@@ -71,7 +72,7 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
         if (!registro) throw new Error("Evento de revisão não registrado.");
         await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.revisado_em });
         return { status: 200, dados, detalhes, seq: registro.seq, replay: false } as const;
-      });
+      }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       if (!resultado.replay) {
         placar.revisar(cancha.id, resultado.detalhes.anterior_id, { seq: resultado.seq, julgamento_id: resultado.dados.julgamento_id, volta_id: resultado.detalhes.volta_id, inscricao_id: resultado.detalhes.inscricao_id, resultado_binario: entrada.resultado_binario });
@@ -80,6 +81,7 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof BancoOcupado) return reply.header("retry-after", "1").code(503).send({ erro: erro.message });
       throw erro;
     }
   });

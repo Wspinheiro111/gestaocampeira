@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as aguardar } from "node:timers/promises";
@@ -7,6 +7,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { openDatabase } from "../src/client.js";
+
+it("rejeita link simbólico quebrado sem criar um banco no destino", async () => {
+  const pasta = await mkdtemp(join(tmpdir(), "camp-link-quebrado-"));
+  const alias = join(pasta, "alias.db");
+  try {
+    await symlink(join(pasta, "ausente.db"), alias);
+    await expect(openDatabase({ url: pathToFileURL(alias).href })).rejects.toThrow("link inexistente");
+    expect(await readdir(pasta)).toEqual(["alias.db"]);
+  } finally { await rm(pasta, { recursive: true, force: true }); }
+});
 
 it("reaplica PRAGMAs em cada conexão e preserva concorrência e rollback", async () => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-conexoes-"));
@@ -79,7 +89,9 @@ it("reaplica PRAGMAs em cada conexão e preserva concorrência e rollback", asyn
     await rejeitada;
     expect(await verificar()).toMatchObject({ recursivos: [{ recursive_triggers: 1 }] });
     primeiro.client.close();
-    expect(() => primeiro.client.reconnect()).toThrow("openDatabase");
+    await primeiro.client.reconnect();
+    expect(await verificar()).toMatchObject({ recursivos: [{ recursive_triggers: 1 }], espera: [{ timeout: 5000 }] });
+    expect((await primeiro.client.execute("SELECT numero FROM valor")).rows[0]?.[0]).toBe(40);
     const reaberto = await openDatabase({ url: pathToFileURL(caminho).href });
     try { expect((await reaberto.client.execute("SELECT numero FROM valor")).rows[0]?.[0]).toBe(40); }
     finally { reaberto.client.close(); }

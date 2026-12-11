@@ -1,6 +1,6 @@
-import { mkdir, realpath } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createClient } from "@libsql/client";
 import type { Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -13,15 +13,34 @@ export function databaseUrl(value = process.env.DATABASE_URL ?? "file:./data/clo
   return value;
 }
 export async function openDatabase(input: { url?: string; authToken?: string } = {}) {
-  const url = databaseUrl(input.url);
+  let url = databaseUrl(input.url);
   const local = url.startsWith("file:");
-  if (local) await mkdir(dirname(fileURLToPath(new URL(url))), { recursive: true });
+  let caminhoLocal: string | undefined;
+  if (local) {
+    const endereco = new URL(url);
+    const caminho = resolve(fileURLToPath(endereco));
+    await mkdir(dirname(caminho), { recursive: true });
+    try { caminhoLocal = await realpath(caminho); }
+    catch (erro) {
+      if (!(erro instanceof Error && "code" in erro && erro.code === "ENOENT")) throw erro;
+      try {
+        if ((await lstat(caminho)).isSymbolicLink()) throw new Error("O caminho do banco aponta para um link inexistente.");
+      } catch (falha) {
+        if (!(falha instanceof Error && "code" in falha && falha.code === "ENOENT")) throw falha;
+      }
+      caminhoLocal = join(await realpath(dirname(caminho)), basename(caminho));
+    }
+    const canonico = pathToFileURL(caminhoLocal);
+    canonico.search = endereco.search;
+    canonico.hash = endereco.hash;
+    url = canonico.href;
+  }
   const original = createClient({ url, authToken: input.authToken ?? process.env.DATABASE_AUTH_TOKEN });
   let client: Client = original;
   try {
     if (local) {
-      const caminho = await realpath(resolve(fileURLToPath(new URL(url))));
-      const clienteLocal = new ClienteLocal(original, caminho);
+      if (!caminhoLocal) throw new Error("Caminho local do banco ausente.");
+      const clienteLocal = new ClienteLocal(original, caminhoLocal);
       client = clienteLocal;
       await clienteLocal.inicializar();
     }

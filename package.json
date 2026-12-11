@@ -20,6 +20,9 @@
     "overrides": {
       "@esbuild-kit/core-utils>esbuild": "0.25.12",
       "engine.io-client>ws": "8.23.0"
+    },
+    "patchedDependencies": {
+      "@libsql/client@0.18.0": "patches/@libsql__client@0.18.0.patch"
     }
   }
 }

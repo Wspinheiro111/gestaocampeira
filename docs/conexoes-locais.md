@@ -1,0 +1,9 @@
+# Conexões locais do Hub
+
+O cliente LibSQL local abre uma nova conexão física após entregar uma transação. Como `foreign_keys`, `synchronous`, `busy_timeout` e `recursive_triggers` são parâmetros por conexão, `openDatabase` configura e confere `ON`, `FULL`, `5000` e `ON` antes de usar cada conexão local; também verifica que o arquivo permanece em modo WAL. Essas configurações não são aplicadas ao cliente remoto.
+
+Clientes abertos no mesmo processo para o mesmo arquivo compartilham uma fila, identificada pelo caminho real do arquivo. A fila mantém a operação ou transação local até seu encerramento e evita que um `BEGIN IMMEDIATE` bloqueie o event loop enquanto outra transação do próprio processo aguarda para concluir. Entre processos independentes, o bloqueio continua sendo feito pelo SQLite e o tempo de espera configurado é de cinco segundos. A fila não transfere a autoridade de escrita nem substitui o mecanismo de Hub único.
+
+Dentro de uma transação, todas as consultas devem usar o objeto `tx` recebido no callback; uma operação iniciada por outro cliente para o mesmo arquivo aguarda o fim da transação. Uma transação aberta explicitamente em modo `read` também recebe `query_only=ON`, pois a biblioteca local foi observada aceitando escrita apenas com o modo `read`. Ao usar a API de transação diretamente, o chamador deve executar `commit`, `rollback` ou `close`, inclusive em caso de erro. A implementação local de LibSQL usada neste projeto não fornece reconexão direta: após `close`, use `openDatabase` novamente.
+
+Os testes abrem várias conexões e caminhos alternativos, verificam todos os parâmetros após transações sucessivas e exercitam gatilhos recursivos, erro no commit, rollback e escrita concorrente em outro processo. As migrations e os testes também conferem os gatilhos com `recursive_triggers` desligado explicitamente, para garantir que uma proteção não dependa apenas do parâmetro de conexão.

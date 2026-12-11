@@ -44,6 +44,11 @@ it("reaplica PRAGMAs em cada conexão e preserva concorrência e rollback", asyn
     } finally { somenteLeitura.close(); }
     expect((await primeiro.client.execute("PRAGMA query_only")).rows[0]?.[0]).toBe(0);
     expect((await primeiro.client.execute("SELECT count(*) FROM valor")).rows[0]?.[0]).toBe(1);
+    expect((await primeiro.client.batch(["SELECT numero FROM valor"], "read"))[0]?.rows[0]?.[0]).toBe(0);
+    await expect(primeiro.client.batch(["INSERT INTO valor VALUES (9)"], "read")).rejects.toThrow();
+    await expect(primeiro.client.batch(["SELECT numero FROM valor", "INSERT INTO valor VALUES (9)"], "read")).rejects.toThrow();
+    expect((await primeiro.client.execute("PRAGMA query_only")).rows[0]?.[0]).toBe(0);
+    expect((await primeiro.client.execute("SELECT count(*) FROM valor")).rows[0]?.[0]).toBe(1);
     await primeiro.db.transaction((tx) => tx.run(sql`UPDATE valor SET numero = 1`));
     expect((await primeiro.client.execute("SELECT numero FROM valor")).rows[0]?.[0]).toBe(3);
     await primeiro.client.executeMultiple("CREATE TABLE pai (id INTEGER PRIMARY KEY); CREATE TABLE filho (pai_id INTEGER REFERENCES pai(id) DEFERRABLE INITIALLY DEFERRED);");

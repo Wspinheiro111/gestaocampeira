@@ -70,7 +70,18 @@ export class ClienteLocal implements Client {
     return this.executar(() => typeof stmt === "string" ? this.original.execute(stmt, args) : this.original.execute(stmt));
   }
   batch(stmts: Array<InStatement | [string, InArgs?]>, mode?: TransactionMode): Promise<ResultSet[]> {
-    return this.executar(() => this.original.batch(stmts, mode));
+    return this.executar(async () => {
+      if (mode !== "read") return this.original.batch(stmts, mode);
+      try {
+        await this.original.execute("PRAGMA query_only = ON");
+        const leitura = await this.original.execute("PRAGMA query_only");
+        if (Number(leitura.rows[0]?.[0]) !== 1) throw new Error("O lote local não está protegido contra escrita.");
+        return await this.original.batch(stmts, mode);
+      } finally {
+        // A próxima operação reaplica e confere query_only=OFF, inclusive após erro.
+        this.configurada = false;
+      }
+    });
   }
   migrate(stmts: Array<InStatement>): Promise<ResultSet[]> { return this.executar(() => this.original.migrate(stmts)); }
   executeMultiple(sql: string): Promise<void> { return this.executar(() => this.original.executeMultiple(sql)); }

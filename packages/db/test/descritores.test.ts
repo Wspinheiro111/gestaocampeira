@@ -20,6 +20,7 @@ it.skipIf(process.platform !== "linux")("não acumula descritores após 300 tran
     const inicial = await contar();
     for (let i = 0; i < 300; i++) await db.transaction((tx) => tx.run(sql`INSERT INTO prova (valor) VALUES (1)`));
     for (let i = 0; i < 10; i++) await expect(db.transaction((tx) => tx.run(sql`INSERT INTO filho (pai_id) VALUES (99)`))).rejects.toThrow();
+    for (let i = 0; i < 10; i++) await expect(client.batch(["INSERT INTO filho (pai_id) VALUES (99)"])).rejects.toThrow();
     expect(Number((await client.execute("SELECT count(*) FROM prova")).rows[0]?.[0])).toBe(300);
     expect(Number((await client.execute("SELECT count(*) FROM filho")).rows[0]?.[0])).toBe(0);
     expect(await contar()).toBeLessThanOrEqual(inicial + 4);

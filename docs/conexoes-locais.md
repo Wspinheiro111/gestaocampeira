@@ -1,6 +1,6 @@
 # Conexões locais do Hub
 
-O cliente LibSQL local abre uma nova conexão física após entregar uma transação. Como `foreign_keys`, `synchronous`, `busy_timeout` e `recursive_triggers` são parâmetros por conexão, `openDatabase` configura e confere `ON`, `FULL`, `5000` e `ON` antes de usar cada conexão local; também verifica que o arquivo permanece em modo WAL. Essas configurações não são aplicadas ao cliente remoto.
+O cliente LibSQL local pode utilizar conexões físicas diferentes entre transações. Como `foreign_keys`, `synchronous`, `busy_timeout` e `recursive_triggers` são parâmetros por conexão, `openDatabase` configura e confere `ON`, `FULL`, `5000` e `ON` antes de usar cada conexão local; também verifica que o arquivo permanece em modo WAL. Essas configurações não são aplicadas ao cliente remoto.
 
 Clientes abertos no mesmo processo para o mesmo arquivo compartilham uma fila, identificada pelo caminho real do arquivo. A fila mantém a operação ou transação local até seu encerramento e evita que um `BEGIN IMMEDIATE` bloqueie o event loop enquanto outra transação do próprio processo aguarda para concluir. Entre processos independentes, o bloqueio continua sendo feito pelo SQLite e o tempo de espera configurado é de cinco segundos. A fila não transfere a autoridade de escrita nem substitui o mecanismo de Hub único.
 

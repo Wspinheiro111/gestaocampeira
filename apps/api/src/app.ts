@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import Fastify, { LogController } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { openDatabase, preflight_checklists } from "@gestao-campeira/db";
+import { databaseUrl, openDatabase, preflight_checklists } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarPlacar } from "./realtime/placar.js";
@@ -23,6 +23,8 @@ import { registrarRevisao } from "./cancha/revisar.js";
 import { registrarPrevia } from "./cancha/previa.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
 import { registrarContingencia } from "./contingencia/rotas.js";
+import { registrarDiagnosticoBanco } from "./preflight/banco.js";
+import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
@@ -111,6 +113,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarPrevia(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);
       registrarContingencia(api, db);
+      registrarDiagnosticoBanco(api, db, await diretorioRealDoBanco(databaseUrl(configuracao.databaseUrl)), configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {

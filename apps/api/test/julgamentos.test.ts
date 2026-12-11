@@ -55,6 +55,20 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       const lancar = (competidor_id: string, numero_tentativa: number, resultado_binario: string) => post(`canchas/${canchaId}/julgamentos`, juizToken, {
         client_mutation_id: v7(), volta_id, inscricao_id, competidor_id, numero_tentativa, resultado_binario, device_id: "tablet-juiz", occurred_at: new Date().toISOString(),
       });
+      await banco.update(modalidades).set({ modo_avaliacao: "ELIMINACAO_DIRETA" }).where(eq(modalidades.id, modalidadeId));
+      const modoInconsistente = await lancar(primeiro.competidor_id, 1, "POSITIVA");
+      expect(modoInconsistente.statusCode).toBe(409);
+      expect(modoInconsistente.json()).toMatchObject({ erro: "Modo de avaliação divergente da configuração." });
+      expect(await banco.select().from(julgamentos).where(eq(julgamentos.volta_id, volta_id))).toHaveLength(0);
+      await banco.update(modalidades).set({ modo_avaliacao: "ACUMULATIVO_FORCAS" }).where(eq(modalidades.id, modalidadeId));
+      const [configurada] = await banco.select().from(modalidades).where(eq(modalidades.id, modalidadeId));
+      if (!configurada) throw new Error("Modalidade ausente.");
+      await banco.update(modalidades).set({ config_regras_json: "{" }).where(eq(modalidades.id, modalidadeId));
+      const regrasInvalidas = await lancar(primeiro.competidor_id, 1, "POSITIVA");
+      expect(regrasInvalidas.statusCode).toBe(409);
+      expect(regrasInvalidas.json()).toMatchObject({ erro: "Configuração esportiva inválida." });
+      expect(await banco.select().from(julgamentos).where(eq(julgamentos.volta_id, volta_id))).toHaveLength(0);
+      await banco.update(modalidades).set({ config_regras_json: configurada.config_regras_json }).where(eq(modalidades.id, modalidadeId));
       expect((await lancar(segundo.competidor_id, 1, "POSITIVA")).statusCode).toBe(409);
       const primeiroLancamento = await lancar(primeiro.competidor_id, 1, "POSITIVA");
       expect(primeiroLancamento.statusCode).toBe(201);

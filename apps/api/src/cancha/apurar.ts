@@ -33,9 +33,11 @@ export async function aplicarJulgamento(tx: Transacao, entrada: Entrada) {
     return { julgamento_id: entrada.id, conflito: true, julgamento_ativo_id: conflito.id, proxima_inscricao_id: null };
   }
   if (fila.status !== "NA_BRETE" || fila.competidor_atual_id !== entrada.competidor_id) throw new ErroApuracao("Este integrante não está na brete.");
-  const config = tiroDeLacoConfigSchema.safeParse(JSON.parse(modalidade.config_regras_json));
-  if (!config.success) throw new ErroApuracao("Configuração esportiva inválida.");
-  const engine = modalidade.tipo_motor === "VACA_PARADA" ? new VacaParadaEngine(config.data) : new TiroDeLacoEngine(config.data);
+  let regras: ReturnType<typeof tiroDeLacoConfigSchema.parse>;
+  try { regras = tiroDeLacoConfigSchema.parse(JSON.parse(modalidade.config_regras_json)); }
+  catch { throw new ErroApuracao("Configuração esportiva inválida."); }
+  if (regras.modo_avaliacao !== modalidade.modo_avaliacao) throw new ErroApuracao("Modo de avaliação divergente da configuração.");
+  const engine = modalidade.tipo_motor === "VACA_PARADA" ? new VacaParadaEngine(regras) : new TiroDeLacoEngine(regras);
   const ativas: Armada[] = anteriores.filter((j) => j.is_superseded === 0).map((j) => ({ competidor_id: j.competidor_id, numero_tentativa: j.numero_tentativa, resultado_binario: resultadoBinarioSchema.parse(j.resultado_binario), is_superseded: 0 }));
   let previa;
   try { previa = engine.avaliarVolta(membros.map((m) => m.competidor_id), ativas, volta.numero_volta); }

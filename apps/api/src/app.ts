@@ -24,6 +24,7 @@ import { registrarPrevia } from "./cancha/previa.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
 import { registrarContingencia } from "./contingencia/rotas.js";
 import { registrarDiagnosticoBanco } from "./preflight/banco.js";
+import { registrarEnsaio } from "./preflight/ensaio.js";
 import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
@@ -113,7 +114,9 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarPrevia(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);
       registrarContingencia(api, db);
-      registrarDiagnosticoBanco(api, db, await diretorioRealDoBanco(databaseUrl(configuracao.databaseUrl)), configuracao.hubSyncToken, configuracao.hubDeviceId);
+      const diretorioBanco = await diretorioRealDoBanco(databaseUrl(configuracao.databaseUrl));
+      registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {

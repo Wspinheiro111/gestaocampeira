@@ -13,15 +13,15 @@ import { executarEnsaio } from "./ensaio.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, rodeio_id: uuidV7Schema });
 const conteudoSchema = pedidoSchema.extend({ versao: z.literal(1), device_id: uuidV7Schema, concluido_em: utcTimestampSchema });
-const evidenciaSchema = z.strictObject({ conteudo: conteudoSchema, assinatura: z.string().regex(/^[0-9a-f]{64}$/) });
+export const evidenciaSchema = z.strictObject({ conteudo: conteudoSchema, assinatura: z.string().regex(/^[0-9a-f]{64}$/) });
 const resultadoSchema = z.strictObject({ rodeio_id: uuidV7Schema, hub_device_id: uuidV7Schema, recebido_em: utcTimestampSchema, aprova_preflight: z.literal(false) });
 const reciboSchema = resultadoSchema.extend({ evidencia: evidenciaSchema });
 type Conteudo = z.infer<typeof conteudoSchema>;
 type Evidencia = z.infer<typeof evidenciaSchema>;
 const serializar = (c: Conteudo) => JSON.stringify(["gestao-campeira-preflight-tecnico-v1", c.versao, c.client_mutation_id, c.rodeio_id, c.device_id, c.concluido_em]);
 const assinar = (c: Conteudo, segredo: string) => createHmac("sha256", segredo).update(serializar(c)).digest("hex");
-const hashEvidencia = (e: Evidencia) => createHash("sha256").update(JSON.stringify(["evidencia-preflight", serializar(e.conteudo), e.assinatura])).digest("hex");
-function verificar(c: Conteudo, assinatura: string, segredo: string): boolean {
+export const hashEvidencia = (e: Evidencia) => createHash("sha256").update(JSON.stringify(["evidencia-preflight", serializar(e.conteudo), e.assinatura])).digest("hex");
+export function verificarEvidencia(c: Conteudo, assinatura: string, segredo: string): boolean {
   return timingSafeEqual(Buffer.from(assinar(c, segredo), "hex"), Buffer.from(assinatura, "hex"));
 }
 
@@ -55,7 +55,7 @@ export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, 
     const prova = evidenciaSchema.safeParse(request.body);
     if (!prova.success) return reply.code(422).send({ erro: "Confira a evidência técnica." });
     const { conteudo, assinatura } = prova.data;
-    if (!verificar(conteudo, assinatura, emissor.token)) return reply.code(403).send({ erro: "Assinatura da evidência inválida." });
+    if (!verificarEvidencia(conteudo, assinatura, emissor.token)) return reply.code(403).send({ erro: "Assinatura da evidência inválida." });
     const hash = hashEvidencia(prova.data);
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
@@ -170,7 +170,7 @@ export function registrarGeracaoEvidencias(api: FastifyInstance, banco: Banco, d
     if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
     const prova = evidenciaSchema.safeParse(request.body);
     if (!prova.success) return reply.code(422).send({ erro: "Confira a evidência técnica." });
-    if (prova.data.conteudo.device_id !== deviceId || !verificar(prova.data.conteudo, prova.data.assinatura, token)) return reply.code(403).send({ erro: "A evidência não pertence a este Hub." });
+    if (prova.data.conteudo.device_id !== deviceId || !verificarEvidencia(prova.data.conteudo, prova.data.assinatura, token)) return reply.code(403).send({ erro: "A evidência não pertence a este Hub." });
     try {
       const resposta = await fetch(new URL("/api/v1/preflight/evidencias-tecnicas", cloudUrl), {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

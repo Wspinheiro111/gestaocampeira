@@ -26,6 +26,9 @@ import { registrarContingencia } from "./contingencia/rotas.js";
 import { registrarDiagnosticoBanco } from "./preflight/banco.js";
 import { registrarEnsaio } from "./preflight/ensaio.js";
 import { registrarGeracaoEvidencias, registrarRecepcaoEvidencias } from "./preflight/evidencias.js";
+import { registrarTesteImpressora } from "./preflight/impressora.js";
+import type { EnviarTesteImpressora } from "./preflight/impressora.js";
+import { registrarConfirmacaoImpressora } from "./preflight/confirmar-impressora.js";
 import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
@@ -61,7 +64,7 @@ const configSchema = z.object({
   }).optional(),
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
 });
-export type ConfiguracaoApi = z.input<typeof configSchema>;
+export type ConfiguracaoApi = z.input<typeof configSchema> & { enviarTesteImpressora?: EnviarTesteImpressora };
 
 export async function criarApi(entrada: ConfiguracaoApi) {
   const configuracao = configSchema.parse(entrada);
@@ -119,6 +122,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
+      registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarTesteImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
@@ -126,6 +130,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
       registrarEventos(api, db, configuracao.hubSyncCredentials);
       registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
+      registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
     }
 

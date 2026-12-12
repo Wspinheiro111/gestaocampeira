@@ -106,16 +106,16 @@ export const canchaEventEnvelopeSchema = mutationSchema.extend({
 export type CanchaEventEnvelope = z.infer<typeof canchaEventEnvelopeSchema>;
 export const syncBatchSchema = z.array(canchaEventEnvelopeSchema).min(1);
 export const consentimentoLgpdSchema = z.object({ responsavel_legal_nome: nomeSchema, responsavel_legal_cpf: cpfSchema, responsavel_legal_telefone: z.string().min(1).max(30).optional(), consentimento_lgpd_em: utcTimestampSchema, consentimento_lgpd_versao: z.string().trim().min(1), mascarar_nome_publico: flagSchema.default(0) }).strict();
-export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
+export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), genero: z.enum(["M", "F"]).optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
 export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), termo_aceite_versao: z.string().trim().min(1) }).strict();
-export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
+export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1).max(200), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
 export const homologacaoPinSchema = mutationSchema.extend({ pin: pinSchema }).strict();
 export const revisaoJulgamentoSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), resultado_binario: resultadoBinarioSchema }).strict();
 export const publicCompetidorDTOSchema = z.object({ id: uuidV7Schema, nomeExibicao: nomeSchema, entidadeNome: nomeSchema.nullable(), cidadeUf: z.string().nullable() }).strict();
 export type PublicCompetidorDTO = z.infer<typeof publicCompetidorDTOSchema>;
 export function formatPublicDisplayName(nome: string, apelidoCancha: string | null, isMenor: boolean, mascararNomePublico: boolean): string {
   const base = (apelidoCancha?.trim() || nome).trim();
-  if (!isMenor || !mascararNomePublico) return base;
+  if (!mascararNomePublico) return base;
   const [first = "", ...parts] = base.split(/\s+/);
   return [first, ...parts.map((part) => `${part.charAt(0).toUpperCase()}.`)].join(" ");
 }

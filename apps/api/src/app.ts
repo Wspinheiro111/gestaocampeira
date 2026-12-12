@@ -1,0 +1,153 @@
+import cors from "@fastify/cors";
+import jwt from "@fastify/jwt";
+import rateLimit from "@fastify/rate-limit";
+import { and, eq } from "drizzle-orm";
+import Fastify, { LogController } from "fastify";
+import { z } from "zod";
+import { uuidV7Schema } from "@gestao-campeira/contracts";
+import { databaseUrl, openDatabase, preflight_checklists } from "@gestao-campeira/db";
+import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { criarSalas } from "./realtime/salas.js";
+import { criarPlacar } from "./realtime/placar.js";
+import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
+import { registrarEventos } from "./sync/eventos.js";
+import { registrarBootstrap } from "./sync/bootstrap.js";
+import { registrarSnapshot } from "./sync/snapshot.js";
+import { registrarResgate } from "./prefila/resgatar.js";
+import { registrarCaixa } from "./caixa/rotas.js";
+import { registrarOrdem } from "./voltas/ordem.js";
+import { registrarChamada } from "./cancha/chamar.js";
+import { registrarJulgamentos } from "./cancha/julgamentos.js";
+import { registrarDesfazer } from "./cancha/desfazer.js";
+import { registrarRevisao } from "./cancha/revisar.js";
+import { registrarPrevia } from "./cancha/previa.js";
+import { registrarHomologacao } from "./cancha/homologar.js";
+import { registrarContingencia } from "./contingencia/rotas.js";
+import { registrarDiagnosticoBanco } from "./preflight/banco.js";
+import { registrarEnsaio } from "./preflight/ensaio.js";
+import { registrarGeracaoEvidencias, registrarRecepcaoEvidencias } from "./preflight/evidencias.js";
+import { registrarTesteImpressora } from "./preflight/impressora.js";
+import type { EnviarTesteImpressora } from "./preflight/impressora.js";
+import { registrarConfirmacaoImpressora } from "./preflight/confirmar-impressora.js";
+import { diretorioRealDoBanco } from "./preflight/persistencia.js";
+import { registrarInicioRodeio } from "./rodeios/iniciar.js";
+import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
+
+const configSchema = z.object({
+  databaseUrl: z.string().min(1),
+  databaseAuthToken: z.string().optional(),
+  cloudApiUrl: z.url().refine((valor) => {
+    const url = new URL(valor);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return (url.protocol === "https:" || (url.protocol === "http:" && local)) && !url.username && !url.password && valor === url.origin;
+  }).optional(),
+  hubSyncToken: z.string().min(32).optional(),
+  hubDeviceId: uuidV7Schema.optional(),
+  hubSyncCredentials: z.array(z.object({ tenantId: uuidV7Schema, token: z.string().min(32) })).default([]).superRefine((credenciais, ctx) => {
+    if (new Set(credenciais.map((item) => item.token)).size !== credenciais.length) {
+      ctx.addIssue({ code: "custom", message: "Credenciais de sincronização não podem ser compartilhadas entre entidades." });
+    }
+    if (new Set(credenciais.map((item) => item.tenantId)).size !== credenciais.length) {
+      ctx.addIssue({ code: "custom", message: "Configure uma credencial de sincronização por entidade." });
+    }
+  }),
+  jwtSecret: z.string().min(32),
+  webOrigin: z.url().refine((value) => {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && value === url.origin;
+  }),
+  log: z.boolean().optional(),
+  servico: z.enum(["NUVEM", "HUB"]).default("NUVEM"),
+  portalUrl: z.url().refine((valor) => {
+    const url = new URL(valor);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && valor === url.origin;
+  }).optional(),
+  perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
+});
+export type ConfiguracaoApi = z.input<typeof configSchema> & { enviarTesteImpressora?: EnviarTesteImpressora };
+
+export async function criarApi(entrada: ConfiguracaoApi) {
+  const configuracao = configSchema.parse(entrada);
+  if (configuracao.servico === "HUB" && !configuracao.databaseUrl.startsWith("file:")) {
+    throw new Error("O Hub exige um banco LibSQL em arquivo local.");
+  }
+  const audiencia = configuracao.servico === "NUVEM" ? "campeira-cloud" : "campeira-hub";
+  const api = Fastify({
+    logger: configuracao.log ?? false,
+    logController: new LogController({ disableRequestLogging: true }),
+    bodyLimit: 128 * 1024,
+  });
+  const { client, db } = await openDatabase({
+    url: configuracao.databaseUrl, authToken: configuracao.databaseAuthToken,
+  });
+  api.addHook("onClose", () => client.close());
+  try {
+    await api.register(cors, { origin: configuracao.webOrigin });
+    await api.register(jwt, {
+      secret: configuracao.jwtSecret,
+      sign: { algorithm: "HS256", iss: "gestaocampeira", aud: audiencia, expiresIn: "8h" },
+      verify: { algorithms: ["HS256"], allowedIss: "gestaocampeira", allowedAud: audiencia },
+    });
+    await api.register(rateLimit, { global: false, errorResponseBuilder: () => ({
+      statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
+    }) });
+    api.setErrorHandler((erro, request, reply) => {
+      if (erro instanceof ErroDeSessao) return reply.code(erro.statusCode).send({ erro: erro.message });
+      if (typeof erro === "object" && erro !== null && "statusCode" in erro && typeof erro.statusCode === "number"
+          && erro.statusCode >= 400 && erro.statusCode < 500) {
+        return reply.code(erro.statusCode).send({ erro: erro.statusCode === 429 ? "Muitas tentativas. Aguarde um minuto." : "Requisição inválida." });
+      }
+      request.log.error({ id: request.id }, "Falha ao processar requisição");
+      return reply.code(500).send({ erro: "Falha ao processar a requisição." });
+    });
+    const io = criarSalas(api, db, configuracao.webOrigin);
+    const placar = criarPlacar(api, db);
+    api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
+    registrarAutenticacao(api, db);
+    registrarConsultaPreFila(api, db);
+    if (configuracao.servico === "HUB") {
+      await placar.restaurar();
+      registrarSnapshotPlacar(api, db);
+      registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarCaixa(api, db);
+      registrarOrdem(api, db);
+      registrarChamada(api, db);
+      registrarJulgamentos(api, db, placar);
+      registrarDesfazer(api, db, placar);
+      registrarRevisao(api, db, configuracao.jwtSecret, placar);
+      registrarPrevia(api, db);
+      registrarHomologacao(api, db, configuracao.jwtSecret);
+      registrarContingencia(api, db);
+      const diretorioBanco = await diretorioRealDoBanco(databaseUrl(configuracao.databaseUrl));
+      registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
+      registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarTesteImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
+    }
+    if (configuracao.servico === "NUVEM") {
+      registrarPreFilaPublica(api, db);
+      registrarSnapshot(api, db, configuracao.hubSyncCredentials);
+      registrarEventos(api, db, configuracao.hubSyncCredentials);
+      registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
+      registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
+      registrarInicioRodeio(api, db, configuracao.jwtSecret);
+    }
+
+    api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {
+      const params = z.object({ id: uuidV7Schema }).safeParse(request.params);
+      if (!params.success) return reply.code(422).send({ erro: "Rodeio inválido." });
+      const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
+      reply.header("cache-control", "no-store");
+      const [checklist] = await db.select().from(preflight_checklists)
+        .where(and(eq(preflight_checklists.rodeio_id, params.data.id), eq(preflight_checklists.tenant_id, sessao.tenantId)));
+      return { aprovado: checklist?.aprovado === 1, checklist: checklist ?? null };
+    });
+
+    await api.ready();
+    return api;
+  } catch (erro) {
+    await api.close();
+    throw erro;
+  }
+}

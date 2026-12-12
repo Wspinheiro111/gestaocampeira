@@ -19,3 +19,9 @@ O serviço chamador conserva o envelope e o envia ao Hub por `POST /api/v1/prefl
 Uma prova mais antiga não substitui outra mais recente, e uma prova de outro Hub não substitui silenciosamente a identidade já registrada. Ainda não existe procedimento auditado para trocar essa identidade; por isso a troca é recusada até que o fluxo próprio esteja implementado.
 
 Os checks de contexto seguro, impressora, tablet e contingência continuam pendentes e não podem ser inferidos dessas provas. Ainda faltam o serviço que conserva e reenvia o envelope automaticamente, a coleta dessas evidências, a aprovação humana e a vinculação da liberação e da autoridade à identidade do Hub que fez as verificações.
+
+## Recuperação da confirmação
+
+Quando a nuvem estiver configurada, o serviço autorizado pode usar `POST /api/v1/preflight/coletar-e-enviar` no Hub com `client_mutation_id` e `rodeio_id`. O Hub consulta primeiro o recibo da nuvem para a mesma entidade, rodeio e identidade de dispositivo. Se já existir, retorna o resultado confirmado sem repetir os testes; se não existir, executa as provas e envia o envelope. Após erro ou perda de resposta, o chamador deve repetir a solicitação **com o mesmo identificador**. O recibo também permite recuperar uma confirmação perdida depois do reinício do Hub, desde que o chamador tenha conservado esse identificador. Para executar um novo diagnóstico, use outro identificador.
+
+A consulta não concede autoridade de operação e não altera o checklist. O Hub não inicia uma nova prova se não conseguir consultar a nuvem. Ainda não existe um processo em segundo plano que guarde o identificador e faça tentativas por conta própria; essa função e os demais checks do pré-voo permanecem pendentes.

@@ -17,8 +17,10 @@ const evidenciaSchema = z.strictObject({ conteudo: conteudoSchema, assinatura: z
 const resultadoSchema = z.strictObject({ rodeio_id: uuidV7Schema, hub_device_id: uuidV7Schema, recebido_em: utcTimestampSchema, aprova_preflight: z.literal(false) });
 const reciboSchema = resultadoSchema.extend({ evidencia: evidenciaSchema });
 type Conteudo = z.infer<typeof conteudoSchema>;
+type Evidencia = z.infer<typeof evidenciaSchema>;
 const serializar = (c: Conteudo) => JSON.stringify(["gestao-campeira-preflight-tecnico-v1", c.versao, c.client_mutation_id, c.rodeio_id, c.device_id, c.concluido_em]);
 const assinar = (c: Conteudo, segredo: string) => createHmac("sha256", segredo).update(serializar(c)).digest("hex");
+const hashEvidencia = (e: Evidencia) => createHash("sha256").update(JSON.stringify(["evidencia-preflight", serializar(e.conteudo), e.assinatura])).digest("hex");
 function verificar(c: Conteudo, assinatura: string, segredo: string): boolean {
   return timingSafeEqual(Buffer.from(assinar(c, segredo), "hex"), Buffer.from(assinatura, "hex"));
 }
@@ -26,6 +28,26 @@ function verificar(c: Conteudo, assinatura: string, segredo: string): boolean {
 // A credencial autentica o serviço Hub como emissor confiável; não comprova hardware físico.
 export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
   const credencial = (authorization: string | undefined) => credenciais.find((item) => conferirToken(authorization, item.token));
+  api.get("/api/v1/preflight/evidencias-tecnicas/:id", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const emissor = credencial(request.headers.authorization);
+    if (!emissor) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
+    const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
+    const query = z.strictObject({ rodeio_id: uuidV7Schema, device_id: uuidV7Schema }).safeParse(request.query);
+    if (!params.success || !query.success) return reply.code(422).send({ erro: "Confira a consulta da evidência." });
+    const [registro] = await banco.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, params.data.id));
+    if (!registro) return reply.code(404).send({ erro: "Evidência ainda não recebida." });
+    if (registro.tenant_id !== emissor.tenantId) return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." });
+    let recibo: z.infer<typeof reciboSchema>;
+    try { recibo = reciboSchema.parse(JSON.parse(registro.result_json)); }
+    catch { return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." }); }
+    if (registro.request_hash !== hashEvidencia(recibo.evidencia) || recibo.evidencia.conteudo.client_mutation_id !== params.data.id || recibo.rodeio_id !== query.data.rodeio_id
+      || recibo.hub_device_id !== query.data.device_id || recibo.evidencia.conteudo.rodeio_id !== recibo.rodeio_id
+      || recibo.evidencia.conteudo.device_id !== recibo.hub_device_id)
+      return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." });
+    return reply.header("cache-control", "no-store").send({ rodeio_id: recibo.rodeio_id, hub_device_id: recibo.hub_device_id,
+      recebido_em: recibo.recebido_em, aprova_preflight: false });
+  });
   api.post("/api/v1/preflight/evidencias-tecnicas", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
     const emissor = credencial(request.headers.authorization);
@@ -34,7 +56,7 @@ export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, 
     if (!prova.success) return reply.code(422).send({ erro: "Confira a evidência técnica." });
     const { conteudo, assinatura } = prova.data;
     if (!verificar(conteudo, assinatura, emissor.token)) return reply.code(403).send({ erro: "Assinatura da evidência inválida." });
-    const hash = createHash("sha256").update(JSON.stringify(["evidencia-preflight", serializar(conteudo), assinatura])).digest("hex");
+    const hash = hashEvidencia(prova.data);
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, conteudo.client_mutation_id));
@@ -82,6 +104,51 @@ export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, 
 
 // A prova assinada é devolvida ao serviço chamador para reenvio idêntico se a rede falhar.
 export function registrarGeracaoEvidencias(api: FastifyInstance, banco: Banco, diretorio: string, token?: string, deviceId?: string, cloudUrl?: string): void {
+  api.post("/api/v1/preflight/coletar-e-enviar", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!token || !deviceId || !cloudUrl) return reply.code(503).send({ erro: "Comunicação com a nuvem não configurada." });
+    if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
+    const pedido = pedidoSchema.safeParse(request.body);
+    if (!pedido.success) return reply.code(422).send({ erro: "Confira o rodeio e a solicitação." });
+    const consultar = async () => {
+      const url = new URL(`/api/v1/preflight/evidencias-tecnicas/${pedido.data.client_mutation_id}`, cloudUrl);
+      url.searchParams.set("rodeio_id", pedido.data.rodeio_id);
+      url.searchParams.set("device_id", deviceId);
+      const resposta = await fetch(url, { headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+      if (resposta.status === 404) return { estado: "AUSENTE" } as const;
+      if (resposta.status === 409) return { estado: "CONFLITO" } as const;
+      if (!resposta.ok) throw new Error("Não foi possível consultar a nuvem.");
+      const dados = resultadoSchema.parse(await resposta.json());
+      if (dados.rodeio_id !== pedido.data.rodeio_id || dados.hub_device_id !== deviceId) throw new Error("Recibo de outro escopo.");
+      return { estado: "RECEBIDO", dados } as const;
+    };
+    try {
+      const anterior = await consultar();
+      if (anterior.estado === "CONFLITO") return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." });
+      if (anterior.estado === "RECEBIDO") return reply.header("cache-control", "no-store").send(anterior.dados);
+      await diagnosticarBanco(banco, diretorio);
+      await executarEnsaio(diretorio);
+      const conteudo = conteudoSchema.parse({ ...pedido.data, versao: 1, device_id: deviceId, concluido_em: new Date().toISOString() });
+      const prova = { conteudo, assinatura: assinar(conteudo, token) };
+      const resposta = await fetch(new URL("/api/v1/preflight/evidencias-tecnicas", cloudUrl), {
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(prova), redirect: "error", signal: AbortSignal.timeout(15_000),
+      });
+      if (resposta.status === 409) {
+        // Duas coletas iguais podem terminar em instantes distintos; só aceite o recibo do mesmo escopo.
+        const recuperado = await consultar();
+        if (recuperado.estado === "RECEBIDO") return reply.header("cache-control", "no-store").send(recuperado.dados);
+        return reply.code(409).send({ erro: "A nuvem recusou a evidência técnica." });
+      }
+      if (resposta.status === 404) return reply.code(404).send({ erro: "Rodeio não encontrado na entidade autorizada." });
+      if (!resposta.ok) return reply.code(502).send({ erro: "A nuvem não confirmou as provas técnicas." });
+      const dados = resultadoSchema.parse(await resposta.json());
+      if (dados.rodeio_id !== pedido.data.rodeio_id || dados.hub_device_id !== deviceId) throw new Error("Recibo de outro escopo.");
+      return reply.header("cache-control", "no-store").send(dados);
+    } catch {
+      request.log.error({ id: request.id }, "Coleta ou confirmação de evidência técnica não concluída");
+      return reply.code(503).send({ erro: "Não foi possível concluir ou confirmar as provas; repita a mesma solicitação." });
+    }
+  });
   api.post("/api/v1/preflight/gerar-evidencias-tecnicas", { config: { rateLimit: { max: 3, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!token || !deviceId) return reply.code(503).send({ erro: "Identidade e credencial do Hub não configuradas." });
     if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de serviço inválida." });

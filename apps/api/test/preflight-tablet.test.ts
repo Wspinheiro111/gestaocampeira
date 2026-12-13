@@ -42,9 +42,16 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     const solicitar = (url: string, auth: string, payload: object) => fetch(`${cloudUrl}${url}`, { method: "POST", headers: { authorization: `Bearer ${auth}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
     const pedidoSessao = { client_mutation_id: v7(), cancha_id: cancha };
     expect((await solicitar(`/api/v1/rodeios/${rodeio}/preflight/sessao-jurado`, tokenDiretor, pedidoSessao)).status).toBe(403);
-    const emitida = await solicitar(`/api/v1/rodeios/${rodeio}/preflight/sessao-jurado`, tokenJuiz, pedidoSessao);
+    const [emitida, repetida] = await Promise.all([
+      solicitar(`/api/v1/rodeios/${rodeio}/preflight/sessao-jurado`, tokenJuiz, pedidoSessao),
+      solicitar(`/api/v1/rodeios/${rodeio}/preflight/sessao-jurado`, tokenJuiz, pedidoSessao),
+    ]);
+    if (!emitida || !repetida) throw new Error("As solicitações de sessão não retornaram.");
     expect(emitida.status).toBe(200);
     const sessao = sessaoJuradoSchema.parse(await emitida.json());
+    expect(repetida.status).toBe(200);
+    expect(await repetida.json()).toEqual(sessao);
+    expect((await solicitar(`/api/v1/rodeios/${rodeio}/preflight/sessao-jurado`, tokenJuiz, { ...pedidoSessao, cancha_id: v7() })).status).toBe(409);
     expect(sessao.conteudo.hub_device_id).toBe(device);
     expect(validarSessaoJurado(sessao, token, device)).not.toBeNull();
     expect(validarSessaoJurado(sessao, token, v7())).toBeNull();

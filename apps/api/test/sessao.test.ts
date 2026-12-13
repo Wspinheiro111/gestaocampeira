@@ -65,8 +65,8 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
     expect((await iniciar(tentativa, token)).status).toBe(409);
     expect((await iniciar({ ...tentativa, override: { pin: "654321", motivo: "Equipamento reserva disponível" } }, token)).status).toBe(403);
     const autorizado = { ...tentativa, override: { pin: "123456", motivo: "Equipamento reserva disponível" } };
-    expect((await iniciar(autorizado, token)).status).toBe(200);
-    expect((await iniciar(autorizado, token)).status).toBe(200);
+    const respostasConcorrentes = await Promise.all([iniciar(autorizado, token), iniciar(autorizado, token)]);
+    expect(respostasConcorrentes.map((resposta) => resposta.status)).toEqual([200, 200]);
     expect((await iniciar({ ...autorizado, override: { ...autorizado.override, motivo: "Outro motivo para liberação" } }, token)).status).toBe(409);
     const { client: verificacao, db: banco } = await openDatabase({ url: databaseUrl });
     try {

@@ -29,6 +29,9 @@ import { registrarGeracaoEvidencias, registrarRecepcaoEvidencias } from "./prefl
 import { registrarTesteImpressora } from "./preflight/impressora.js";
 import type { EnviarTesteImpressora } from "./preflight/impressora.js";
 import { registrarConfirmacaoImpressora } from "./preflight/confirmar-impressora.js";
+import { registrarSessaoJurado } from "./preflight/sessao-jurado.js";
+import { registrarTabletHub } from "./preflight/tablet.js";
+import { registrarConfirmacaoTablet } from "./preflight/confirmar-tablet.js";
 import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
@@ -123,6 +126,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
       registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarTesteImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarTabletHub(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
@@ -131,6 +135,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarEventos(api, db, configuracao.hubSyncCredentials);
       registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
       registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
+      registrarSessaoJurado(api, db, configuracao.hubSyncCredentials);
+      registrarConfirmacaoTablet(api, db, configuracao.hubSyncCredentials);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
     }
 

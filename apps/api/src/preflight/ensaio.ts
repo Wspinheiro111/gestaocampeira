@@ -6,11 +6,24 @@ import { hash } from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import type { FastifyInstance } from "fastify";
+import { strFromU8, unzipSync } from "fflate";
+import { PDFDocument } from "pdf-lib";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { audit_logs, canchas, competidores, homologacao_pin, inscricao_membros, inscricoes, julgamentos, local_event_store, modalidades, openDatabase, ordem_chamada, rodeios, tenants, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { conferirToken } from "../sync/snapshot.js";
+
+// Confere um retrato conhecido do ensaio; não equivale ao teste do download no navegador.
+export async function conferirContingenciaEnsaio(bytes: Uint8Array): Promise<void> {
+  const arquivos = unzipSync(bytes);
+  const pdf = arquivos["contingencia.pdf"], csv = arquivos["contingencia.csv"];
+  if (!pdf || !csv || Object.keys(arquivos).length !== 2 || (await PDFDocument.load(pdf)).getPageCount() < 1) throw new Error("Arquivos de contingência do ensaio inválidos.");
+  const linhasCsv = strFromU8(csv).split("\r\n").filter(Boolean);
+  if (linhasCsv.length !== 6 || linhasCsv.slice(1).some((linha) => !linha.includes('"ENSAIO-1"'))
+    || linhasCsv.filter((linha) => linha.includes('"Positiva"')).length !== 3
+    || linhasCsv.filter((linha) => linha.includes('"Negativa"')).length !== 2) throw new Error("O CSV não corresponde às armadas do ensaio.");
+}
 
 // Usa uma instância isolada da API e as migrations reais. Não copia dados operacionais.
 export async function executarEnsaio(diretorio: string): Promise<void> {
@@ -47,6 +60,9 @@ export async function executarEnsaio(diretorio: string): Promise<void> {
         const chamada = z.object({ inscricao_id: uuidV7Schema }).parse(await post(`canchas/${cancha}/chamar-proximo`, tokenDiretor, { client_mutation_id: v7(), device_id: "ensaio" }, 200));
         if (chamada.inscricao_id !== inscricao) throw new Error("Inscrição de ensaio divergente.");
         for (let tentativa = 1; tentativa <= 5; tentativa++) await post(`canchas/${cancha}/julgamentos`, tokenJuiz, { client_mutation_id: v7(), volta_id: sorteio.volta_id, inscricao_id: inscricao, competidor_id: competidor, numero_tentativa: tentativa, resultado_binario: tentativa % 2 ? "POSITIVA" : "NEGATIVA", device_id: "ensaio", occurred_at: new Date().toISOString() }, 201);
+        const exportacao = await api.inject({ method: "GET", url: `/api/v1/canchas/${cancha}/contingencia/export?formato=zip`, headers: { authorization: `Bearer ${tokenDiretor}` } });
+        if (exportacao.statusCode !== 200 || !exportacao.headers["content-type"]?.startsWith("application/zip")) throw new Error("Exportação de contingência do ensaio indisponível.");
+        await conferirContingenciaEnsaio(exportacao.rawPayload);
         const resposta = await api.inject({ method: "GET", url: `/api/v1/canchas/${cancha}/voltas/${sorteio.volta_id}/previa-homologacao`, headers: { authorization: `Bearer ${tokenDiretor}` } });
         if (resposta.statusCode !== 200) throw new Error("Prévia do ensaio indisponível.");
         const previa = z.object({ pronta_para_conferencia: z.literal(true), versao: z.string(), resultados: z.array(z.object({ inscricao_id: z.literal(inscricao), positivas: z.literal(3), concluida: z.literal(true) })).length(1) }).parse(resposta.json());

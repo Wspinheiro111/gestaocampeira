@@ -10,6 +10,8 @@ O Hub também disponibiliza `POST /api/v1/preflight/ensaio-cinco-armadas` para s
 
 Este ensaio automatizado não prova operação de tablet ou impressora, não realiza homologação do rodeio real e não aprova o pré-voo. O painel guiado, o registro de evidências e a aprovação humana continuam pendentes. Em interrupção abrupta do processo pode sobrar um diretório `.gestaocampeira-ensaio-*`, contendo apenas dados fictícios; o sucesso só é retornado após a limpeza normal.
 
+O ensaio também chama a rota real de exportação de contingência enquanto a volta fictícia está ativa. Confere o ZIP, abre o PDF e verifica se o CSV contém a inscrição e as cinco armadas esperadas. A prova é feita dentro da API isolada: não verifica download no navegador nem marca o check do botão de contingência.
+
 ## Evidências técnicas na nuvem
 
 Antes de importar o rodeio, o serviço autorizado chama `POST /api/v1/preflight/gerar-evidencias-tecnicas` no Hub com `client_mutation_id` e `rodeio_id`. O Hub executa novamente o diagnóstico real do banco e o ensaio isolado; somente após ambos terminarem gera um envelope assinado com a credencial do serviço, o rodeio, a identidade do Hub, o identificador da solicitação e a hora de conclusão. A credencial não deve ser disponibilizada ao navegador. A assinatura identifica a declaração do serviço Hub confiável; ela não é uma atestação de hardware e não prova que o serviço ou o equipamento estejam livres de comprometimento.

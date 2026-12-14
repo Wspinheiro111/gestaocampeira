@@ -3,11 +3,24 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { strToU8, zipSync } from "fflate";
+import { PDFDocument } from "pdf-lib";
 import { local_event_store, openDatabase, rodeios, tenants } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { criarApi } from "../src/app.js";
-import { executarEnsaio } from "../src/preflight/ensaio.js";
+import { conferirContingenciaEnsaio, executarEnsaio } from "../src/preflight/ensaio.js";
+
+it("recusa contingência do ensaio com arquivo ausente, PDF inválido ou armadas divergentes", async () => {
+  const documento = await PDFDocument.create();
+  documento.addPage();
+  const pdf = await documento.save();
+  const csv = strToU8('"Inscrição";"Resultado"\r\n' + ["Positiva", "Negativa", "Positiva", "Negativa", "Positiva"].map((resultado) => `"ENSAIO-1";"${resultado}"\r\n`).join(""));
+  await expect(conferirContingenciaEnsaio(zipSync({ "contingencia.pdf": pdf, "contingencia.csv": csv }))).resolves.toBeUndefined();
+  await expect(conferirContingenciaEnsaio(zipSync({ "contingencia.pdf": pdf }))).rejects.toThrow();
+  await expect(conferirContingenciaEnsaio(zipSync({ "contingencia.pdf": strToU8("inválido"), "contingencia.csv": csv }))).rejects.toThrow();
+  await expect(conferirContingenciaEnsaio(zipSync({ "contingencia.pdf": pdf, "contingencia.csv": strToU8('"Inscrição";"Resultado"\r\n"ENSAIO-1";"Positiva"\r\n') }))).rejects.toThrow();
+});
 
 it("executa cinco armadas e homologação em arquivo isolado sem alterar o banco operacional", async () => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-ensaio-teste-"));

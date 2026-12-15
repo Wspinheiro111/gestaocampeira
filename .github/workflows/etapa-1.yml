@@ -21,6 +21,8 @@ jobs:
         run: corepack enable
       - name: Gate obrigatório (banco descartável)
         shell: bash
+        env:
+          GATE_TEST_CONCURRENCY: '1'
         run: |
           set -o pipefail
           bash validation/run-gates.sh 2>&1 | tee validation/ci-gates.log

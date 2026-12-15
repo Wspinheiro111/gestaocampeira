@@ -109,6 +109,14 @@ export const consentimentoLgpdSchema = z.object({ responsavel_legal_nome: nomeSc
 export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), genero: z.enum(["M", "F"]).optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
 export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), termo_aceite_versao: z.string().trim().min(1) }).strict();
 export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1).max(200), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
+export const estadoJuradoSchema = z.strictObject({
+  tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema, usuario_id: uuidV7Schema, cancha_id: uuidV7Schema, cursor_seq: count, gerado_em: utcTimestampSchema,
+  volta: z.strictObject({ id: uuidV7Schema, numero: positiveCount, fase: z.enum(["CLASSIFICATORIA", "FORCA_FINAL", "MATA_MATA", "DESEMPATE"]), forca: z.string().nullable(), modalidade_id: uuidV7Schema, modalidade_nome: nomeSchema, tipo_motor: z.enum(["TIRO_DE_LACO", "VACA_PARADA"]), regras: tiroDeLacoConfigSchema }).nullable(),
+  fila: z.array(z.strictObject({ inscricao_id: uuidV7Schema, codigo: nomeSchema, posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
+    membros: z.array(z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, ordem: positiveCount })).min(1).max(10),
+    armadas: z.array(z.strictObject({ competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema })),
+    ponteiro: z.strictObject({ competidor_id: uuidV7Schema, ordem_membro: positiveCount, numero_tentativa: positiveCount }).nullable(), conflitos_pendentes: count })),
+});
 export const homologacaoPinSchema = mutationSchema.extend({ pin: pinSchema }).strict();
 export const revisaoJulgamentoSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), resultado_binario: resultadoBinarioSchema }).strict();
 export const publicCompetidorDTOSchema = z.object({ id: uuidV7Schema, nomeExibicao: nomeSchema, entidadeNome: nomeSchema.nullable(), cidadeUf: z.string().nullable() }).strict();

@@ -1,0 +1,11 @@
+# Base offline do jurado
+
+O Hub expõe `GET /api/v1/canchas/:canchaId/estado-jurado` para jurado autenticado do mesmo rodeio e entidade. A resposta é um retrato da volta ativa, produzido em uma transação, com cursor de eventos, ordem, integrantes, resultados ativos, ponteiros e regras. Ela não inclui CPF, nascimento, telefone ou dados de responsáveis e respeita o pedido de mascarar nomes. O Hub recusa dados inconsistentes, regras incompatíveis e ponteiros inválidos. Essa leitura não concede autoridade ao tablet.
+
+`apps/web/src/lib/offline-db.ts` contém a base local em Dexie/IndexedDB. O retrato e cada armada são atualizados na mesma transação local. A fila mantém a ordem de gravação por cancha, usa um identificador UUIDv7 por armada e guarda o identificador do dispositivo. Ela usa os mesmos motores esportivos do Hub para avançar o ponteiro, inclusive para repetição, e não armazena PIN nem token de acesso.
+
+A drenagem exige Web Locks em contexto seguro, ocorre em ordem e não troca de usuário enquanto houver lançamentos pendentes. Uma perda de conexão ou resposta preserva a armada para repetição com os mesmos dados e identificador. Uma recusa do Hub bloqueia a fila para conferência; um conflito registrado pelo Hub preserva os identificadores do julgamento conflitante e do ativo, e interrompe a drenagem. A fila não descarta essas situações automaticamente. Após confirmar a última armada, os retratos locais daquela cancha passam a exigir nova leitura do Hub antes de outro lançamento.
+
+Os testes automatizados de unidade usam uma implementação de IndexedDB para teste. Além deles, a base foi exercitada em Chromium com IndexedDB real e um Hub real em banco descartável: oito armadas foram gravadas com a rede desconectada, o banco local foi fechado e reaberto, a primeira resposta do Hub foi interrompida após a gravação e a fila foi reenviada na ordem, sem duplicação. O estado foi então reconciliado com o Hub.
+
+Esta é uma base de armazenamento e sincronização, ainda não conectada à tela operacional do jurado. Ainda faltam a instalação e o cache do aplicativo para recarregar a página sem rede, a integração com autenticação e interface, a resolução operacional de recusas e conflitos, o desfazer local, e o teste completo de desconexão com recarga da página. Não considerar o terminal offline ou o pré-voo concluídos por esta base.

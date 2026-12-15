@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq, inArray } from "drizzle-orm";
-import { audit_logs, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, rodeios, usuarios } from "@gestao-campeira/db";
+import { audit_logs, competidores, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { estadoJuradoSchema } from "@gestao-campeira/contracts";
 import { criarApi } from "../src/app.js";
 
 it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas armadas", async () => {
@@ -15,6 +16,7 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
   const databaseUrl = pathToFileURL(join(pasta, "hub.db")).href;
   const rodeioId = "018f7f11-0000-7000-8000-000000000002";
   const canchaId = "018f7f11-0000-7000-8000-000000000004";
+  const outroTenant = v7(), outroJuiz = v7();
   let api: Awaited<ReturnType<typeof criarApi>> | undefined;
   try {
     for (const tarefa of ["migrate", "seed"]) execFileSync(process.execPath, ["--import", "tsx", `src/${tarefa}.ts`], {
@@ -36,11 +38,20 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       const regras = z.record(z.string(), z.unknown()).parse(JSON.parse(modalidade.config_regras_json));
       await db.update(modalidades).set({ intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify({ ...regras, armadas_por_volta: 3, armadas_por_integrante: [1, 2] }) }).where(eq(modalidades.id, modalidade.id));
       await db.update(rodeios).set({ status: "EM_ANDAMENTO" }).where(eq(rodeios.id, rodeioId));
+      await db.insert(tenants).values({ id: outroTenant, nome_entidade: "Outra entidade", slug: `outra-${outroTenant}`, cidade: "Teste", uf: "RS", created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      await db.insert(usuarios).values({ id: outroJuiz, tenant_id: outroTenant, nome: "Outro jurado", role: "JUIZ", created_at: new Date().toISOString() });
     } finally { client.close(); }
     api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
     const diretorToken = api.jwt.sign({ sub: diretorId, tenant_id: tenantId, rodeio_id: rodeioId });
     const juizToken = api.jwt.sign({ sub: juizId, tenant_id: tenantId, rodeio_id: rodeioId });
+    const outroToken = api.jwt.sign({ sub: outroJuiz, tenant_id: outroTenant });
     const post = (url: string, token: string, payload: object) => api!.inject({ method: "POST", url: `/api/v1/${url}`, headers: { authorization: `Bearer ${token}` }, payload });
+    const estado = (token: string) => api!.inject({ method: "GET", url: `/api/v1/canchas/${canchaId}/estado-jurado`, headers: { authorization: `Bearer ${token}` } });
+    expect((await estado(diretorToken)).statusCode).toBe(403);
+    expect((await estado(outroToken)).statusCode).toBe(404);
+    const vazio = await estado(juizToken);
+    expect(vazio.statusCode, vazio.body).toBe(200);
+    expect(estadoJuradoSchema.parse(vazio.json())).toMatchObject({ volta: null, fila: [], usuario_id: juizId, tenant_id: tenantId });
     const sorteio = await post(`modalidades/${modalidadeId}/voltas/gerar-ordem`, diretorToken, { client_mutation_id: v7(), cancha_id: canchaId, device_id: "diretor" });
     expect(sorteio.statusCode).toBe(201);
     const { volta_id } = z.object({ volta_id: z.string() }).parse(sorteio.json());
@@ -52,10 +63,19 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       const integrantes = await banco.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricao_id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
       const [primeiro, segundo] = integrantes;
       if (!primeiro || !segundo) throw new Error("Equipe incompleta.");
+      await banco.update(competidores).set({ nome: "Ana Teste Sobrenome", apelido_cancha: null, mascarar_nome_publico: 1 }).where(eq(competidores.id, primeiro.competidor_id));
+      const inicial = await estado(juizToken);
+      expect(inicial.statusCode, inicial.body).toBe(200);
+      expect(inicial.headers["cache-control"]).toBe("no-store");
+      const retratoInicial = estadoJuradoSchema.parse(inicial.json());
+      expect(retratoInicial).toMatchObject({ volta: { id: volta_id, modalidade_id: modalidadeId }, fila: [{ inscricao_id, status: "NA_BRETE", ponteiro: { competidor_id: primeiro.competidor_id, ordem_membro: 1, numero_tentativa: 1 } }, { status: "AGUARDANDO" }] });
+      expect(retratoInicial.fila[0]?.membros[0]?.nome).toBe("Ana T. S.");
+      expect(JSON.stringify(retratoInicial)).not.toMatch(/cpf|telefone|nascimento|responsavel/i);
       const lancar = (competidor_id: string, numero_tentativa: number, resultado_binario: string) => post(`canchas/${canchaId}/julgamentos`, juizToken, {
         client_mutation_id: v7(), volta_id, inscricao_id, competidor_id, numero_tentativa, resultado_binario, device_id: "tablet-juiz", occurred_at: new Date().toISOString(),
       });
       await banco.update(modalidades).set({ modo_avaliacao: "ELIMINACAO_DIRETA" }).where(eq(modalidades.id, modalidadeId));
+      expect((await estado(juizToken)).statusCode).toBe(409);
       const modoInconsistente = await lancar(primeiro.competidor_id, 1, "POSITIVA");
       expect(modoInconsistente.statusCode).toBe(409);
       expect(modoInconsistente.json()).toMatchObject({ erro: "Modo de avaliação divergente da configuração." });
@@ -64,6 +84,7 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       const [configurada] = await banco.select().from(modalidades).where(eq(modalidades.id, modalidadeId));
       if (!configurada) throw new Error("Modalidade ausente.");
       await banco.update(modalidades).set({ config_regras_json: "{" }).where(eq(modalidades.id, modalidadeId));
+      expect((await estado(juizToken)).statusCode).toBe(409);
       const regrasInvalidas = await lancar(primeiro.competidor_id, 1, "POSITIVA");
       expect(regrasInvalidas.statusCode).toBe(409);
       expect(regrasInvalidas.json()).toMatchObject({ erro: "Configuração esportiva inválida." });
@@ -72,6 +93,12 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       expect((await lancar(segundo.competidor_id, 1, "POSITIVA")).statusCode).toBe(409);
       const primeiroLancamento = await lancar(primeiro.competidor_id, 1, "POSITIVA");
       expect(primeiroLancamento.statusCode).toBe(201);
+      const aposPrimeiro = estadoJuradoSchema.parse((await estado(juizToken)).json());
+      expect(aposPrimeiro.fila[0]).toMatchObject({ ponteiro: { competidor_id: segundo.competidor_id, ordem_membro: 2, numero_tentativa: 1 }, armadas: [{ competidor_id: primeiro.competidor_id, numero_tentativa: 1, resultado_binario: "POSITIVA" }] });
+      expect(aposPrimeiro.cursor_seq).toBeGreaterThan(retratoInicial.cursor_seq);
+      await banco.update(ordem_chamada).set({ status: "AGUARDANDO" }).where(eq(ordem_chamada.inscricao_id, inscricao_id));
+      expect((await estado(juizToken)).statusCode).toBe(409);
+      await banco.update(ordem_chamada).set({ status: "NA_BRETE" }).where(eq(ordem_chamada.inscricao_id, inscricao_id));
       const primeiroId = z.object({ julgamento_id: z.string() }).parse(primeiroLancamento.json()).julgamento_id;
       const revisaoSemPapel = await post(`canchas/${canchaId}/julgamentos/${primeiroId}/revisar`, juizToken, { client_mutation_id: v7(), pin: "444444", motivo: "Conferência da marcação", resultado_binario: "NEGATIVA", device_id: "tablet-juiz" });
       expect(revisaoSemPapel.statusCode).toBe(403);
@@ -81,6 +108,7 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       await banco.update(modalidades).set({ tipo_motor: "TIRO_DE_LACO" }).where(eq(modalidades.id, modalidadeId));
       expect(await banco.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, inscricao_id))).toMatchObject([{ status: "NA_BRETE", ordem_membro_atual: 2, competidor_atual_id: segundo.competidor_id }]);
       expect((await lancar(segundo.competidor_id, 1, "REPETICAO")).statusCode).toBe(201);
+      expect(estadoJuradoSchema.parse((await estado(juizToken)).json()).fila[0]).toMatchObject({ ponteiro: { competidor_id: segundo.competidor_id, numero_tentativa: 2 } });
       expect((await lancar(segundo.competidor_id, 2, "FALTA")).statusCode).toBe(201);
       const ultimo = await lancar(segundo.competidor_id, 3, "POSITIVA");
       expect(ultimo.statusCode).toBe(201);
@@ -89,6 +117,9 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       expect(fila).toHaveLength(2);
       expect(fila[0]).toMatchObject({ inscricao_id, status: "CONCLUIDO" });
       expect(fila[1]).toMatchObject({ status: "NA_BRETE", chamado_em: expect.any(String) });
+      const aposEquipe = estadoJuradoSchema.parse((await estado(juizToken)).json());
+      expect(aposEquipe.fila[0]).toMatchObject({ status: "CONCLUIDO", ponteiro: null });
+      expect(aposEquipe.fila[1]).toMatchObject({ status: "NA_BRETE" });
       const [seguinte] = fila[1] ? await banco.select().from(inscricoes).where(eq(inscricoes.id, fila[1].inscricao_id)) : [];
       expect(seguinte?.check_in_cancha_em).toBe(fila[1]?.chamado_em);
       const revisarConsumo = (id: string, resultado_binario: string) => post(`canchas/${canchaId}/julgamentos/${id}/revisar`, diretorToken, {

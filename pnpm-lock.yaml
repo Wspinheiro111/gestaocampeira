@@ -134,6 +134,15 @@ importers:
 
   apps/web:
     dependencies:
+      '@gestao-campeira/contracts':
+        specifier: workspace:^
+        version: link:../../packages/contracts
+      '@gestao-campeira/engines':
+        specifier: workspace:^
+        version: link:../../packages/engines
+      dexie:
+        specifier: 4.2.1
+        version: 4.2.1
       lucide-react:
         specifier: 0.468.0
         version: 0.468.0(react@19.2.4)
@@ -152,6 +161,9 @@ importers:
       uuid:
         specifier: 14.0.3
         version: 14.0.3
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^22.19.11
@@ -162,9 +174,15 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.3
         version: 19.3.0(@types/react@19.3.4)
+      fake-indexeddb:
+        specifier: 6.2.4
+        version: 6.2.4
       typescript:
         specifier: 5.8.3
         version: 5.8.3
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.15))
 
   packages/contracts:
     dependencies:
@@ -1200,6 +1218,9 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
+  dexie@4.2.1:
+    resolution: {integrity: sha512-Ckej0NS6jxQ4Po3OrSQBFddayRhTCic2DoCAG5zacOfOVB9P2Q5Xc5uL/nVa7ZVs+HdMnvUPzLFCB/JwpB6Csg==}
+
   drizzle-kit@0.31.11:
     resolution: {integrity: sha512-YCYqxTLIB2OCqf6w9/Vef13baBVbwQIPcbT4Y56AfO6B9ajZhDhD8Jkveg/hJvT/iuMloKD/IYYkyMMNhr7Kqg==}
     hasBin: true
@@ -1343,6 +1364,10 @@ packages:
   extenso@3.0.0:
     resolution: {integrity: sha512-IZqpjFf1TiyhVYW7iGMR09EjiKuXG7Jnj72k3G9lQ2oBVPSPOwhOva+mxeYVoX52C75sGuyIvsNqnvw/JZHMtQ==}
     engines: {node: '>=22.20'}
+
+  fake-indexeddb@6.2.4:
+    resolution: {integrity: sha512-INKeIKEtSViN4yVtEWEUqbsqmaIy7Ls+MfU0yxQVXg67pOJ/sH1ZxcVrP8XrKULUFohcPD9gnmym+qBfEybACw==}
+    engines: {node: '>=18'}
 
   fast-decode-uri-component@1.0.1:
     resolution: {integrity: sha512-WKgKWg5eUxvRZGwW8FvfbaH7AXSh2cL+3j5fMGzUMCxWBJ3dV3a7Wz8y2f/uQ0e3B6WmodD3oS54jTQ9HVTIIg==}
@@ -2453,6 +2478,14 @@ snapshots:
     optionalDependencies:
       vite: 7.3.8(@types/node@22.15.30)(tsx@4.23.15)
 
+  '@vitest/mocker@4.1.12(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.15))':
+    dependencies:
+      '@vitest/spy': 4.1.12
+      estree-walker: 3.0.3
+      magic-string: 0.30.21
+    optionalDependencies:
+      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.15)
+
   '@vitest/pretty-format@4.1.12':
     dependencies:
       tinyrainbow: 3.2.0
@@ -2546,6 +2579,8 @@ snapshots:
 
   detect-libc@2.1.2:
     optional: true
+
+  dexie@4.2.1: {}
 
   drizzle-kit@0.31.11:
     dependencies:
@@ -2666,6 +2701,8 @@ snapshots:
   expect-type@1.4.0: {}
 
   extenso@3.0.0: {}
+
+  fake-indexeddb@6.2.4: {}
 
   fast-decode-uri-component@1.0.1: {}
 
@@ -3154,6 +3191,19 @@ snapshots:
       fsevents: 2.3.3
       tsx: 4.23.15
 
+  vite@7.3.8(@types/node@22.20.8)(tsx@4.23.15):
+    dependencies:
+      esbuild: 0.28.2
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
+      postcss: 8.5.34
+      rollup: 4.70.0
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 22.20.8
+      fsevents: 2.3.3
+      tsx: 4.23.15
+
   vitest@4.1.12(@types/node@22.15.30)(vite@7.3.8(@types/node@22.15.30)(tsx@4.19.4)):
     dependencies:
       '@vitest/expect': 4.1.12
@@ -3205,6 +3255,33 @@ snapshots:
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.15.30
+    transitivePeerDependencies:
+      - msw
+
+  vitest@4.1.12(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.15)):
+    dependencies:
+      '@vitest/expect': 4.1.12
+      '@vitest/mocker': 4.1.12(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.15))
+      '@vitest/pretty-format': 4.1.12
+      '@vitest/runner': 4.1.12
+      '@vitest/snapshot': 4.1.12
+      '@vitest/spy': 4.1.12
+      '@vitest/utils': 4.1.12
+      es-module-lexer: 2.3.2
+      expect-type: 1.4.0
+      magic-string: 0.30.21
+      obug: 2.2.1
+      pathe: 2.0.3
+      picomatch: 4.0.7
+      std-env: 4.3.0
+      tinybench: 2.9.0
+      tinyexec: 1.4.0
+      tinyglobby: 0.2.17
+      tinyrainbow: 3.2.0
+      vite: 7.3.8(@types/node@22.20.8)(tsx@4.23.15)
+      why-is-node-running: 2.3.0
+    optionalDependencies:
+      '@types/node': 22.20.8
     transitivePeerDependencies:
       - msw
 

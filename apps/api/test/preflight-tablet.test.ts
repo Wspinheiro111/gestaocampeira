@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { criarApi } from "../src/app.js";
 import { sessaoJuradoSchema, validarSessaoJurado } from "../src/preflight/sessao-jurado.js";
+import { autorizacaoTabletSchema, validarAutorizacaoTablet } from "../src/preflight/autorizacao-tablet.js";
 
 it("confirma presença de jurado por WebSocket real antes da importação, sem iniciar o rodeio", async () => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-tablet-preflight-"));
@@ -73,11 +74,37 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     };
     expect((await buscar()).statusCode).toBe(409);
     const ping = z.object({ ok: z.literal(true), codigo: z.string().regex(/^TC-[0-9A-F]{16}$/) }).parse(await tablet.timeout(2000).emitWithAck("preflight:ping"));
-    const verificada = await buscar();
+    const outroTablet = io(`${hubUrl}/preflight`, { auth: { sessao }, transports: ["websocket"], reconnection: false });
+    sockets.push(outroTablet);
+    await new Promise<void>((resolve, reject) => { outroTablet.once("connect", resolve); outroTablet.once("connect_error", reject); });
+    const outroPing = z.object({ ok: z.literal(true), codigo: z.string() }).parse(await outroTablet.timeout(2000).emitWithAck("preflight:ping"));
+    expect(outroPing.codigo).not.toBe(ping.codigo);
+    const pedidoAutorizacao = { client_mutation_id: v7(), prova_id: v7(), cancha_id: cancha, hub_device_id: device, codigo_hash: createHash("sha256").update(ping.codigo).digest("hex") };
+    const urlAutorizacao = `/api/v1/rodeios/${rodeio}/preflight/autorizar-verificacao-tablet`;
+    expect((await solicitar(urlAutorizacao, tokenJuiz, pedidoAutorizacao)).status).toBe(403);
+    const autorizada = await solicitar(urlAutorizacao, tokenDiretor, pedidoAutorizacao);
+    expect(autorizada.status).toBe(200);
+    const autorizacao = z.object({ conteudo: z.object({ prova_id: z.string() }).passthrough(), assinatura: z.string() }).parse(await autorizada.json());
+    const completa = autorizacaoTabletSchema.parse(autorizacao);
+    expect(validarAutorizacaoTablet(completa, token, v7())).toBeNull();
+    const autorizacaoExpirada = { ...completa.conteudo, emitida_em: "2020-01-01T00:00:00.000Z", expira_em: "2020-01-01T00:05:00.000Z" };
+    const assinaturaOperadorExpirada = createHmac("sha256", token).update(JSON.stringify(["gestao-campeira-preflight-tablet-operador-v1", autorizacaoExpirada.versao, autorizacaoExpirada.client_mutation_id, autorizacaoExpirada.prova_id, autorizacaoExpirada.tenant_id, autorizacaoExpirada.rodeio_id, autorizacaoExpirada.usuario_id, autorizacaoExpirada.papel, autorizacaoExpirada.hub_device_id, autorizacaoExpirada.cancha_id, autorizacaoExpirada.codigo_hash, autorizacaoExpirada.emitida_em, autorizacaoExpirada.expira_em])).digest("hex");
+    expect(validarAutorizacaoTablet({ conteudo: autorizacaoExpirada, assinatura: assinaturaOperadorExpirada }, token, device)).toBeNull();
+    expect(JSON.stringify(autorizacao)).not.toContain(ping.codigo);
+    expect(JSON.stringify(autorizacao)).not.toContain(token);
+    expect(await (await solicitar(urlAutorizacao, tokenDiretor, pedidoAutorizacao)).json()).toEqual(autorizacao);
+    expect((await solicitar(urlAutorizacao, tokenDiretor, { ...pedidoAutorizacao, codigo_hash: "0".repeat(64) })).status).toBe(409);
+    const codigoErrado = await solicitar(urlAutorizacao, tokenDiretor, { ...pedidoAutorizacao, client_mutation_id: v7(), prova_id: v7(), codigo_hash: "0".repeat(64) });
+    expect(codigoErrado.status).toBe(200);
+    const autorizacaoErrada = z.object({ conteudo: z.object({ prova_id: z.string() }).passthrough(), assinatura: z.string() }).parse(await codigoErrado.json());
+    expect((await hub.inject({ method: "POST", url: "/api/v1/preflight/tablet/verificar-operador", payload: autorizacaoErrada })).statusCode).toBe(409);
+    expect((await hub.inject({ method: "POST", url: "/api/v1/preflight/tablet/verificar-operador", payload: { ...autorizacao, assinatura: "0".repeat(64) } })).statusCode).toBe(403);
+    const verificada = await hub.inject({ method: "POST", url: "/api/v1/preflight/tablet/verificar-operador", payload: autorizacao });
     expect(verificada.statusCode, verificada.body).toBe(200);
     expect(verificada.body).not.toContain(ping.codigo);
     const prova = z.object({ prova: z.object({ conteudo: z.object({ client_mutation_id: z.string() }).passthrough(), assinatura: z.string() }), aprova_preflight: z.literal(false) }).parse(verificada.json()).prova;
     tablet.disconnect();
+    outroTablet.disconnect();
     let statusDesconectado = 0;
     for (let tentativa = 0; tentativa < 5; tentativa++) {
       statusDesconectado = (await buscar()).statusCode;

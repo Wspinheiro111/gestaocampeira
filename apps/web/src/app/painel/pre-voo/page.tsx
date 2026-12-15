@@ -5,11 +5,14 @@ import type { FormEvent } from "react";
 import { ClipboardCheck, Database, FileText, LockKeyhole, Printer, RefreshCw, Tablet, Target, LogOut } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { v7, validate as uuidValido, version as uuidVersao } from "uuid";
+import { ehRegistro, origem, requisitar } from "../../../lib/api";
 
 type Rodeio = { id: string; nome: string; data_inicio: string; status: string };
 type Checklist = { check_banco_wal_ok: number; check_https_lan_ok: number; check_impressora_ok: number; check_tablet_jurado_ok: number; check_ensaio_5_armadas_ok: number; check_contingencia_pdf_ok: number };
 type Estado = { aprovado: boolean; checklist: Checklist | null };
 type Ticket = { ticket_id: string; confirmacao_id: string; hub_device_id: string };
+type Cancha = { id: string; nome: string; codigo: string };
+type TabletPendente = { prova_id: string; confirmacao_id: string; cancha_id: string; hub_device_id: string; codigo_hash: string; prova?: Record<string, unknown> };
 const itens: { campo: keyof Checklist; titulo: string; descricao: string; Icone: LucideIcon }[] = [
   { campo: "check_banco_wal_ok", titulo: "Banco de dados", descricao: "Escrita, leitura e configuração do banco do Hub.", Icone: Database },
   { campo: "check_https_lan_ok", titulo: "HTTPS e funcionamento offline", descricao: "Conexão segura, Service Worker e armazenamento local.", Icone: LockKeyhole },
@@ -18,23 +21,6 @@ const itens: { campo: keyof Checklist; titulo: string; descricao: string; Icone:
   { campo: "check_ensaio_5_armadas_ok", titulo: "Ensaio de cinco armadas", descricao: "Julgamentos e fechamento em banco isolado.", Icone: Target },
   { campo: "check_contingencia_pdf_ok", titulo: "Contingência PDF e CSV", descricao: "Geração e conferência dos arquivos de contingência.", Icone: FileText },
 ];
-function origem(valor: string | undefined, obrigatoria = false): string {
-  if (!valor) { if (obrigatoria) throw new Error("O endereço do Hub não está configurado."); return ""; }
-  const url = new URL(valor);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.origin !== valor || url.username || url.password || !(url.protocol === "https:" || (local && url.protocol === "http:"))) throw new Error("Endereço da API não configurado corretamente.");
-  return url.origin;
-}
-async function requisitar(caminho: string, token?: string, dados?: object, base = origem(process.env.NEXT_PUBLIC_CLOUD_API_URL)): Promise<unknown> {
-  let resposta: Response;
-  try {
-    resposta = await fetch(`${base}${caminho}`, { method: dados ? "POST" : "GET", headers: { ...(dados ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(dados ? { body: JSON.stringify(dados) } : {}), cache: "no-store", redirect: "error" });
-  } catch { throw new Error("Não foi possível conectar ao serviço. Confira a rede e tente novamente."); }
-  const corpo: unknown = await resposta.json();
-  if (!resposta.ok) throw new Error(typeof corpo === "object" && corpo !== null && "erro" in corpo && typeof corpo.erro === "string" ? corpo.erro : "Não foi possível completar a solicitação.");
-  return corpo;
-}
-function ehRegistro(v: unknown): v is Record<string, unknown> { return typeof v === "object" && v !== null && !Array.isArray(v); }
 function lerTicket(chave: string): Ticket | null {
   const guardado = localStorage.getItem(chave);
   if (!guardado) return null;
@@ -54,6 +40,18 @@ function lerLista(v: unknown): Rodeio[] {
   if (!ehRegistro(v) || !Array.isArray(v.rodeios) || !v.rodeios.every((x: unknown) => ehRegistro(x) && typeof x.id === "string" && typeof x.nome === "string" && typeof x.status === "string" && typeof x.data_inicio === "string")) throw new Error("A lista de rodeios recebida é inválida.");
   return v.rodeios as Rodeio[];
 }
+function lerCanchas(v: unknown): Cancha[] {
+  if (!ehRegistro(v) || !Array.isArray(v.canchas) || !v.canchas.every((x: unknown) => ehRegistro(x) && typeof x.id === "string" && typeof x.nome === "string" && typeof x.codigo === "string")) throw new Error("A lista de canchas recebida é inválida.");
+  return v.canchas as Cancha[];
+}
+function lerTabletPendente(chave: string): TabletPendente | null {
+  const guardado = localStorage.getItem(chave);
+  if (!guardado) return null;
+  const v: unknown = JSON.parse(guardado);
+  const uuid = (x: unknown): x is string => typeof x === "string" && uuidValido(x) && uuidVersao(x) === 7;
+  if (!ehRegistro(v) || !uuid(v.prova_id) || !uuid(v.confirmacao_id) || !uuid(v.cancha_id) || !uuid(v.hub_device_id) || typeof v.codigo_hash !== "string" || !/^[0-9a-f]{64}$/.test(v.codigo_hash) || !(v.prova === undefined || ehRegistro(v.prova))) throw new Error("Não foi possível recuperar a confirmação do tablet neste navegador.");
+  return { prova_id: v.prova_id, confirmacao_id: v.confirmacao_id, cancha_id: v.cancha_id, hub_device_id: v.hub_device_id, codigo_hash: v.codigo_hash, ...(v.prova ? { prova: v.prova } : {}) };
+}
 function lerChecklist(v: unknown): Estado {
   if (!ehRegistro(v) || typeof v.aprovado !== "boolean" || !(v.checklist === null || (ehRegistro(v.checklist) && itens.every(({ campo }) => v.checklist !== null && ehRegistro(v.checklist) && (v.checklist[campo] === 0 || v.checklist[campo] === 1))))) throw new Error("O checklist recebido é inválido.");
   return v as Estado;
@@ -67,6 +65,7 @@ export default function PreVoo() {
   const [ticket, setTicket] = useState<Ticket | null>(null); const [prova, setProva] = useState<Record<string, unknown> | null>(null);
   const [envio, setEnvio] = useState(""); const [codigo, setCodigo] = useState(""); const [conferiu, setConferiu] = useState(false);
   const [ticketInvalido, setTicketInvalido] = useState(false);
+  const [canchas, setCanchas] = useState<Cancha[]>([]); const [cancha, setCancha] = useState(""); const [codigoTablet, setCodigoTablet] = useState("");
   async function entrar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErro(""); setOcupado(true);
     try {
@@ -85,6 +84,14 @@ export default function PreVoo() {
     finally { if (ativo()) setOcupado(false); }
   }, []);
   useEffect(() => { let ativo = true; void atualizar(id, token, () => ativo); return () => { ativo = false; }; }, [id, token, atualizar, revisao]);
+  useEffect(() => {
+    let ativo = true; setCanchas([]); setCancha(""); setCodigoTablet("");
+    if (id && token) void (async () => {
+      try { const lista = lerCanchas(await requisitar(`/api/v1/rodeios/${encodeURIComponent(id)}/canchas`, token)); if (ativo) { setCanchas(lista); setCancha(lista[0]?.id ?? ""); } }
+      catch (e) { if (ativo) setErro(e instanceof Error ? e.message : "Não foi possível consultar as canchas."); }
+    })();
+    return () => { ativo = false; };
+  }, [id, token]);
   useEffect(() => {
     setTicket(null); setProva(null); setEnvio(""); setCodigo(""); setConferiu(false); setTicketInvalido(false);
     if (!id || !token) return;
@@ -157,6 +164,48 @@ export default function PreVoo() {
     try { await comTravaImpressora(id, async () => { const guardado = lerTicket(`gestaocampeira:ticket:${id}`); if (!guardado || guardado.ticket_id !== ticket.ticket_id || guardado.confirmacao_id !== ticket.confirmacao_id || guardado.hub_device_id !== ticket.hub_device_id) throw new Error("O teste mudou em outra aba; recarregue o painel antes de continuar."); localStorage.removeItem(`gestaocampeira:ticket:${id}`); setTicket(null); setProva(null); setEnvio(""); setCodigo(""); setConferiu(false); setErro(""); }); }
     catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível preparar um novo teste neste navegador."); }
   }
+  async function confirmarTablet(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); if (!id || !token || !cancha) return;
+    const credencial = token, rodeio = id, chave = `gestaocampeira:tablet:${id}`, codigoInformado = codigoTablet.trim().toUpperCase();
+    setErro(""); setMensagem(""); setOcupado(true);
+    try {
+      if (!/^TC-[0-9A-F]{16}$/.test(codigoInformado)) throw new Error("Confira o código exibido no tablet.");
+      if (!navigator.locks || !crypto.subtle) throw new Error("Use um navegador atualizado em conexão segura para confirmar o tablet.");
+      await navigator.locks.request(`gestaocampeira:tablet:${rodeio}`, { ifAvailable: true }, async (trava) => {
+        if (!trava) throw new Error("Já existe uma confirmação de tablet em andamento neste navegador.");
+        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codigoInformado));
+        const codigoHash = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+        let pendente = lerTabletPendente(chave);
+        if (pendente && (pendente.codigo_hash !== codigoHash || pendente.cancha_id !== cancha)) {
+          if (pendente.prova) throw new Error("Há uma confirmação pendente para outro código ou cancha. Confira ou descarte essa confirmação antes de continuar.");
+          pendente = null;
+        }
+        if (!pendente || !pendente.prova) {
+          const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+          const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
+          if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
+          if (pendente && pendente.hub_device_id !== identidade.hub_device_id) throw new Error("A confirmação pendente pertence a outro Hub.");
+          pendente ??= { prova_id: v7(), confirmacao_id: v7(), cancha_id: cancha, hub_device_id: identidade.hub_device_id, codigo_hash: codigoHash };
+          localStorage.setItem(chave, JSON.stringify(pendente));
+          const autorizacao = await requisitar(`/api/v1/rodeios/${encodeURIComponent(rodeio)}/preflight/autorizar-verificacao-tablet`, credencial, { client_mutation_id: v7(), prova_id: pendente.prova_id, hub_device_id: pendente.hub_device_id, cancha_id: cancha, codigo_hash: codigoHash });
+          if (!ehRegistro(autorizacao)) throw new Error("Autorização de verificação inválida.");
+          const resultado = await requisitar("/api/v1/preflight/tablet/verificar-operador", undefined, autorizacao, hub);
+          if (!ehRegistro(resultado) || !ehRegistro(resultado.prova) || !ehRegistro(resultado.prova.conteudo) || resultado.aprova_preflight !== false || resultado.prova.conteudo.client_mutation_id !== pendente.prova_id || resultado.prova.conteudo.rodeio_id !== rodeio || resultado.prova.conteudo.cancha_id !== cancha || resultado.prova.conteudo.device_id !== pendente.hub_device_id || resultado.prova.conteudo.codigo_hash !== codigoHash || typeof resultado.prova.assinatura !== "string") throw new Error("A prova do tablet é inválida; tente novamente.");
+          pendente = { ...pendente, prova: resultado.prova }; localStorage.setItem(chave, JSON.stringify(pendente));
+        }
+        const confirmado = await requisitar(`/api/v1/rodeios/${encodeURIComponent(rodeio)}/preflight/confirmar-tablet`, credencial, { client_mutation_id: pendente.confirmacao_id, prova: pendente.prova, codigo_exibido: codigoInformado });
+        if (!ehRegistro(confirmado) || confirmado.rodeio_id !== rodeio || confirmado.conexao_jurado_confirmada !== true || confirmado.tela_jurado_verificada !== false || confirmado.aprova_preflight !== false) throw new Error("A confirmação do tablet é inválida; repita com o mesmo código.");
+        localStorage.removeItem(chave);
+        if (tokenAtual.current === credencial) { setCodigoTablet(""); setMensagem("Conexão do jurado confirmada. O item do tablet segue pendente até o terminal de julgamento estar concluído."); setRevisao(n => n + 1); }
+      });
+    } catch (e) { if (tokenAtual.current === credencial) setErro(e instanceof Error ? e.message : "Não foi possível confirmar o tablet."); }
+    finally { if (tokenAtual.current === credencial) setOcupado(false); }
+  }
+  async function descartarTablet() {
+    if (!id || !navigator.locks) return;
+    try { await navigator.locks.request(`gestaocampeira:tablet:${id}`, { ifAvailable: true }, async trava => { if (!trava) throw new Error("Há uma confirmação em andamento neste navegador."); localStorage.removeItem(`gestaocampeira:tablet:${id}`); setErro(""); setMensagem("Confirmação pendente descartada neste navegador; os registros na nuvem não foram alterados."); }); }
+    catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível descartar a confirmação pendente."); }
+  }
   function sair() { tokenAtual.current = ""; setToken(""); setRodeios([]); setId(""); setEstado(null); setSenha(""); setErro(""); setMensagem(""); setOcupado(false); }
   return <><header className="topo"><div className="marca"><strong>Gestão Campeira</strong><span>Organização de rodeios</span></div>{token && <button className="sair" onClick={sair}><LogOut size={19} aria-hidden /> Sair</button>}</header>
     <div className="estrutura"><aside className="lateral"><div className="nav-ativo"><ClipboardCheck size={21} aria-hidden /> Pré-voo do rodeio</div></aside><main>
@@ -174,6 +223,14 @@ export default function PreVoo() {
         {(envio === "INCERTO" || envio === "EM_ENVIO") && <p>O resultado do envio é incerto. Confira a impressora: o ticket pode ter sido impresso. Consultar o envio não imprime novamente.</p>}
         {envio === "ENVIADO" && prova && <form onSubmit={confirmarImpressora} className="confirmar"><label>Código impresso<input value={codigo} onChange={e => setCodigo(e.target.value.toUpperCase())} pattern="PV-[0-9A-Fa-f]{16}" placeholder="PV-0000000000000000" required /></label><button className="principal" disabled={ocupado}>Confirmar ticket</button></form>}
         {ticket && <div className="novo-ticket"><label><input type="checkbox" checked={conferiu} onChange={e => setConferiu(e.target.checked)} /> Conferi a impressora e quero preparar outro teste.</label><button className="secundario" disabled={!conferiu || ocupado} onClick={() => void novoTicket()}>Preparar novo teste</button></div>}
+      </section>}
+      {id && <section className="impressora"><h2>Teste do tablet do jurado</h2><p>Escolha a cancha e abra o link no tablet do jurado. Ele deve entrar com seu PIN e informar o código exibido.</p>
+        <label className="campo-cancha">Cancha<select value={cancha} onChange={e => setCancha(e.target.value)} disabled={ocupado || !canchas.length}><option value="">Selecione uma cancha</option>{canchas.map(c => <option key={c.id} value={c.id}>{c.nome} ({c.codigo})</option>)}</select></label>
+        {cancha && <p><a href={`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">Abrir teste do jurado</a>{" · "}<button className="link-botao" onClick={() => { if (!navigator.clipboard) { setErro("A cópia de link não está disponível neste navegador."); return; } void navigator.clipboard.writeText(new URL(`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`, window.location.origin).href).then(() => setMensagem("Link copiado. Abra-o no tablet do jurado."), () => setErro("Não foi possível copiar o link neste navegador.")); }}>Copiar link para o tablet</button></p>}
+        {!canchas.length && <p>Não há canchas ativas disponíveis neste rodeio.</p>}
+        <form onSubmit={confirmarTablet} className="confirmar"><label>Código do tablet<input value={codigoTablet} onChange={e => setCodigoTablet(e.target.value.toUpperCase())} pattern="TC-[0-9A-Fa-f]{16}" placeholder="TC-0000000000000000" required /></label><button className="principal" disabled={!cancha || !estado || estado.aprovado || ocupado || estado.checklist?.check_banco_wal_ok !== 1 || estado.checklist?.check_ensaio_5_armadas_ok !== 1}>Confirmar conexão</button></form>
+        <p>A confirmação testa a conexão. O item completo continua pendente até o terminal de julgamento estar pronto.</p>
+        <details><summary>Problemas com uma confirmação anterior?</summary><p>Descartar remove a prova pendente apenas deste navegador. Isso não desfaz uma confirmação que já tenha sido registrada na nuvem.</p><button className="secundario" disabled={ocupado} onClick={() => void descartarTablet()}>Descartar confirmação pendente neste navegador</button></details>
       </section>}
       {id && <section className="rodape"><div><h2>{!estado ? "Aguardando consulta do pré-voo" : estado.aprovado ? "Pré-voo registrado como aprovado" : "Pré-voo ainda não aprovado"}</h2><p>A liberação depende da conferência dos seis itens e da aprovação responsável.</p></div><button className="liberar" disabled>Liberar rodeio</button></section>}
       </>}

@@ -7,6 +7,7 @@ import { conferirToken } from "../sync/snapshot.js";
 import { validarSessaoJurado } from "./sessao-jurado.js";
 
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, rodeio_id: uuidV7Schema, cancha_id: uuidV7Schema });
+const verificacaoSchema = pedidoSchema.extend({ codigo_hash: z.string().regex(/^[0-9a-f]{64}$/).optional() });
 const conteudoSchema = pedidoSchema.extend({ versao: z.literal(1), tenant_id: uuidV7Schema, usuario_id: uuidV7Schema, device_id: uuidV7Schema,
   sessao_id: uuidV7Schema, codigo_hash: z.string().regex(/^[0-9a-f]{64}$/), ping_em: utcTimestampSchema, verificado_em: utcTimestampSchema });
 export const provaTabletSchema = z.strictObject({ conteudo: conteudoSchema, assinatura: z.string().regex(/^[0-9a-f]{64}$/) });
@@ -53,11 +54,12 @@ export function registrarTabletHub(api: FastifyInstance, token?: string, deviceI
   api.post("/api/v1/preflight/tablet/verificar", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!token || !deviceId) return reply.code(503).send({ erro: "Identidade e credencial do Hub não configuradas." });
     if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
-    const pedido = pedidoSchema.safeParse(request.body);
+    const pedido = verificacaoSchema.safeParse(request.body);
     if (!pedido.success) return reply.code(422).send({ erro: "Confira os dados da cancha." });
     const agora = Date.now();
     const candidatos = [...presencas.entries()].filter(([id, item]) => namespace.sockets.has(id) && item.pingEm && agora - Date.parse(item.pingEm) <= 60_000
-      && Date.parse(item.sessao.expira_em) > agora && item.sessao.rodeio_id === pedido.data.rodeio_id && item.sessao.cancha_id === pedido.data.cancha_id);
+      && Date.parse(item.sessao.expira_em) > agora && item.sessao.rodeio_id === pedido.data.rodeio_id && item.sessao.cancha_id === pedido.data.cancha_id
+      && (!pedido.data.codigo_hash || item.codigoHash === pedido.data.codigo_hash));
     candidatos.sort((a, b) => Date.parse(b[1].pingEm ?? "") - Date.parse(a[1].pingEm ?? ""));
     const selecionada = candidatos[0]?.[1];
     if (!selecionada?.pingEm || !selecionada.codigoHash) return reply.code(409).send({ erro: "Nenhum jurado conectado recentemente nesta cancha." });

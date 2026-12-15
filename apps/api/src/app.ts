@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import Fastify, { LogController } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
+import { canchas, databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarPlacar } from "./realtime/placar.js";
@@ -35,6 +35,7 @@ import { registrarConfirmacaoTablet } from "./preflight/confirmar-tablet.js";
 import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarAutorizacaoColeta, registrarColetaOperador } from "./preflight/autorizacao-coleta.js";
 import { registrarAutorizacaoImpressora, registrarImpressaoOperador } from "./preflight/autorizacao-impressora.js";
+import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "./preflight/autorizacao-tablet.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
@@ -131,6 +132,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarTabletHub(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
@@ -139,6 +141,14 @@ export async function criarApi(entrada: ConfiguracaoApi) {
         const itens = await db.select({ id: rodeios.id, nome: rodeios.nome, status: rodeios.status, data_inicio: rodeios.data_inicio })
           .from(rodeios).where(eq(rodeios.tenant_id, sessao.tenantId)).orderBy(rodeios.data_inicio, rodeios.nome);
         return reply.header("cache-control", "no-store").send({ rodeios: itens });
+      });
+      api.get("/api/v1/rodeios/:id/canchas", async (request, reply) => {
+        const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
+        if (!params.success) return reply.code(422).send({ erro: "Rodeio inválido." });
+        const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA", "JUIZ", "JUIZ_CHEFE"], params.data.id);
+        const itens = await db.select({ id: canchas.id, nome: canchas.nome, codigo: canchas.codigo }).from(canchas)
+          .where(and(eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, params.data.id), eq(canchas.ativa, 1))).orderBy(canchas.nome);
+        return reply.header("cache-control", "no-store").send({ canchas: itens });
       });
       registrarPreFilaPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
@@ -150,6 +160,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
       registrarAutorizacaoColeta(api, db, configuracao.hubSyncCredentials);
       registrarAutorizacaoImpressora(api, db, configuracao.hubSyncCredentials);
+      registrarAutorizacaoTablet(api, db, configuracao.hubSyncCredentials);
     }
 
     api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {

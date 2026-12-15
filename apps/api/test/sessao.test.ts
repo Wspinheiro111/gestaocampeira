@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { hash } from "bcryptjs";
-import { audit_logs, homologacao_pin, openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import { audit_logs, canchas, homologacao_pin, openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -39,6 +39,8 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
         id: id(n), tenant_id: n === 22 ? id(2) : id(1), nome: `Rodeio ${n}`, slug: `rodeio-${n}`, local_parque: "Parque",
         cidade: "Santo Ângelo", uf: "RS", data_inicio: "2026-12-08", data_fim: "2026-12-09", status: "INSCRICOES_ABERTAS", created_at: data, updated_at: data,
       })));
+      await db.insert(canchas).values([{ id: id(30), tenant_id: id(1), rodeio_id: id(20), nome: "Cancha da entidade", codigo: "C1", created_at: data },
+        { id: id(31), tenant_id: id(2), rodeio_id: id(22), nome: "Cancha de outra entidade", codigo: "C2", created_at: data }]);
     } finally { client.close(); }
     api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000" });
     const base = await api.listen({ host: "127.0.0.1", port: 0 });
@@ -63,6 +65,11 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
     expect(z.object({ rodeios: z.array(z.object({ id: z.string() })) }).parse(await lista.json()).rodeios.map((item) => item.id)).toEqual([id(20), id(21)]);
     expect((await preVoo(20, token)).status).toBe(200);
     expect((await preVoo(22, token)).status).toBe(404);
+    const listarCanchas = (numero: number, credencial: string) => fetch(`${base}/api/v1/rodeios/${id(numero)}/canchas`, { headers: { authorization: `Bearer ${credencial}` } });
+    const listaCanchas = await listarCanchas(20, token);
+    expect(listaCanchas.status).toBe(200);
+    expect(z.object({ canchas: z.array(z.object({ id: z.string() })) }).parse(await listaCanchas.json()).canchas.map(c => c.id)).toEqual([id(30)]);
+    expect((await listarCanchas(22, token)).status).toBe(404);
     const iniciar = (corpo: object, credencial: string) => fetch(`${base}/api/v1/rodeios/${id(20)}/iniciar-operacao`, {
       method: "POST", headers: { authorization: `Bearer ${credencial}`, "content-type": "application/json" }, body: JSON.stringify(corpo),
     });
@@ -81,6 +88,8 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
     const pinToken = await obterToken(await login("login-pin", { rodeio_id: id(20), pin: "123456" }));
     expect((await fetch(`${base}/api/v1/rodeios`, { headers: { authorization: `Bearer ${pinToken}` } })).status).toBe(403);
     expect((await preVoo(20, pinToken)).status).toBe(200);
+    expect((await listarCanchas(20, pinToken)).status).toBe(200);
+    expect((await listarCanchas(21, pinToken)).status).toBe(404);
     expect((await preVoo(21, pinToken)).status).toBe(404);
     const narrador = await obterToken(await login("login-pin", { rodeio_id: id(20), pin: "987654" }));
     expect((await preVoo(20, narrador)).status).toBe(403);

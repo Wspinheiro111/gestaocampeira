@@ -13,10 +13,33 @@ import { provaTabletSchema, verificarProvaTablet } from "./tablet.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, prova: provaTabletSchema,
   codigo_exibido: z.string().trim().toUpperCase().regex(/^TC-[0-9A-F]{16}$/) });
+const recuperacaoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, prova: provaTabletSchema });
 const respostaSchema = z.strictObject({ rodeio_id: uuidV7Schema, conexao_jurado_confirmada: z.literal(true), tela_jurado_verificada: z.literal(false), aprova_preflight: z.literal(false) });
 const tecnicaSchema = z.object({ versao: z.literal(1), hub_device_id: uuidV7Schema, client_mutation_id: uuidV7Schema, assinatura: z.string().regex(/^[0-9a-f]{64}$/) });
 
 export function registrarConfirmacaoTablet(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+  // Apenas consulta um recibo já confirmado; não cria uma confirmação nem depende do código ainda estar visível.
+  api.post("/api/v1/rodeios/:id/preflight/recuperar-confirmacao-tablet", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
+    const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params), pedido = recuperacaoSchema.safeParse(request.body);
+    if (!params.success || !pedido.success) return reply.code(422).send({ erro: "Confira os dados da confirmação." });
+    const sessao = await exigirSessao(banco, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
+    const { prova, client_mutation_id } = pedido.data;
+    if (prova.conteudo.tenant_id !== sessao.tenantId || prova.conteudo.rodeio_id !== params.data.id || prova.conteudo.client_mutation_id === client_mutation_id) return reply.code(409).send({ erro: "A prova não corresponde à confirmação solicitada." });
+    const hash = createHash("sha256").update(JSON.stringify(["confirmar-tablet-v1", params.data.id, sessao.actorId, prova, prova.conteudo.codigo_hash])).digest("hex");
+    const resultado = await banco.transaction(async (tx) => {
+      const [ator] = await tx.select({ papel: usuarios.role }).from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
+        .where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
+      if (!ator || ator.papel !== sessao.papel || !["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"].includes(ator.papel)) return { status: 403, erro: "Perfil sem autorização para consultar a confirmação." } as const;
+      const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
+      if (!recibo) return { status: 404, erro: "A confirmação ainda não foi registrada." } as const;
+      if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "A confirmação não corresponde à prova ou ao responsável." } as const;
+      const dados = respostaSchema.parse(JSON.parse(recibo.result_json));
+      if (dados.rodeio_id !== params.data.id) return { status: 409, erro: "A confirmação não corresponde ao rodeio." } as const;
+      return { status: 200, dados } as const;
+    });
+    if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
+    return reply.header("cache-control", "no-store").send(resultado.dados);
+  });
   api.post("/api/v1/rodeios/:id/preflight/confirmar-tablet", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params), pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success) return reply.code(422).send({ erro: "Confira o código e a solicitação." });

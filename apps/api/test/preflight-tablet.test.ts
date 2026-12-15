@@ -115,6 +115,10 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     const mutation = v7();
     const confirmar = (payload: object, auth = tokenDiretor) => solicitar(`/api/v1/rodeios/${rodeio}/preflight/confirmar-tablet`, auth, payload);
     const pedido = { client_mutation_id: mutation, prova, codigo_exibido: ping.codigo };
+    const recuperar = (payload: object, auth = tokenDiretor) => solicitar(`/api/v1/rodeios/${rodeio}/preflight/recuperar-confirmacao-tablet`, auth, payload);
+    const consulta = { client_mutation_id: mutation, prova };
+    expect((await recuperar(consulta, tokenJuiz)).status).toBe(403);
+    expect((await recuperar(consulta)).status).toBe(404);
     expect((await confirmar(pedido, tokenJuiz)).status).toBe(403);
     expect((await confirmar({ ...pedido, codigo_exibido: "TC-0000000000000000" })).status).toBe(409);
     const { client: desativar, db: bancoAlteracao } = await openDatabase({ url: urlCloud });
@@ -128,6 +132,19 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     const dados = await resposta.json();
     expect(dados).toEqual({ rodeio_id: rodeio, conexao_jurado_confirmada: true, tela_jurado_verificada: false, aprova_preflight: false });
     expect(await (await confirmar(pedido)).json()).toEqual(dados);
+    const reciboRecuperado = await recuperar(consulta);
+    expect(reciboRecuperado.status).toBe(200);
+    expect(reciboRecuperado.headers.get("cache-control")).toBe("no-store");
+    expect(await reciboRecuperado.json()).toEqual(dados);
+    expect((await recuperar({ ...consulta, prova: { ...prova, assinatura: "0".repeat(64) } })).status).toBe(409);
+    const outroOperador = cloud.jwt.sign({ sub: "018f7f11-0000-7000-8000-000000000064", tenant_id: tenant, rodeio_id: rodeio });
+    expect((await recuperar(consulta, outroOperador)).status).toBe(409);
+    const { client: alterarDepois, db: bancoDepois } = await openDatabase({ url: urlCloud });
+    try {
+      await bancoDepois.update(usuarios).set({ ativo: 0 }).where(eq(usuarios.id, juiz));
+      expect(await (await recuperar(consulta)).json()).toEqual(dados);
+      await bancoDepois.update(usuarios).set({ ativo: 1 }).where(eq(usuarios.id, juiz));
+    } finally { alterarDepois.close(); }
     cloudOutra = await criarApi({ ...opcoes, databaseUrl: urlCloud, hubSyncCredentials: [{ tenantId: tenant, token }] });
     const outraUrl = await cloudOutra.listen({ host: "127.0.0.1", port: 0 });
     const duplicada = await fetch(`${outraUrl}/api/v1/rodeios/${rodeio}/preflight/confirmar-tablet`, { method: "POST", headers: { authorization: `Bearer ${tokenDiretor}`, "content-type": "application/json" }, body: JSON.stringify({ ...pedido, client_mutation_id: v7() }) });

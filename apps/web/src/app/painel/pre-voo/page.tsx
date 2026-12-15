@@ -66,6 +66,7 @@ export default function PreVoo() {
   const [envio, setEnvio] = useState(""); const [codigo, setCodigo] = useState(""); const [conferiu, setConferiu] = useState(false);
   const [ticketInvalido, setTicketInvalido] = useState(false);
   const [canchas, setCanchas] = useState<Cancha[]>([]); const [cancha, setCancha] = useState(""); const [codigoTablet, setCodigoTablet] = useState("");
+  const [confirmacaoTabletPendente, setConfirmacaoTabletPendente] = useState(false);
   async function entrar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErro(""); setOcupado(true);
     try {
@@ -91,6 +92,12 @@ export default function PreVoo() {
       catch (e) { if (ativo) setErro(e instanceof Error ? e.message : "Não foi possível consultar as canchas."); }
     })();
     return () => { ativo = false; };
+  }, [id, token]);
+  useEffect(() => {
+    setConfirmacaoTabletPendente(false);
+    if (!id || !token) return;
+    try { setConfirmacaoTabletPendente(!!lerTabletPendente(`gestaocampeira:tablet:${id}`)?.prova); }
+    catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível recuperar a confirmação do tablet."); }
   }, [id, token]);
   useEffect(() => {
     setTicket(null); setProva(null); setEnvio(""); setCodigo(""); setConferiu(false); setTicketInvalido(false);
@@ -192,18 +199,37 @@ export default function PreVoo() {
           const resultado = await requisitar("/api/v1/preflight/tablet/verificar-operador", undefined, autorizacao, hub);
           if (!ehRegistro(resultado) || !ehRegistro(resultado.prova) || !ehRegistro(resultado.prova.conteudo) || resultado.aprova_preflight !== false || resultado.prova.conteudo.client_mutation_id !== pendente.prova_id || resultado.prova.conteudo.rodeio_id !== rodeio || resultado.prova.conteudo.cancha_id !== cancha || resultado.prova.conteudo.device_id !== pendente.hub_device_id || resultado.prova.conteudo.codigo_hash !== codigoHash || typeof resultado.prova.assinatura !== "string") throw new Error("A prova do tablet é inválida; tente novamente.");
           pendente = { ...pendente, prova: resultado.prova }; localStorage.setItem(chave, JSON.stringify(pendente));
+          if (tokenAtual.current === credencial) setConfirmacaoTabletPendente(true);
         }
         const confirmado = await requisitar(`/api/v1/rodeios/${encodeURIComponent(rodeio)}/preflight/confirmar-tablet`, credencial, { client_mutation_id: pendente.confirmacao_id, prova: pendente.prova, codigo_exibido: codigoInformado });
         if (!ehRegistro(confirmado) || confirmado.rodeio_id !== rodeio || confirmado.conexao_jurado_confirmada !== true || confirmado.tela_jurado_verificada !== false || confirmado.aprova_preflight !== false) throw new Error("A confirmação do tablet é inválida; repita com o mesmo código.");
         localStorage.removeItem(chave);
-        if (tokenAtual.current === credencial) { setCodigoTablet(""); setMensagem("Conexão do jurado confirmada. O item do tablet segue pendente até o terminal de julgamento estar concluído."); setRevisao(n => n + 1); }
+        if (tokenAtual.current === credencial) { setConfirmacaoTabletPendente(false); setCodigoTablet(""); setMensagem("Conexão do jurado confirmada. O item do tablet segue pendente até o terminal de julgamento estar concluído."); setRevisao(n => n + 1); }
       });
     } catch (e) { if (tokenAtual.current === credencial) setErro(e instanceof Error ? e.message : "Não foi possível confirmar o tablet."); }
     finally { if (tokenAtual.current === credencial) setOcupado(false); }
   }
+  async function recuperarTablet() {
+    if (!id || !token) return;
+    const rodeio = id, credencial = token, chave = `gestaocampeira:tablet:${id}`;
+    setErro(""); setMensagem(""); setOcupado(true);
+    try {
+      if (!navigator.locks) throw new Error("Use um navegador atualizado em conexão segura para recuperar a confirmação.");
+      await navigator.locks.request(`gestaocampeira:tablet:${rodeio}`, { ifAvailable: true }, async trava => {
+        if (!trava) throw new Error("Já existe uma confirmação de tablet em andamento neste navegador.");
+        const pendente = lerTabletPendente(chave);
+        if (!pendente?.prova) throw new Error("Não há prova de tablet pendente neste navegador.");
+        const confirmado = await requisitar(`/api/v1/rodeios/${encodeURIComponent(rodeio)}/preflight/recuperar-confirmacao-tablet`, credencial, { client_mutation_id: pendente.confirmacao_id, prova: pendente.prova });
+        if (!ehRegistro(confirmado) || confirmado.rodeio_id !== rodeio || confirmado.conexao_jurado_confirmada !== true || confirmado.tela_jurado_verificada !== false || confirmado.aprova_preflight !== false) throw new Error("O recibo do tablet é inválido.");
+        localStorage.removeItem(chave);
+        if (tokenAtual.current === credencial) { setConfirmacaoTabletPendente(false); setCodigoTablet(""); setMensagem("Confirmação anterior recuperada. O item do tablet segue pendente até o terminal de julgamento estar concluído."); setRevisao(n => n + 1); }
+      });
+    } catch (e) { if (tokenAtual.current === credencial) setErro(e instanceof Error ? e.message : "Não foi possível recuperar a confirmação."); }
+    finally { if (tokenAtual.current === credencial) setOcupado(false); }
+  }
   async function descartarTablet() {
     if (!id || !navigator.locks) return;
-    try { await navigator.locks.request(`gestaocampeira:tablet:${id}`, { ifAvailable: true }, async trava => { if (!trava) throw new Error("Há uma confirmação em andamento neste navegador."); localStorage.removeItem(`gestaocampeira:tablet:${id}`); setErro(""); setMensagem("Confirmação pendente descartada neste navegador; os registros na nuvem não foram alterados."); }); }
+    try { await navigator.locks.request(`gestaocampeira:tablet:${id}`, { ifAvailable: true }, async trava => { if (!trava) throw new Error("Há uma confirmação em andamento neste navegador."); localStorage.removeItem(`gestaocampeira:tablet:${id}`); setConfirmacaoTabletPendente(false); setErro(""); setMensagem("Confirmação pendente descartada neste navegador; os registros na nuvem não foram alterados."); }); }
     catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível descartar a confirmação pendente."); }
   }
   function sair() { tokenAtual.current = ""; setToken(""); setRodeios([]); setId(""); setEstado(null); setSenha(""); setErro(""); setMensagem(""); setOcupado(false); }
@@ -229,6 +255,7 @@ export default function PreVoo() {
         {cancha && <p><a href={`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">Abrir teste do jurado</a>{" · "}<button className="link-botao" onClick={() => { if (!navigator.clipboard) { setErro("A cópia de link não está disponível neste navegador."); return; } void navigator.clipboard.writeText(new URL(`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`, window.location.origin).href).then(() => setMensagem("Link copiado. Abra-o no tablet do jurado."), () => setErro("Não foi possível copiar o link neste navegador.")); }}>Copiar link para o tablet</button></p>}
         {!canchas.length && <p>Não há canchas ativas disponíveis neste rodeio.</p>}
         <form onSubmit={confirmarTablet} className="confirmar"><label>Código do tablet<input value={codigoTablet} onChange={e => setCodigoTablet(e.target.value.toUpperCase())} pattern="TC-[0-9A-Fa-f]{16}" placeholder="TC-0000000000000000" required /></label><button className="principal" disabled={!cancha || !estado || estado.aprovado || ocupado || estado.checklist?.check_banco_wal_ok !== 1 || estado.checklist?.check_ensaio_5_armadas_ok !== 1}>Confirmar conexão</button></form>
+        {confirmacaoTabletPendente && <p><button className="secundario" disabled={ocupado} onClick={() => void recuperarTablet()}>Recuperar confirmação anterior</button></p>}
         <p>A confirmação testa a conexão. O item completo continua pendente até o terminal de julgamento estar pronto.</p>
         <details><summary>Problemas com uma confirmação anterior?</summary><p>Descartar remove a prova pendente apenas deste navegador. Isso não desfaz uma confirmação que já tenha sido registrada na nuvem.</p><button className="secundario" disabled={ocupado} onClick={() => void descartarTablet()}>Descartar confirmação pendente neste navegador</button></details>
       </section>}

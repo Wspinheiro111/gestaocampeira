@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import Fastify, { LogController } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { databaseUrl, openDatabase, preflight_checklists } from "@gestao-campeira/db";
+import { databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarPlacar } from "./realtime/placar.js";
@@ -130,6 +130,12 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
+      api.get("/api/v1/rodeios", async (request, reply) => {
+        const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"]);
+        const itens = await db.select({ id: rodeios.id, nome: rodeios.nome, status: rodeios.status, data_inicio: rodeios.data_inicio })
+          .from(rodeios).where(eq(rodeios.tenant_id, sessao.tenantId)).orderBy(rodeios.data_inicio, rodeios.nome);
+        return reply.header("cache-control", "no-store").send({ rodeios: itens });
+      });
       registrarPreFilaPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
       registrarEventos(api, db, configuracao.hubSyncCredentials);

@@ -54,8 +54,13 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
       return z.object({ token: z.string() }).parse(await resposta.json()).token;
     };
     expect((await preVoo(20)).status).toBe(401);
+    expect((await fetch(`${base}/api/v1/rodeios`)).status).toBe(401);
     expect((await login("login", { email: "diretor@example.invalid", senha: "incorreta" })).status).toBe(401);
     const token = await obterToken(await login("login", { email: "DIRETOR@example.invalid", senha: "senha-de-teste" }));
+    const lista = await fetch(`${base}/api/v1/rodeios`, { headers: { authorization: `Bearer ${token}` } });
+    expect(lista.status).toBe(200);
+    expect(lista.headers.get("cache-control")).toBe("no-store");
+    expect(z.object({ rodeios: z.array(z.object({ id: z.string() })) }).parse(await lista.json()).rodeios.map((item) => item.id)).toEqual([id(20), id(21)]);
     expect((await preVoo(20, token)).status).toBe(200);
     expect((await preVoo(22, token)).status).toBe(404);
     const iniciar = (corpo: object, credencial: string) => fetch(`${base}/api/v1/rodeios/${id(20)}/iniciar-operacao`, {
@@ -74,6 +79,7 @@ it("autentica via HTTP, aplica RBAC e isola tenant e rodeio da sessão por PIN",
       expect(await banco.select().from(homologacao_pin)).toHaveLength(1);
     } finally { verificacao.close(); }
     const pinToken = await obterToken(await login("login-pin", { rodeio_id: id(20), pin: "123456" }));
+    expect((await fetch(`${base}/api/v1/rodeios`, { headers: { authorization: `Bearer ${pinToken}` } })).status).toBe(403);
     expect((await preVoo(20, pinToken)).status).toBe(200);
     expect((await preVoo(21, pinToken)).status).toBe(404);
     const narrador = await obterToken(await login("login-pin", { rodeio_id: id(20), pin: "987654" }));

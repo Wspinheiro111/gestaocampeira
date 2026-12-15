@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -21,9 +22,10 @@ it("confirma o código do ticket recebido por TCP, com autorização e auditoria
   const diretor = "018f7f11-0000-7000-8000-000000000065", juiz = "018f7f11-0000-7000-8000-000000000067", device = v7();
   const opcoes = { jwtSecret: "segredo-exclusivo-do-teste-de-impressora-32-bytes", webOrigin: "http://localhost:3000" };
   const pacotes: Buffer[] = [];
+  let conexoes = 0;
   let notificar: (() => void) | undefined;
   const recebido = new Promise<void>((resolve) => { notificar = resolve; });
-  const impressora = createServer((socket) => { socket.on("data", (dados: Buffer) => pacotes.push(dados)); socket.once("end", () => notificar?.()); });
+  const impressora = createServer((socket) => { conexoes++; socket.on("data", (dados: Buffer) => pacotes.push(dados)); socket.once("end", () => notificar?.()); });
   let cloud: Awaited<ReturnType<typeof criarApi>> | undefined, cloudOutra: Awaited<ReturnType<typeof criarApi>> | undefined, hub: Awaited<ReturnType<typeof criarHub>> | undefined;
   try {
     for (const url of [urlCloud, urlHub]) execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], { cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)), env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url } });
@@ -38,19 +40,39 @@ it("confirma o código do ticket recebido por TCP, com autorização e auditoria
     if (!endereco || typeof endereco === "string") throw new Error("Impressora de teste sem porta.");
     hub = await criarHub({ ...opcoes, databaseUrl: urlHub, cloudApiUrl: cloudUrl, hubSyncToken: token, hubDeviceId: device,
       destinoTermico: { modo: "TCP", host: "127.0.0.1", porta: endereco.port } });
-    const tecnico = await hub.inject({ method: "POST", url: "/api/v1/preflight/coletar-e-enviar", headers: { authorization: `Bearer ${token}` }, payload: { client_mutation_id: v7(), rodeio_id: rodeio } });
+    const tecnicoId = v7();
+    const tecnico = await hub.inject({ method: "POST", url: "/api/v1/preflight/coletar-e-enviar", headers: { authorization: `Bearer ${token}` }, payload: { client_mutation_id: tecnicoId, rodeio_id: rodeio } });
     expect(tecnico.statusCode, tecnico.body).toBe(200);
-    const enviado = await hub.inject({ method: "POST", url: "/api/v1/preflight/impressora/enviar", headers: { authorization: `Bearer ${token}` },
-      payload: { client_mutation_id: v7(), rodeio_id: rodeio, entidade: "CTG Sentinela das Missões", evento: "Rodeio de ensaio — Pré-Voo pendente" } });
+    const usuario = cloud.jwt.sign({ sub: diretor, tenant_id: tenant, rodeio_id: rodeio });
+    const usuarioJuiz = cloud.jwt.sign({ sub: juiz, tenant_id: tenant, rodeio_id: rodeio });
+    const pedidoAutorizacao = { client_mutation_id: v7(), ticket_id: v7(), hub_device_id: device };
+    const autorizar = (payload: object, credencial = usuario) => fetch(`${cloudUrl}/api/v1/rodeios/${rodeio}/preflight/autorizar-impressao`, { method: "POST", headers: { authorization: `Bearer ${credencial}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
+    expect((await autorizar(pedidoAutorizacao, usuarioJuiz)).status).toBe(403);
+    const autorizada = await autorizar(pedidoAutorizacao);
+    expect(autorizada.status).toBe(200);
+    const autorizacao = z.object({ conteudo: z.object({ ticket_id: z.string() }).passthrough(), assinatura: z.string() }).parse(await autorizada.json());
+    expect(JSON.stringify(autorizacao)).not.toContain(token);
+    expect(await (await autorizar(pedidoAutorizacao)).json()).toEqual(autorizacao);
+    expect((await autorizar({ ...pedidoAutorizacao, ticket_id: v7() })).status).toBe(409);
+    expect((await autorizar({ ...pedidoAutorizacao, client_mutation_id: v7(), hub_device_id: v7() })).status).toBe(409);
+    expect((await autorizar({ ...pedidoAutorizacao, client_mutation_id: v7(), ticket_id: tecnicoId })).status).toBe(409);
+    expect((await hub.inject({ method: "POST", url: "/api/v1/preflight/impressora/operador", payload: { ...autorizacao, assinatura: "0".repeat(64) } })).statusCode).toBe(403);
+    const conteudo = z.object({ versao: z.number(), client_mutation_id: z.string(), ticket_id: z.string(), tenant_id: z.string(), rodeio_id: z.string(), usuario_id: z.string(), papel: z.string(), hub_device_id: z.string(), entidade: z.string(), evento: z.string(), emitida_em: z.string(), expira_em: z.string() }).parse(autorizacao.conteudo);
+    const expirada = { ...conteudo, emitida_em: "2020-01-01T00:00:00.000Z", expira_em: "2020-01-01T00:05:00.000Z" };
+    const assinaturaExpirada = createHmac("sha256", token).update(JSON.stringify(["gestao-campeira-preflight-impressora-operador-v1", expirada.versao, expirada.client_mutation_id, expirada.ticket_id, expirada.tenant_id, expirada.rodeio_id, expirada.usuario_id, expirada.papel, expirada.hub_device_id, expirada.entidade, expirada.evento, expirada.emitida_em, expirada.expira_em])).digest("hex");
+    expect((await hub.inject({ method: "POST", url: "/api/v1/preflight/impressora/operador", payload: { conteudo: expirada, assinatura: assinaturaExpirada } })).statusCode).toBe(403);
+    const enviar = () => hub!.inject({ method: "POST", url: "/api/v1/preflight/impressora/operador", payload: autorizacao });
+    const enviado = await enviar();
     expect(enviado.statusCode, enviado.body).toBe(200);
     expect(enviado.json()).toMatchObject({ estado: "ENVIADO", comprovada_fisicamente: false, aprova_preflight: false });
     await recebido;
+    expect((await enviar()).json()).toEqual(enviado.json());
+    expect(conexoes).toBe(1);
     const codigo = Buffer.concat(pacotes).toString("latin1").match(/PV-[0-9A-F]{16}/)?.[0];
     if (!codigo) throw new Error("Código não encontrado nos bytes recebidos pela impressora de teste.");
     expect(enviado.body).not.toContain(codigo);
     const prova = z.object({ prova: z.object({ conteudo: z.object({ client_mutation_id: z.string() }).passthrough(), assinatura: z.string() }) }).parse(enviado.json()).prova;
-    const mutation = v7(), usuario = cloud.jwt.sign({ sub: diretor, tenant_id: tenant, rodeio_id: rodeio });
-    const usuarioJuiz = cloud.jwt.sign({ sub: juiz, tenant_id: tenant, rodeio_id: rodeio });
+    const mutation = v7();
     const confirmar = (payload: object, auth = usuario) => fetch(`${cloudUrl}/api/v1/rodeios/${rodeio}/preflight/confirmar-impressora`, { method: "POST", headers: { authorization: `Bearer ${auth}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
     const pedido = { client_mutation_id: mutation, prova, codigo_impresso: codigo };
     cloudOutra = await criarApi({ ...opcoes, databaseUrl: urlCloud, hubSyncCredentials: [{ tenantId: tenant, token }] });
@@ -68,6 +90,12 @@ it("confirma o código do ticket recebido por TCP, com autorização e auditoria
     expect(confirmacao.status).toBe(200);
     const resposta = await confirmacao.json();
     expect(resposta).toEqual({ rodeio_id: rodeio, impressora_confirmada: true, aprova_preflight: false });
+    const novaAutorizacao = await autorizar({ ...pedidoAutorizacao, client_mutation_id: v7() });
+    expect(novaAutorizacao.status).toBe(200);
+    const autorizacaoRecuperada = z.object({ conteudo: z.object({ ticket_id: z.string() }).passthrough(), assinatura: z.string() }).parse(await novaAutorizacao.json());
+    const recuperado = await hub.inject({ method: "POST", url: "/api/v1/preflight/impressora/operador", payload: autorizacaoRecuperada });
+    expect(recuperado.json()).toEqual(enviado.json());
+    expect(conexoes).toBe(1);
     expect(await (await confirmar(pedido)).json()).toEqual(resposta);
     expect((await confirmar({ ...pedido, client_mutation_id: v7() })).status).toBe(409);
     const inicio = await fetch(`${cloudUrl}/api/v1/rodeios/${rodeio}/iniciar-operacao`, { method: "POST", headers: { authorization: `Bearer ${usuario}`, "content-type": "application/json" }, body: JSON.stringify({ client_mutation_id: v7() }) });

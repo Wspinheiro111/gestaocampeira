@@ -34,6 +34,7 @@ import { registrarTabletHub } from "./preflight/tablet.js";
 import { registrarConfirmacaoTablet } from "./preflight/confirmar-tablet.js";
 import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarAutorizacaoColeta, registrarColetaOperador } from "./preflight/autorizacao-coleta.js";
+import { registrarAutorizacaoImpressora, registrarImpressaoOperador } from "./preflight/autorizacao-impressora.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
@@ -129,6 +130,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarTesteImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTabletHub(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
@@ -147,6 +149,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarConfirmacaoTablet(api, db, configuracao.hubSyncCredentials);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
       registrarAutorizacaoColeta(api, db, configuracao.hubSyncCredentials);
+      registrarAutorizacaoImpressora(api, db, configuracao.hubSyncCredentials);
     }
 
     api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {

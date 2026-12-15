@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { audit_logs, mutation_receipts, openDatabase, preflight_checklists, rodeios, tenants } from "@gestao-campeira/db";
+import { audit_logs, mutation_receipts, openDatabase, preflight_checklists, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { evidenciaSchema, hashEvidencia, verificarEvidencia } from "./evidencias.js";
@@ -30,6 +30,9 @@ export function registrarConfirmacaoImpressora(api: FastifyInstance, banco: Banc
     const hash = createHash("sha256").update(JSON.stringify(["confirmar-impressora-v1", params.data.id, sessao.actorId, prova, codigoHash])).digest("hex");
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
+        const [ator] = await tx.select({ papel: usuarios.role }).from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
+          .where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
+        if (!ator || ator.papel !== sessao.papel || !["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"].includes(ator.papel)) return { status: 403, erro: "Perfil sem autorização para confirmar a impressora." } as const;
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;

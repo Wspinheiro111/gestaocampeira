@@ -8,7 +8,7 @@ A resposta indica `escrita_leitura_transacional: true` e `persistencia_apos_reab
 
 O Hub também disponibiliza `POST /api/v1/preflight/ensaio-cinco-armadas` para serviço autenticado, com `client_mutation_id` UUIDv7. O ensaio cria um banco temporário isolado no diretório real do Hub, aplica as migrations existentes e gera dados exclusivamente fictícios. Uma instância isolada da API executa as rotas reais de sorteio, chamada, cinco julgamentos, prévia e homologação de uma classificatória usando credenciais geradas para o próprio ensaio. Antes de declarar sucesso, confere os cinco julgamentos, a fila concluída, a volta homologada, a auditoria, a evidência de PIN e os eventos; fecha a instância e remove o diretório temporário. A credencial e o PIN do ensaio não pertencem ao rodeio real.
 
-Este ensaio automatizado não prova operação de tablet ou impressora, não realiza homologação do rodeio real e não aprova o pré-voo. O painel guiado, o registro de evidências e a aprovação humana continuam pendentes. Em interrupção abrupta do processo pode sobrar um diretório `.gestaocampeira-ensaio-*`, contendo apenas dados fictícios; o sucesso só é retornado após a limpeza normal.
+Este ensaio automatizado não prova operação de tablet ou impressora, não realiza homologação do rodeio real e não aprova o pré-voo. O painel completo, as demais evidências e a aprovação humana continuam pendentes. Em interrupção abrupta do processo pode sobrar um diretório `.gestaocampeira-ensaio-*`, contendo apenas dados fictícios; o sucesso só é retornado após a limpeza normal.
 
 O ensaio também chama a rota real de exportação de contingência enquanto a volta fictícia está ativa. Confere o ZIP, abre o PDF e verifica se o CSV contém a inscrição e as cinco armadas esperadas. A prova é feita dentro da API isolada: não verifica download no navegador nem marca o check do botão de contingência.
 
@@ -38,7 +38,7 @@ Um recibo existente continua consultável com a mesma solicitação mesmo se a i
 
 Quando o transporte aceita os bytes, a resposta informa `ENVIADO` e fornece uma prova assinada, mas **não informa que houve impressão física**. O código de confirmação aparece no ticket, não no corpo da resposta. Na nuvem, um usuário autenticado com perfil de patrão, direção campeira ou secretaria chama `POST /api/v1/rodeios/:id/preflight/confirmar-impressora` com outro `client_mutation_id`, a prova assinada e o código lido do papel. A nuvem confere o código, a assinatura, o nome atual da entidade e do rodeio, a identidade do Hub das provas técnicas e o prazo de 48 horas. A confirmação, seu recibo e a auditoria são gravados na mesma transação, sem guardar o código em texto. Um ticket não pode ser confirmado novamente com outro identificador. A operação registra a declaração visual do responsável e não aprova o pré-voo completo.
 
-O teste automatizado usa um receptor TCP real para conferir os bytes e exercitar a confirmação; ele não substitui verificar uma impressora física com papel no local do rodeio. A interface para o operador iniciar e confirmar esse procedimento ainda precisa ser construída.
+O teste automatizado usa um receptor TCP real para conferir os bytes e exercitar a confirmação; ele não substitui verificar uma impressora física com papel no local do rodeio. A interface do painel para iniciar e confirmar esse procedimento está descrita abaixo.
 
 ## Conexão do jurado
 
@@ -56,7 +56,7 @@ A rota `/painel/pre-voo` oferece login por e-mail e senha, consulta os rodeios d
 
 Configure `NEXT_PUBLIC_CLOUD_API_URL` com a origem HTTPS da API antes de compilar a aplicação web; HTTP é aceito apenas para `localhost`, `127.0.0.1` ou `[::1]`. Sem essa variável, a interface usa a mesma origem e exige que o proxy encaminhe `/api/v1` à API da nuvem. A API deve autorizar a origem da web em `WEB_ORIGIN`. A variável pública identifica somente o endereço da API: não coloque nela credenciais, tokens de serviço ou segredos.
 
-Esta primeira tela é de consulta. Ela não inicia os diagnósticos, não confirma os equipamentos e não libera o rodeio. A implementação dos comandos guiados, do acesso ao Hub sem expor a credencial interna, da aprovação humana e da conferência de validade das evidências permanece necessária.
+O painel já inicia as provas de banco e ensaio e permite enviar e confirmar o ticket de teste. Ainda não libera o rodeio: faltam os demais comandos guiados, a aprovação humana e a conferência de validade das evidências.
 
 ### Coleta pelo painel
 
@@ -65,3 +65,11 @@ A web pode executar as provas de banco e ensaio no Hub sem receber a credencial 
 Ao escolher **Testar banco e ensaio**, o navegador consulta a identidade do Hub e solicita à nuvem uma autorização assinada, válida por cinco minutos e restrita ao usuário, rodeio, Hub e identificador da coleta. O Hub verifica a autorização e usa sua credencial interna para executar as rotas existentes e registrar a prova na nuvem. A autorização não permite imprimir, julgar nem liberar o rodeio. É um comprovante de portador: a alteração de perfil ou revogação de acesso após sua emissão não a invalida no Hub antes dos cinco minutos; por isso deve trafegar somente por HTTPS confiável e nunca ser registrada em logs ou compartilhada. Se o checklist já tiver provas técnicas, a nuvem só emite nova autorização para o mesmo Hub; não há troca de Hub implícita.
 
 O navegador conserva o identificador da coleta no armazenamento local antes de iniciar o trabalho e o remove apenas após confirmação. Se a resposta se perder, a próxima tentativa usa o mesmo identificador e a nuvem devolve o recibo existente sem duplicar a prova. Esse armazenamento contém identificadores, não a sessão de login ou a credencial interna. Não há repetição automática em segundo plano. O teste de download pelo navegador, a confirmação física dos equipamentos, a aprovação humana e a vinculação definitiva da autoridade continuam pendentes.
+
+### Teste da impressora pelo painel
+
+Após registrar as provas técnicas do Hub, o operador pode selecionar **Imprimir ticket de teste**. A nuvem confere a identidade do Hub, o recibo e a assinatura das provas técnicas e emite autorização curta restrita ao ticket e ao rodeio. O Hub usa sua credencial interna para o envio; o navegador não recebe essa credencial. A autorização é um comprovante de portador com validade de cinco minutos e não é revogada antecipadamente se o perfil do usuário mudar. Use HTTPS confiável.
+
+Antes de solicitar o envio, a página guarda no navegador os identificadores do ticket, da confirmação e do Hub. Em caso de resposta perdida ou após recarregar a página, **Consultar envio do ticket** consulta a mesma operação e não envia outro papel. Para evitar solicitações simultâneas entre abas do mesmo navegador, a interface exige suporte a Web Locks e acesso ao armazenamento local; isso não coordena navegadores ou computadores diferentes. A perda do banco local do Hub pode impedir a recuperação do recibo de impressão, portanto preserve o banco e confira a impressora antes de qualquer novo teste.
+
+`ENVIADO` significa que o transporte aceitou os bytes, não que houve impressão física. O responsável precisa ler o código no papel e confirmá-lo no painel. O código não é guardado pelo painel: se a resposta da confirmação for perdida, consulte o mesmo ticket e digite novamente o mesmo código para recuperar o recibo. Em `EM_ENVIO` ou `INCERTO`, o papel pode ter sido impresso; não há reenvio automático. Um novo teste só é preparado após o operador indicar que conferiu a impressora, e ainda exige outro clique para enviar. Em `PREVIA`, não há prova de impressão física. O fluxo não aprova o pré-voo nem verifica o equipamento por si só.

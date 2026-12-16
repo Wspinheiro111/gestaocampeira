@@ -40,6 +40,6 @@ self.addEventListener("fetch", (event) => {
   if (event.request.mode === "navigate" && rotaPermitida(url)) {
     event.respondWith(fetch(event.request).catch(async () => (await (await caches.open(CACHE)).match(event.request)) || Response.error()));
   } else if (assetPermitido(url)) {
-    event.respondWith((async () => (await caches.open(CACHE)).match(event.request) || fetch(event.request))());
+    event.respondWith((async () => (await (await caches.open(CACHE)).match(event.request)) || fetch(event.request))());
   }
 });

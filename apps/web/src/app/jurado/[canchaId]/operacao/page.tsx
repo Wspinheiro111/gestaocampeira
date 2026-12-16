@@ -116,9 +116,9 @@ function ConsultaJurado() {
     setOcupado(true); setErro("");
     try { const retrato = await ler(token.current); if (ativa.current) { setEstado(retrato); setOrigemRetrato("HUB"); await verificarFila(retrato); await guardarConsultaLocal(retrato, token.current ?? ""); } }
     catch (falha) { if (ativa.current) {
-      if (falha instanceof ErroHttp && (falha.status === 401 || falha.status === 403)) {
+      if (falha instanceof ErroHttp && (falha.status === 401 || falha.status === 403 || falha.status === 404)) {
         token.current = null; apagarSessaoJurado(canchaId, rodeio); setExpiraEm(null); setEstado(null); setFilaLocal(null);
-        setErro("A sessão foi recusada pelo Hub. Entre novamente; as armadas permanecem guardadas.");
+        setErro(falha.status === 404 ? "A cancha não foi encontrada ou não está disponível para esta sessão. As armadas permanecem guardadas." : "A sessão foi recusada pelo Hub. Entre novamente; as armadas permanecem guardadas.");
       } else setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar a cancha.");
     } }
     finally { if (ativa.current) setOcupado(false); }

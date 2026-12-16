@@ -7,6 +7,7 @@ import { estadoJuradoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { BancoJurado, drenarFilaLocal, guardarRetrato, lerRetrato, listarFilaLocal } from "../../../../lib/offline-db";
 import type { EstadoJurado, ItemOutbox } from "../../../../lib/offline-db";
 import { ehRegistro, origem, requisitar } from "../../../../lib/api";
+import { prepararShellJurado } from "../../../../lib/shell-jurado";
 
 function ConsultaJurado() {
   const { canchaId } = useParams<{ canchaId: string }>();
@@ -18,6 +19,7 @@ function ConsultaJurado() {
   const [filaLocal, setFilaLocal] = useState<ItemOutbox[] | null>(null);
   const [erroFila, setErroFila] = useState("");
   const [situacaoSync, setSituacaoSync] = useState("");
+  const [situacaoTela, setSituacaoTela] = useState("");
   const sincronizando = useRef(false);
   const token = useRef<string | null>(null);
   const ativa = useRef(true);
@@ -40,6 +42,15 @@ function ConsultaJurado() {
     } catch {
       if (ativa.current) { setFilaLocal(null); setErroFila("Não foi possível consultar a fila deste aparelho. Preserve os dados e solicite conferência."); }
     } finally { banco.close(); }
+  }
+  async function prepararTela() {
+    if (ocupado) return;
+    setOcupado(true); setSituacaoTela("");
+    try {
+      await prepararShellJurado();
+      if (ativa.current) setSituacaoTela("Tela básica guardada. A consulta ainda precisa do Hub e os lançamentos offline não estão disponíveis.");
+    } catch (falha) { if (ativa.current) setSituacaoTela(falha instanceof Error ? falha.message : "Não foi possível preparar a tela offline."); }
+    finally { if (ativa.current) setOcupado(false); }
   }
   async function entrar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -112,6 +123,8 @@ function ConsultaJurado() {
   return <main className="jurado consulta-jurado">
     <h1>Cancha do jurado</h1>
     <p className="jurado-aviso">Consulta em desenvolvimento. Esta tela ainda não registra armadas e exige conexão com o Hub.</p>
+    <button type="button" disabled={ocupado} onClick={() => void prepararTela()}>Guardar tela básica neste aparelho</button>
+    {situacaoTela && <p role="status">{situacaoTela}</p>}
     {!estado ? <form onSubmit={entrar}><label>PIN do jurado<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} required /></label><button disabled={ocupado}>{ocupado ? "Consultando…" : "Consultar cancha"}</button></form> : <>
       <section aria-live="polite" className="consulta-brete"><h2>Na brete</h2>
         {equipe && membro && equipe.ponteiro ? <><p className="consulta-nome">{membro.nome}</p><p>Equipe {equipe.codigo} · Laçador {equipe.ponteiro.ordem_membro} de {equipe.membros.length} · Armada {equipe.ponteiro.numero_tentativa}</p></> : <p>Não há equipe na brete.</p>}

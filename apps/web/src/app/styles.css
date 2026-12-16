@@ -24,5 +24,5 @@ main { max-width: 1400px; padding: 32px 32px 50px; width:100%; }.titulo { displa
 .consulta-jurado { background: #fff; color: #09090b; }
 .consulta-jurado button { min-height: 88px; border: 2px solid #18181b; }
 .consulta-brete { border: 2px solid #18181b; padding: 1rem; margin: 1rem 0; }
-.consulta-nome { font-size: 2rem; font-weight: 800; }
+.consulta-jurado .consulta-nome { font-size: 2rem; font-weight: 800; }
 .consulta-jurado li { margin-bottom: .75rem; }

@@ -17,3 +17,12 @@ it("recupera a sessão apenas na mesma cancha e rodeio, e remove após saída ou
   expect(guardarSessaoJurado(token(Math.floor(Date.now() / 1000) - 1), escopo)).toBe(false);
   expect(guardarSessaoJurado(token(Math.floor(Date.now() / 1000) + 60, "campeira-cloud"), escopo)).toBe(false);
 });
+
+it("descarta conteúdo corrompido sem restaurar uma sessão", () => {
+  const valores = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", { setItem: (k: string, v: string) => valores.set(k, v), getItem: (k: string) => valores.get(k) ?? null, removeItem: (k: string) => valores.delete(k) });
+  const cancha = v7(), rodeio = v7();
+  valores.set(`gestaocampeira:sessao-jurado:${cancha}:${rodeio}`, "{invalido");
+  expect(lerSessaoJurado(cancha, rodeio)).toBeNull();
+  expect(valores.size).toBe(0);
+});

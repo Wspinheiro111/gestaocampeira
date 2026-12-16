@@ -118,3 +118,17 @@ it("registra o início do envio antes da rede e preserva a incerteza após falha
   db.close(); await db.open();
   expect((await listarFilaLocal(db, escopo))[0]?.primeiro_envio_iniciado_em).toBe(antes?.primeiro_envio_iniciado_em);
 });
+
+it("mantém como desconhecido o histórico de envio de uma armada antiga", async () => {
+  const { db, estado, escopo } = preparar();
+  await guardarRetrato(db, estado);
+  await registrarArmadaLocal(db, escopo, "POSITIVA");
+  const item = (await listarFilaLocal(db, escopo))[0];
+  if (!item?.ordem) throw new Error("Armada de teste ausente.");
+  const { primeiro_envio_iniciado_em: _antigo, ...legado } = item;
+  await db.local_outbox.put(legado);
+  await drenarFilaLocal(db, escopo, async () => { throw new Error("conexão interrompida"); });
+  const preservado = (await listarFilaLocal(db, escopo))[0];
+  expect(preservado?.primeiro_envio_iniciado_em).toBeUndefined();
+  expect(preservado?.client_mutation_id).toBe(item.client_mutation_id);
+});

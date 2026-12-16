@@ -33,7 +33,10 @@ export function lerSessaoJurado(cancha: string, rodeio: string) {
     const sessao = conferir(JSON.parse(texto), cancha, rodeio);
     if (!sessao) sessionStorage.removeItem(chave(cancha, rodeio));
     return sessao;
-  } catch { return null; }
+  } catch {
+    try { sessionStorage.removeItem(chave(cancha, rodeio)); } catch { /* armazenamento indisponível */ }
+    return null;
+  }
 }
 export function apagarSessaoJurado(cancha: string, rodeio: string): void {
   try { sessionStorage.removeItem(chave(cancha, rodeio)); } catch { /* a saída também limpa a sessão em memória */ }

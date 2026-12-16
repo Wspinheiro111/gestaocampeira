@@ -6,7 +6,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { estadoJuradoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { BancoJurado, drenarFilaLocal, guardarRetrato, lerRetrato, listarFilaLocal } from "../../../../lib/offline-db";
 import type { EstadoJurado, ItemOutbox } from "../../../../lib/offline-db";
-import { ehRegistro, origem, requisitar } from "../../../../lib/api";
+import { ehRegistro, ErroHttp, origem, requisitar } from "../../../../lib/api";
 import { prepararShellJurado } from "../../../../lib/shell-jurado";
 import { apagarSessaoJurado, guardarSessaoJurado, lerSessaoJurado } from "../../../../lib/sessao-jurado";
 
@@ -99,7 +99,7 @@ function ConsultaJurado() {
     if (ocupado) return;
     const pinInformado = pin; setPin("");
     apagarSessaoJurado(canchaId, rodeio); setExpiraEm(null);
-    setErro(""); setOcupado(true); token.current = null; setEstado(null);
+    setErro(""); setSituacaoSync(""); setOcupado(true); token.current = null; setEstado(null);
     try {
       if (!uuidV7Schema.safeParse(canchaId).success || !uuidV7Schema.safeParse(rodeio).success) throw new Error("O endereço da cancha está incompleto. Peça outro link à organização.");
       const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
@@ -115,7 +115,12 @@ function ConsultaJurado() {
     if (!token.current || ocupado) return;
     setOcupado(true); setErro("");
     try { const retrato = await ler(token.current); if (ativa.current) { setEstado(retrato); setOrigemRetrato("HUB"); await verificarFila(retrato); await guardarConsultaLocal(retrato, token.current ?? ""); } }
-    catch (falha) { if (ativa.current) setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar a cancha."); }
+    catch (falha) { if (ativa.current) {
+      if (falha instanceof ErroHttp && (falha.status === 401 || falha.status === 403)) {
+        token.current = null; apagarSessaoJurado(canchaId, rodeio); setExpiraEm(null); setEstado(null); setFilaLocal(null);
+        setErro("A sessão foi recusada pelo Hub. Entre novamente; as armadas permanecem guardadas.");
+      } else setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar a cancha.");
+    } }
     finally { if (ativa.current) setOcupado(false); }
   }
   async function sincronizar() {
@@ -145,6 +150,10 @@ function ConsultaJurado() {
         CONFLITO: "O Hub registrou um conflito. A fila foi preservada para revisão.",
       } as const;
       if (ativa.current) setSituacaoSync(mensagens[resultado.estado]);
+      if (resultado.estado === "AUTENTICACAO" && ativa.current) {
+        token.current = null; apagarSessaoJurado(canchaId, rodeio); setExpiraEm(null); setEstado(null); setFilaLocal(null);
+        setErro("A sessão foi recusada pelo Hub. Entre novamente; as armadas permanecem guardadas.");
+      }
       if (resultado.estado === "VAZIA") {
         filaEsvaziada = true;
         const atualizado = await ler(credencial);

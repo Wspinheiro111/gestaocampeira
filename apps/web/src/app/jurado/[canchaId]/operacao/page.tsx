@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { estadoJuradoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { BancoJurado, listarFilaLocal } from "../../../../lib/offline-db";
+import { BancoJurado, drenarFilaLocal, guardarRetrato, lerRetrato, listarFilaLocal } from "../../../../lib/offline-db";
 import type { EstadoJurado, ItemOutbox } from "../../../../lib/offline-db";
 import { ehRegistro, origem, requisitar } from "../../../../lib/api";
 
@@ -17,6 +17,8 @@ function ConsultaJurado() {
   const [ocupado, setOcupado] = useState(false);
   const [filaLocal, setFilaLocal] = useState<ItemOutbox[] | null>(null);
   const [erroFila, setErroFila] = useState("");
+  const [situacaoSync, setSituacaoSync] = useState("");
+  const sincronizando = useRef(false);
   const token = useRef<string | null>(null);
   const ativa = useRef(true);
   useEffect(() => { ativa.current = true; return () => { ativa.current = false; token.current = null; }; }, []);
@@ -31,7 +33,9 @@ function ConsultaJurado() {
   async function verificarFila(retrato: EstadoJurado) {
     const banco = new BancoJurado();
     try {
-      const itens = await listarFilaLocal(banco, { tenant_id: retrato.tenant_id, rodeio_id: retrato.rodeio_id, cancha_id: retrato.cancha_id, usuario_id: retrato.usuario_id });
+      const escopo = { tenant_id: retrato.tenant_id, rodeio_id: retrato.rodeio_id, cancha_id: retrato.cancha_id, usuario_id: retrato.usuario_id };
+      const itens = await listarFilaLocal(banco, escopo);
+      if (!itens.length && (await lerRetrato(banco, escopo))?.precisa_reconciliar) await guardarRetrato(banco, retrato);
       if (ativa.current) { setFilaLocal(itens); setErroFila(""); }
     } catch {
       if (ativa.current) { setFilaLocal(null); setErroFila("Não foi possível consultar a fila deste aparelho. Preserve os dados e solicite conferência."); }
@@ -60,6 +64,49 @@ function ConsultaJurado() {
     catch (falha) { if (ativa.current) setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar a cancha."); }
     finally { if (ativa.current) setOcupado(false); }
   }
+  async function sincronizar() {
+    if (!estado || !token.current || ocupado || sincronizando.current) return;
+    sincronizando.current = true; setOcupado(true); setSituacaoSync("");
+    const banco = new BancoJurado();
+    const credencial = token.current;
+    let filaEsvaziada = false;
+    const escopo = { tenant_id: estado.tenant_id, rodeio_id: estado.rodeio_id, cancha_id: estado.cancha_id, usuario_id: estado.usuario_id };
+    try {
+      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const resultado = await drenarFilaLocal(banco, escopo, async item => {
+        const resposta = await fetch(`${hub}/api/v1/canchas/${encodeURIComponent(canchaId)}/julgamentos`, {
+          method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${credencial}` },
+          body: JSON.stringify(item.julgamento), credentials: "omit", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
+        });
+        const corpo: unknown = await resposta.json().catch(() => null);
+        return { status: resposta.status, corpo };
+      });
+      const mensagens = {
+        VAZIA: "Fila enviada. Conferindo o estado da cancha no Hub…",
+        OCUPADA: "Outra aba está sincronizando esta cancha. Aguarde e confira novamente.",
+        AGUARDAR: "Aguardando conexão ou confirmação do Hub. As armadas permanecem guardadas.",
+        AUTENTICACAO: "A sessão foi recusada. Entre novamente com o PIN do responsável pela fila.",
+        OUTRO_USUARIO: "A fila pertence a outro usuário. Entre com o PIN do responsável.",
+        BLOQUEADA: "O Hub recusou uma armada. A fila foi preservada para conferência.",
+        CONFLITO: "O Hub registrou um conflito. A fila foi preservada para revisão.",
+      } as const;
+      if (ativa.current) setSituacaoSync(mensagens[resultado.estado]);
+      if (resultado.estado === "VAZIA") {
+        filaEsvaziada = true;
+        const atualizado = await ler(credencial);
+        if (atualizado.tenant_id !== escopo.tenant_id || atualizado.usuario_id !== escopo.usuario_id) throw new Error("A sessão não corresponde ao responsável pela fila.");
+        await guardarRetrato(banco, atualizado);
+        if (ativa.current) { setEstado(atualizado); setSituacaoSync(`Sincronização confirmada. ${resultado.enviados} armada(s) enviada(s) e cancha atualizada.`); }
+      }
+    } catch (falha) {
+      if (ativa.current) setSituacaoSync(filaEsvaziada ? "A fila foi esvaziada, mas não foi possível confirmar o retrato atualizado. Consulte o Hub novamente antes de novos lançamentos." : falha instanceof Error ? falha.message : "Não foi possível sincronizar. Preserve a fila para conferência.");
+    } finally {
+      banco.close();
+      await verificarFila(estado);
+      sincronizando.current = false;
+      if (ativa.current) setOcupado(false);
+    }
+  }
   const equipe = estado?.fila.find((item) => item.status === "NA_BRETE");
   const membro = equipe?.membros.find((item) => item.competidor_id === equipe.ponteiro?.competidor_id);
   return <main className="jurado consulta-jurado">
@@ -75,12 +122,14 @@ function ConsultaJurado() {
         {erroFila ? <p role="alert">{erroFila}</p> : filaLocal === null ? <p>Consultando a fila local…</p> : filaLocal.length === 0 ? <p>Não há armadas pendentes nesta cancha.</p> : <>
           <p>{filaLocal.length} armada(s) preservada(s) neste aparelho.</p>
           {filaLocal.some(item => item.usuario_id !== estado.usuario_id) ? <p>A fila pertence a outro usuário. Somente o responsável poderá sincronizá-la.</p> : <p>{filaLocal.some(item => item.estado === "CONFLITO") ? "Há conflito registrado que precisa de revisão." : filaLocal.some(item => item.estado === "BLOQUEADO") ? "Há armada recusada pelo Hub que precisa de conferência." : "As armadas aguardam sincronização."}</p>}
-          <p>A ordem acima vem do Hub e pode não incluir estas armadas. Esta consulta ainda não envia a fila. Não limpe os dados do navegador.</p>
+          <p>A ordem acima vem do Hub e pode não incluir estas armadas. Não limpe os dados do navegador.</p>
+          {filaLocal.every(item => item.usuario_id === estado.usuario_id && item.estado === "PENDENTE") && <button type="button" disabled={ocupado} onClick={() => void sincronizar()}>{ocupado ? "Aguarde…" : "Sincronizar armadas"}</button>}
         </>}
+        {situacaoSync && <p role="status">{situacaoSync}</p>}
       </section>
       <p>Estado recebido em {new Date(estado.gerado_em).toLocaleString("pt-BR")}.</p>
       <button type="button" onClick={() => void atualizar()} disabled={ocupado}>{ocupado ? "Atualizando…" : "Atualizar cancha"}</button>{" "}
-      <button type="button" onClick={() => { token.current = null; setEstado(null); setFilaLocal(null); setErroFila(""); setErro(""); }} disabled={ocupado}>Sair</button>
+      <button type="button" onClick={() => { token.current = null; setEstado(null); setFilaLocal(null); setErroFila(""); setSituacaoSync(""); setErro(""); }} disabled={ocupado}>Sair</button>
     </>}
     {erro && <p className="jurado-erro" role="alert">{erro}</p>}
   </main>;

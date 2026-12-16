@@ -8,6 +8,27 @@
       "when": 1796428800000,
       "tag": "0000_initial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796783257007,
+      "tag": "0001_hub_authority",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796863458307,
+      "tag": "0002_homologacao_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797055392526,
+      "tag": "0003_preflight_impressao",
+      "breakpoints": true
     }
   ]
 }

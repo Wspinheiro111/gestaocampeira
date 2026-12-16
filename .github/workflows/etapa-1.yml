@@ -21,9 +21,21 @@ jobs:
         run: corepack enable
       - name: Gate obrigatório (banco descartável)
         shell: bash
+        env:
+          GATE_TEST_CONCURRENCY: '1'
         run: |
           set -o pipefail
           bash validation/run-gates.sh 2>&1 | tee validation/ci-gates.log
+      - name: Medir contingência com 300 inscrições e 1.200 armadas
+        shell: bash
+        env:
+          GESTAO_CAMPEIRA_BENCHMARK: '1'
+          NODE_ENV: test
+        run: |
+          set -o pipefail
+          pnpm --filter @gestao-campeira/api exec vitest run test/contingencia-carga.test.ts 2>&1 | tee validation/ci-contingencia.log
+      - name: Compilar interface web
+        run: pnpm --filter @gestao-campeira/web build
       - name: Conferir baseline Drizzle e gerar candidato
         shell: bash
         run: |

@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { canchaEventEnvelopeSchema, centavosSchema, cpfSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { canchaEventEnvelopeSchema, centavosSchema, cpfSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import {
   canchas, competidores, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, mutation_receipts,
@@ -92,6 +92,23 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de correção inválido.");
             if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || resultado.data.desfeito_em !== evento.occurred_at) throw new ErroSync(409, "Correção fora do escopo do evento.");
             await aplicarDesfazer(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
+          } else if (evento.event_type === "JULGAMENTO_OFFLINE_DESFEITO") {
+            const parSchema = z.strictObject({ julgamento: julgamentoEventoSchema, desfazer: desfazerEventoSchema.extend({ client_mutation_id: uuidV7Schema, ocorrido_no_dispositivo_em: utcTimestampSchema }), decisao: z.strictObject({ julgamento_id: uuidV7Schema, julgamento_ativo_id: uuidV7Schema, conflito: z.boolean(), proxima_inscricao_id: uuidV7Schema.nullable() }), desfeito: z.boolean() });
+            const resultado = parSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de desfazer offline inválido.");
+            const { julgamento: p, desfazer, decisao: esperada, desfeito } = resultado.data;
+            if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || p.client_mutation_id !== evento.client_mutation_id || p.device_id !== evento.device_id || p.created_at !== evento.occurred_at || desfazer.desfeito_em !== evento.occurred_at || desfazer.julgamento_id !== p.id || desfazer.client_mutation_id === evento.client_mutation_id) throw new ErroSync(409, "Desfazer offline fora do escopo do evento.");
+            const intervaloDispositivo = Date.parse(desfazer.ocorrido_no_dispositivo_em) - Date.parse(p.occurred_at);
+            if (intervaloDispositivo < 0 || intervaloDispositivo > 5000) throw new ErroSync(422, "Desfazer fora da janela no dispositivo.");
+            if (!p.media_exibir_em || p.media_exibir_em < p.created_at || Date.parse(p.media_exibir_em) - Date.parse(p.created_at) > 2147483647) throw new ErroSync(422, "Prazo de mídia inválido no julgamento.");
+            const [reciboDesfazer] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, desfazer.client_mutation_id));
+            if (reciboDesfazer) throw new ErroSync(409, "Identificador do desfazer já utilizado.");
+            const decisao = await aplicarJulgamento(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, juiz_id: evento.actor_user_id });
+            if (!isDeepStrictEqual(decisao, esperada) || desfeito === decisao.conflito) throw new ErroSync(409, "O resultado do desfazer offline diverge do Hub.");
+            const { client_mutation_id: idDesfazer, ...dadosDesfazer } = desfazer;
+            if (desfeito) await aplicarDesfazer(tx, { ...dadosDesfazer, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
+            const hashDesfazer = createHash("sha256").update(jsonCanonico(["sync-desfazer-offline", hub.data, evento])).digest("hex");
+            await tx.insert(mutation_receipts).values({ client_mutation_id: idDesfazer, tenant_id: evento.tenant_id, request_hash: hashDesfazer, result_json: JSON.stringify({ client_mutation_id: idDesfazer, seq: evento.seq }), created_at: new Date().toISOString() });
           } else if (evento.event_type === "JULGAMENTO_REGISTRADO") {
             const resultado = julgamentoEventoSchema.safeParse(evento.payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de julgamento inválido.");

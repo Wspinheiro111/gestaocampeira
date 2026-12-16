@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, expect, it } from "vitest";
 import { v7 } from "uuid";
 import { estadoJuradoSchema, tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
-import { BancoJurado, drenarFilaLocal, guardarRetrato, lerRetrato, listarFilaLocal, registrarArmadaLocal } from "../src/lib/offline-db";
+import { BancoJurado, desfazerArmadaLocal, drenarFilaLocal, guardarRetrato, lerRetrato, listarFilaLocal, registrarArmadaLocal } from "../src/lib/offline-db";
 import type { EstadoJurado } from "../src/lib/offline-db";
 
 // As transações são exercitadas em IndexedDB de teste; o navegador real é verificado separadamente.
@@ -131,4 +131,62 @@ it("mantém como desconhecido o histórico de envio de uma armada antiga", async
   const preservado = (await listarFilaLocal(db, escopo))[0];
   expect(preservado?.primeiro_envio_iniciado_em).toBeUndefined();
   expect(preservado?.client_mutation_id).toBe(item.client_mutation_id);
+});
+
+it("desfaz a última armada local sem apagá-la e restaura a equipe anterior", async () => {
+  const { db, estado, escopo, b, c } = preparar();
+  await guardarRetrato(db, estado);
+  await registrarArmadaLocal(db, escopo, "POSITIVA", { permitirDesfazer: true });
+  await registrarArmadaLocal(db, escopo, "POSITIVA", { permitirDesfazer: true });
+  const ultima = await registrarArmadaLocal(db, escopo, "NEGATIVA", { permitirDesfazer: true });
+  expect(ultima.retrato.fila[1]).toMatchObject({ status: "NA_BRETE", ponteiro: { competidor_id: c } });
+  const restaurado = await desfazerArmadaLocal(db, escopo, ultima.julgamento.client_mutation_id);
+  expect(restaurado.fila[0]).toMatchObject({ status: "NA_BRETE", ponteiro: { competidor_id: b, numero_tentativa: 2 } });
+  expect(restaurado.fila[1]).toMatchObject({ status: "AGUARDANDO" });
+  const itens = await listarFilaLocal(db, escopo);
+  expect(itens).toHaveLength(3);
+  expect(itens[2]).toMatchObject({ julgamento: ultima.julgamento, cancelamento: { client_mutation_id: expect.any(String), ocorrido_no_dispositivo_em: expect.any(String) } });
+  await expect(desfazerArmadaLocal(db, escopo, ultima.julgamento.client_mutation_id)).rejects.toThrow(/última|alterada/);
+  for (const item of itens) { if (!item.ordem) throw new Error("Ordem ausente."); await db.local_outbox.update(item.ordem, { tentar_apos: 0 }); }
+  const enviados: string[] = [];
+  const resultado = await drenarFilaLocal(db, escopo, async item => {
+    enviados.push(item.client_mutation_id);
+    const resposta = ok();
+    return item.cancelamento ? { ...resposta, corpo: { ...resposta.corpo, desfeito: true } } : resposta;
+  });
+  expect(resultado).toEqual({ estado: "VAZIA", enviados: 3 });
+  expect(enviados).toEqual(itens.map(item => item.client_mutation_id));
+  expect((await lerRetrato(db, escopo))?.precisa_reconciliar).toBe(true);
+});
+
+it("não desfaz armada que pode ter chegado ao Hub ou cujo prazo expirou", async () => {
+  const { db, estado, escopo } = preparar();
+  await guardarRetrato(db, estado);
+  const primeira = await registrarArmadaLocal(db, escopo, "REPETICAO", { permitirDesfazer: true });
+  const [item] = await listarFilaLocal(db, escopo);
+  if (!item?.ordem) throw new Error("Ordem ausente.");
+  await db.local_outbox.update(item.ordem, { tentar_apos: 0 });
+  await drenarFilaLocal(db, escopo, async () => { throw new Error("resposta perdida"); });
+  await expect(desfazerArmadaLocal(db, escopo, primeira.julgamento.client_mutation_id)).rejects.toThrow(/enviada/);
+  expect((await listarFilaLocal(db, escopo))[0]?.cancelamento).toBeUndefined();
+  const outro = preparar(); await guardarRetrato(outro.db, outro.estado);
+  const antiga = await registrarArmadaLocal(outro.db, outro.escopo, "POSITIVA", { permitirDesfazer: true });
+  const [registro] = await listarFilaLocal(outro.db, outro.escopo);
+  if (!registro?.ordem) throw new Error("Ordem ausente.");
+  const anterior = new Date(Date.now() - 10_000).toISOString();
+  await outro.db.local_outbox.update(registro.ordem, { julgamento: { ...registro.julgamento, occurred_at: anterior }, pode_desfazer_ate: Date.parse(anterior) + 5000 });
+  await expect(desfazerArmadaLocal(outro.db, outro.escopo, antiga.julgamento.client_mutation_id)).rejects.toThrow(/expirou/);
+  expect((await listarFilaLocal(outro.db, outro.escopo))[0]?.cancelamento).toBeUndefined();
+});
+
+it("não remove desfazer local se o Hub não confirmar que a decisão foi desfeita", async () => {
+  const { db, estado, escopo } = preparar();
+  await guardarRetrato(db, estado);
+  const armada = await registrarArmadaLocal(db, escopo, "POSITIVA", { permitirDesfazer: true });
+  await desfazerArmadaLocal(db, escopo, armada.julgamento.client_mutation_id);
+  const resultado = await drenarFilaLocal(db, escopo, async () => ok());
+  expect(resultado).toEqual({ estado: "AGUARDAR", enviados: 0 });
+  const [preservada] = await listarFilaLocal(db, escopo);
+  expect(preservada?.cancelamento?.client_mutation_id).toBeTruthy();
+  expect(preservada?.primeiro_envio_iniciado_em).toBeTruthy();
 });

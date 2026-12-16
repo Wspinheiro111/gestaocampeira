@@ -1,7 +1,7 @@
 import Dexie from "dexie";
 import type { Table } from "dexie";
 import { z } from "zod";
-import { estadoJuradoSchema, julgamentoSchema, resultadoBinarioSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { estadoJuradoSchema, julgamentoSchema, resultadoBinarioSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { resolveNextPointer, TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
 import { v7 } from "uuid";
 
@@ -13,9 +13,14 @@ type Configuracao = { chave: string; valor: string };
 export type ItemOutbox = { ordem?: number; client_mutation_id: string; tenant_id: string; rodeio_id: string; cancha_id: string; usuario_id: string;
   julgamento: Julgamento; estado: "PENDENTE" | "BLOQUEADO" | "CONFLITO"; tentativas: number; tentar_apos: number; mensagem: string | null;
   conflito_detalhes: { julgamento_id: string; julgamento_ativo_id: string } | null;
-  primeiro_envio_iniciado_em?: string | null };
-const respostaSchema = z.strictObject({ julgamento_id: uuidV7Schema, conflito: z.boolean(), julgamento_ativo_id: uuidV7Schema, proxima_inscricao_id: uuidV7Schema.nullable() })
-  .refine((r) => r.conflito ? r.julgamento_id !== r.julgamento_ativo_id && r.proxima_inscricao_id === null : r.julgamento_id === r.julgamento_ativo_id);
+  primeiro_envio_iniciado_em?: string | null;
+  pode_desfazer_ate?: number;
+  inscricao_chamada?: string | null;
+  cancelamento?: { client_mutation_id: string; ocorrido_no_dispositivo_em: string } };
+const respostaBase = z.strictObject({ julgamento_id: uuidV7Schema, conflito: z.boolean(), julgamento_ativo_id: uuidV7Schema, proxima_inscricao_id: uuidV7Schema.nullable() });
+const respostaSchema = respostaBase.refine((r) => r.conflito ? r.julgamento_id !== r.julgamento_ativo_id && r.proxima_inscricao_id === null : r.julgamento_id === r.julgamento_ativo_id);
+const respostaCanceladaSchema = respostaBase.extend({ desfeito: z.boolean() }).refine(r => r.proxima_inscricao_id === null && (r.conflito ? !r.desfeito && r.julgamento_id !== r.julgamento_ativo_id : r.desfeito && r.julgamento_id === r.julgamento_ativo_id));
+const cancelamentoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ocorrido_no_dispositivo_em: utcTimestampSchema });
 const escopoSchema = estadoJuradoSchema.pick({ tenant_id: true, rodeio_id: true, cancha_id: true, usuario_id: true });
 const chaveEstado = (e: EscopoJurado) => [e.tenant_id, e.rodeio_id, e.cancha_id, e.usuario_id].join(":");
 const chaveCancha = (e: EscopoJurado): [string, string, string] => [e.tenant_id, e.rodeio_id, e.cancha_id];
@@ -73,7 +78,7 @@ export async function lerRetrato(db: BancoJurado, entrada: EscopoJurado): Promis
   return { retrato, precisa_reconciliar: registro.precisa_reconciliar };
 }
 
-export async function registrarArmadaLocal(db: BancoJurado, entrada: EscopoJurado, resultado: z.infer<typeof resultadoBinarioSchema>): Promise<{ julgamento: Julgamento; retrato: EstadoJurado }> {
+export async function registrarArmadaLocal(db: BancoJurado, entrada: EscopoJurado, resultado: z.infer<typeof resultadoBinarioSchema>, opcoes: { permitirDesfazer?: boolean } = {}): Promise<{ julgamento: Julgamento; retrato: EstadoJurado }> {
   const escopo = escopoSchema.parse(entrada), decisao = resultadoBinarioSchema.parse(resultado);
   return db.transaction("rw", db.estados, db.local_outbox, db.configuracoes, async () => {
     const registro = await db.estados.get(chaveEstado(escopo));
@@ -94,14 +99,16 @@ export async function registrarArmadaLocal(db: BancoJurado, entrada: EscopoJurad
     let proximo: ReturnType<typeof resolveNextPointer>;
     try { proximo = resolveNextPointer(engine.avaliarVolta(atual.membros.map((m) => m.competidor_id), atual.armadas.map((a) => ({ ...a, is_superseded: 0 })), estado.volta.numero).membros); }
     catch { throw new ErroFilaLocal("Não foi possível calcular a próxima armada."); }
+    let inscricaoChamada: string | null = null;
     if (proximo.status === "NA_BRETE") atual.ponteiro = { competidor_id: proximo.competidor_atual_id, ordem_membro: proximo.ordem_membro_atual, numero_tentativa: proximo.numero_tentativa };
     else {
       atual.status = "CONCLUIDO"; atual.ponteiro = null;
       const seguinte = estado.fila.find((item) => item.status === "AGUARDANDO");
-      if (seguinte) { if (!seguinte.ponteiro) throw new ErroFilaLocal("A próxima equipe precisa de conferência."); seguinte.status = "NA_BRETE"; }
+      if (seguinte) { if (!seguinte.ponteiro) throw new ErroFilaLocal("A próxima equipe precisa de conferência."); seguinte.status = "NA_BRETE"; inscricaoChamada = seguinte.inscricao_id; }
     }
     conferirRetrato(estado);
-    await db.local_outbox.add({ client_mutation_id: julgamento.client_mutation_id, ...escopo, julgamento, estado: "PENDENTE", tentativas: 0, tentar_apos: 0, mensagem: null, conflito_detalhes: null, primeiro_envio_iniciado_em: null });
+    const prazo = Date.parse(julgamento.occurred_at) + 5000;
+    await db.local_outbox.add({ client_mutation_id: julgamento.client_mutation_id, ...escopo, julgamento, estado: "PENDENTE", tentativas: 0, tentar_apos: opcoes.permitirDesfazer ? prazo : 0, mensagem: null, conflito_detalhes: null, primeiro_envio_iniciado_em: null, ...(opcoes.permitirDesfazer ? { pode_desfazer_ate: prazo, inscricao_chamada: inscricaoChamada } : {}) });
     await db.estados.put({ ...registro, retrato: estado });
     return { julgamento, retrato: estado };
   });
@@ -111,6 +118,49 @@ export async function listarFilaLocal(db: BancoJurado, entrada: EscopoJurado): P
   const escopo = escopoSchema.parse(entrada);
   const itens = await db.local_outbox.where("[tenant_id+rodeio_id+cancha_id]").equals(chaveCancha(escopo)).toArray();
   return itens.sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
+}
+
+/** O julgamento permanece na fila junto com o desfazer; apenas o retrato derivado é revertido. */
+export async function desfazerArmadaLocal(db: BancoJurado, entrada: EscopoJurado, id: string): Promise<EstadoJurado> {
+  const escopo = escopoSchema.parse(entrada), alvo = uuidV7Schema.parse(id);
+  if (typeof navigator === "undefined" || !navigator.locks) throw new ErroFilaLocal("Este navegador não oferece proteção para desfazer com segurança.");
+  return navigator.locks.request(`gestaocampeira:outbox:${chaveCancha(escopo).join(":")}`, { ifAvailable: true }, async trava => {
+    if (!trava) throw new ErroFilaLocal("A sincronização está em andamento; não foi possível desfazer com segurança.");
+    return db.transaction("rw", db.estados, db.local_outbox, async () => {
+      const registro = await db.estados.get(chaveEstado(escopo));
+      const itens = (await db.local_outbox.where("[tenant_id+rodeio_id+cancha_id]").equals(chaveCancha(escopo)).toArray()).sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
+      const ultimo = itens.at(-1);
+      if (!registro || registro.precisa_reconciliar || !ultimo?.ordem || ultimo.client_mutation_id !== alvo || ultimo.usuario_id !== escopo.usuario_id || ultimo.estado !== "PENDENTE" || ultimo.cancelamento || ultimo.primeiro_envio_iniciado_em !== null) throw new ErroFilaLocal("A armada já foi enviada, alterada ou não é a última da fila.");
+      const julgamento = julgamentoSchema.parse(ultimo.julgamento);
+      if (julgamento.client_mutation_id !== ultimo.client_mutation_id) throw new ErroFilaLocal("A armada local está inconsistente; preserve a fila para conferência.");
+      const agora = Date.now(), ocorrido = Date.parse(julgamento.occurred_at);
+      if (ultimo.pode_desfazer_ate !== ocorrido + 5000 || agora < ocorrido || agora > ultimo.pode_desfazer_ate) throw new ErroFilaLocal("O prazo de cinco segundos para desfazer expirou.");
+      const estado = conferirRetrato(registro.retrato);
+      if (chaveEstado(estado) !== chaveEstado(escopo) || !estado.volta || estado.volta.id !== julgamento.volta_id) throw new ErroFilaLocal("A volta local mudou; confira a cancha.");
+      const equipe = estado.fila.find(item => item.inscricao_id === julgamento.inscricao_id);
+      const ultima = equipe?.armadas.at(-1);
+      if (!equipe || !ultima || ultima.competidor_id !== julgamento.competidor_id || ultima.numero_tentativa !== julgamento.numero_tentativa || ultima.resultado_binario !== julgamento.resultado_binario) throw new ErroFilaLocal("A sequência local mudou; confira a cancha.");
+      equipe.armadas.pop();
+      const engine = estado.volta.tipo_motor === "VACA_PARADA" ? new VacaParadaEngine(estado.volta.regras) : new TiroDeLacoEngine(estado.volta.regras);
+      let ponteiro: ReturnType<typeof resolveNextPointer>;
+      try { ponteiro = resolveNextPointer(engine.avaliarVolta(equipe.membros.map(m => m.competidor_id), equipe.armadas.map(a => ({ ...a, is_superseded: 0 })), estado.volta.numero).membros); }
+      catch { throw new ErroFilaLocal("Não foi possível recalcular a equipe."); }
+      if (ponteiro.status !== "NA_BRETE" || ponteiro.competidor_atual_id !== julgamento.competidor_id || ponteiro.numero_tentativa !== julgamento.numero_tentativa) throw new ErroFilaLocal("A tentativa não corresponde à última armada.");
+      if (equipe.status === "CONCLUIDO") {
+        if (ultimo.inscricao_chamada === undefined) throw new ErroFilaLocal("A chamada seguinte precisa de conferência.");
+        const naBrete = estado.fila.find(item => item.status === "NA_BRETE");
+        if ((naBrete?.inscricao_id ?? null) !== ultimo.inscricao_chamada) throw new ErroFilaLocal("A equipe seguinte foi alterada.");
+        if (naBrete) naBrete.status = "AGUARDANDO";
+        equipe.status = "NA_BRETE";
+      } else if (equipe.status !== "NA_BRETE" || ultimo.inscricao_chamada !== null) throw new ErroFilaLocal("A equipe local foi alterada.");
+      equipe.ponteiro = { competidor_id: ponteiro.competidor_atual_id, ordem_membro: ponteiro.ordem_membro_atual, numero_tentativa: ponteiro.numero_tentativa };
+      conferirRetrato(estado);
+      const cancelamento = { client_mutation_id: v7(), ocorrido_no_dispositivo_em: new Date(agora).toISOString() };
+      await db.local_outbox.update(ultimo.ordem, { cancelamento, tentar_apos: 0 });
+      await db.estados.put({ ...registro, retrato: estado });
+      return estado;
+    });
+  });
 }
 
 export type EnviarArmada = (item: Readonly<ItemOutbox>) => Promise<{ status: number; corpo: unknown }>;
@@ -128,6 +178,11 @@ export async function drenarFilaLocal(db: BancoJurado, entrada: EscopoJurado, en
       if (item.estado === "CONFLITO") return { estado: "CONFLITO", enviados };
       if (item.estado !== "PENDENTE") return { estado: "BLOQUEADA", enviados };
       if (!item.ordem || item.client_mutation_id !== item.julgamento.client_mutation_id || !julgamentoSchema.safeParse(item.julgamento).success) throw new ErroFilaLocal("A fila local contém uma armada inválida; preserve os dados para conferência.");
+      if (item.cancelamento) {
+        const cancelamento = cancelamentoSchema.safeParse(item.cancelamento);
+        const intervalo = cancelamento.success ? Date.parse(cancelamento.data.ocorrido_no_dispositivo_em) - Date.parse(item.julgamento.occurred_at) : -1;
+        if (!cancelamento.success || cancelamento.data.client_mutation_id === item.client_mutation_id || intervalo < 0 || intervalo > 5000 || item.pode_desfazer_ate !== Date.parse(item.julgamento.occurred_at) + 5000) throw new ErroFilaLocal("O desfazer local é inválido; preserve a fila para conferência.");
+      }
       if (item.tentar_apos > Date.now()) return { estado: "AGUARDAR", enviados };
       // Antes de qualquer requisição, registre a possibilidade de o Hub ter recebido a armada.
       // Registros antigos sem o campo permanecem com histórico de envio desconhecido.
@@ -145,7 +200,7 @@ export async function drenarFilaLocal(db: BancoJurado, entrada: EscopoJurado, en
       try { resposta = await enviar(item); } catch { /* preserva a armada para reenvio */ }
       if (resposta?.status === 401 || resposta?.status === 403) return { estado: "AUTENTICACAO", enviados };
       if (resposta?.status === 201) {
-        const dados = respostaSchema.safeParse(resposta.corpo);
+        const dados = item.cancelamento ? respostaCanceladaSchema.safeParse(resposta.corpo) : respostaSchema.safeParse(resposta.corpo);
         if (dados.success) {
           const ordem = item.ordem;
           await db.transaction("rw", db.estados, db.local_outbox, async () => {

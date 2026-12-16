@@ -133,9 +133,10 @@ function ConsultaJurado() {
     try {
       const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
       const resultado = await drenarFilaLocal(banco, escopo, async item => {
-        const resposta = await fetch(`${hub}/api/v1/canchas/${encodeURIComponent(canchaId)}/julgamentos`, {
+        const caminho = item.cancelamento ? "julgamentos-desfeitos-offline" : "julgamentos";
+        const resposta = await fetch(`${hub}/api/v1/canchas/${encodeURIComponent(canchaId)}/${caminho}`, {
           method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${credencial}` },
-          body: JSON.stringify(item.julgamento), credentials: "omit", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
+          body: JSON.stringify(item.cancelamento ? { julgamento: item.julgamento, cancelamento: item.cancelamento } : item.julgamento), credentials: "omit", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
         });
         const corpo: unknown = await resposta.json().catch(() => null);
         return { status: resposta.status, corpo };

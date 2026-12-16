@@ -1,0 +1,91 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { asc, eq, inArray } from "drizzle-orm";
+import { audit_logs, inscricoes, julgamentos, local_event_store, modalidades, openDatabase, ordem_chamada, rodeios, usuarios } from "@gestao-campeira/db";
+import { v7 } from "uuid";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { criarApi } from "../src/app.js";
+
+it("registra e desfaz armada offline atomicamente, com replay idempotente e conflito preservado", async () => {
+  const pasta = await mkdtemp(join(tmpdir(), "camp-desfazer-offline-"));
+  const databaseUrl = pathToFileURL(join(pasta, "hub.db")).href;
+  const rodeioId = "018f7f11-0000-7000-8000-000000000002", canchaId = "018f7f11-0000-7000-8000-000000000004";
+  let api: Awaited<ReturnType<typeof criarApi>> | undefined;
+  try {
+    for (const tarefa of ["migrate", "seed"]) execFileSync(process.execPath, ["--import", "tsx", `src/${tarefa}.ts`], { cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)), env: { ...process.env, NODE_ENV: "test", DATABASE_URL: databaseUrl } });
+    const { client, db } = await openDatabase({ url: databaseUrl });
+    let modalidadeId: string, tenantId: string, juizId: string, diretorId: string;
+    try {
+      const [modalidade] = await db.select().from(modalidades).where(eq(modalidades.nome, "Laço Dupla"));
+      const [juiz] = await db.select().from(usuarios).where(eq(usuarios.role, "JUIZ"));
+      const [diretor] = await db.select().from(usuarios).where(eq(usuarios.role, "DIRETOR_CAMPEIRO"));
+      if (!modalidade || !juiz || !diretor) throw new Error("Fixtures ausentes.");
+      modalidadeId = modalidade.id; tenantId = modalidade.tenant_id; juizId = juiz.id; diretorId = diretor.id;
+      const candidatas = await db.select().from(inscricoes).where(eq(inscricoes.modalidade_id, modalidadeId)).orderBy(asc(inscricoes.id)).limit(2);
+      await db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(inArray(inscricoes.id, candidatas.map(i => i.id)));
+      const regras = z.record(z.string(), z.unknown()).parse(JSON.parse(modalidade.config_regras_json));
+      await db.update(modalidades).set({ intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify({ ...regras, armadas_por_volta: 2, armadas_por_integrante: [1, 1] }) }).where(eq(modalidades.id, modalidadeId));
+      await db.update(rodeios).set({ status: "EM_ANDAMENTO" }).where(eq(rodeios.id, rodeioId));
+    } finally { client.close(); }
+    api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-para-teste-offline-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
+    const juizToken = api.jwt.sign({ sub: juizId, tenant_id: tenantId, rodeio_id: rodeioId });
+    const diretorToken = api.jwt.sign({ sub: diretorId, tenant_id: tenantId, rodeio_id: rodeioId });
+    const post = (url: string, token: string, payload: object) => api!.inject({ method: "POST", url: `/api/v1/${url}`, headers: { authorization: `Bearer ${token}` }, payload });
+    const sorteio = await post(`modalidades/${modalidadeId}/voltas/gerar-ordem`, diretorToken, { client_mutation_id: v7(), cancha_id: canchaId, device_id: "teste" });
+    expect(sorteio.statusCode).toBe(201);
+    const { volta_id } = z.object({ volta_id: z.string() }).parse(sorteio.json());
+    const chamada = await post(`canchas/${canchaId}/chamar-proximo`, diretorToken, { client_mutation_id: v7(), device_id: "teste" });
+    expect(chamada.statusCode).toBe(200);
+    const { inscricao_id } = z.object({ inscricao_id: z.string() }).parse(chamada.json());
+    const { client: consulta, db: banco } = await openDatabase({ url: databaseUrl });
+    try {
+      const [fila] = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, inscricao_id));
+      if (!fila?.competidor_atual_id) throw new Error("Brete ausente.");
+      const instante = new Date();
+      const julgamento = { client_mutation_id: v7(), volta_id, inscricao_id, competidor_id: fila.competidor_atual_id, numero_tentativa: 1, resultado_binario: "POSITIVA", device_id: "tablet", occurred_at: instante.toISOString() };
+      const cancelamento = { client_mutation_id: v7(), ocorrido_no_dispositivo_em: new Date(instante.getTime() + 1000).toISOString() };
+      const url = `canchas/${canchaId}/julgamentos-desfeitos-offline`;
+      const corpo = { julgamento, cancelamento };
+      expect((await post(url, diretorToken, corpo)).statusCode).toBe(403);
+      expect((await post(url, juizToken, { julgamento, cancelamento: { ...cancelamento, client_mutation_id: julgamento.client_mutation_id } })).statusCode).toBe(422);
+      expect((await post(url, juizToken, { julgamento, cancelamento: { ...cancelamento, ocorrido_no_dispositivo_em: new Date(instante.getTime() + 5001).toISOString() } })).statusCode).toBe(422);
+      const primeiro = await post(url, juizToken, corpo);
+      expect(primeiro.statusCode, primeiro.body).toBe(201);
+      const dados = primeiro.json();
+      expect(dados).toMatchObject({ conflito: false, desfeito: true, julgamento_id: expect.any(String) });
+      expect((await post(url, juizToken, corpo)).json()).toEqual(dados);
+      expect((await post(url, juizToken, { ...corpo, cancelamento: { ...cancelamento, ocorrido_no_dispositivo_em: new Date(instante.getTime() + 2000).toISOString() } })).statusCode).toBe(409);
+      const placar = await api!.inject({ method: "GET", url: `/api/v1/canchas/${canchaId}/placar`, headers: { authorization: `Bearer ${juizToken}` } });
+      expect(placar.statusCode).toBe(200);
+      expect(placar.json()).toMatchObject({ publicados: [], pendentes: [] });
+      const [julgamentoSalvo] = await banco.select().from(julgamentos).where(eq(julgamentos.id, dados.julgamento_id));
+      expect(julgamentoSalvo).toMatchObject({ is_superseded: 1, client_mutation_id: julgamento.client_mutation_id });
+      const [filaDepois] = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, inscricao_id));
+      expect(filaDepois).toMatchObject({ status: "NA_BRETE", competidor_atual_id: fila.competidor_atual_id, ordem_membro_atual: fila.ordem_membro_atual });
+      const eventos = await banco.select().from(local_event_store).where(inArray(local_event_store.client_mutation_id, [julgamento.client_mutation_id, cancelamento.client_mutation_id])).orderBy(asc(local_event_store.seq));
+      expect(eventos.map(e => e.event_type)).toEqual(["JULGAMENTO_OFFLINE_DESFEITO"]);
+      expect(JSON.parse(eventos[0]!.payload_json)).toMatchObject({ desfeito: true, desfazer: { client_mutation_id: cancelamento.client_mutation_id } });
+      const [auditoria] = await banco.select().from(audit_logs).where(eq(audit_logs.registro_id, dados.julgamento_id));
+      expect(auditoria?.valor_novo_json).toContain(cancelamento.ocorrido_no_dispositivo_em);
+      const julgamentoAtivo = { ...julgamento, client_mutation_id: v7() };
+      expect((await post(`canchas/${canchaId}/julgamentos`, juizToken, julgamentoAtivo)).statusCode).toBe(201);
+      const conflito = await post(url, juizToken, { julgamento: { ...julgamento, client_mutation_id: v7() }, cancelamento: { ...cancelamento, client_mutation_id: v7() } });
+      expect(conflito.statusCode, conflito.body).toBe(201);
+      expect(conflito.json()).toMatchObject({ conflito: true, desfeito: false });
+      const [antesDaUltima] = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, inscricao_id));
+      if (!antesDaUltima?.competidor_atual_id) throw new Error("Segundo integrante ausente.");
+      const momentoFinal = new Date();
+      const ultima = await post(url, juizToken, { julgamento: { ...julgamento, client_mutation_id: v7(), competidor_id: antesDaUltima.competidor_atual_id, occurred_at: momentoFinal.toISOString() }, cancelamento: { client_mutation_id: v7(), ocorrido_no_dispositivo_em: new Date(momentoFinal.getTime() + 1000).toISOString() } });
+      expect(ultima.statusCode, ultima.body).toBe(201);
+      expect(ultima.json()).toMatchObject({ conflito: false, desfeito: true, proxima_inscricao_id: null });
+      const filaReposta = await banco.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta_id)).orderBy(asc(ordem_chamada.posicao));
+      expect(filaReposta).toHaveLength(2);
+      expect(filaReposta[0]).toMatchObject({ status: "NA_BRETE", competidor_atual_id: antesDaUltima.competidor_atual_id });
+      expect(filaReposta[1]).toMatchObject({ status: "AGUARDANDO" });
+    } finally { consulta.close(); }
+  } finally { await api?.close(); await rm(pasta, { recursive: true, force: true }); }
+});

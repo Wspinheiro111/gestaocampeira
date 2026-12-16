@@ -12,7 +12,8 @@ type EstadoGuardado = { chave: string; tenant_id: string; rodeio_id: string; can
 type Configuracao = { chave: string; valor: string };
 export type ItemOutbox = { ordem?: number; client_mutation_id: string; tenant_id: string; rodeio_id: string; cancha_id: string; usuario_id: string;
   julgamento: Julgamento; estado: "PENDENTE" | "BLOQUEADO" | "CONFLITO"; tentativas: number; tentar_apos: number; mensagem: string | null;
-  conflito_detalhes: { julgamento_id: string; julgamento_ativo_id: string } | null };
+  conflito_detalhes: { julgamento_id: string; julgamento_ativo_id: string } | null;
+  primeiro_envio_iniciado_em?: string | null };
 const respostaSchema = z.strictObject({ julgamento_id: uuidV7Schema, conflito: z.boolean(), julgamento_ativo_id: uuidV7Schema, proxima_inscricao_id: uuidV7Schema.nullable() })
   .refine((r) => r.conflito ? r.julgamento_id !== r.julgamento_ativo_id && r.proxima_inscricao_id === null : r.julgamento_id === r.julgamento_ativo_id);
 const escopoSchema = estadoJuradoSchema.pick({ tenant_id: true, rodeio_id: true, cancha_id: true, usuario_id: true });
@@ -100,7 +101,7 @@ export async function registrarArmadaLocal(db: BancoJurado, entrada: EscopoJurad
       if (seguinte) { if (!seguinte.ponteiro) throw new ErroFilaLocal("A próxima equipe precisa de conferência."); seguinte.status = "NA_BRETE"; }
     }
     conferirRetrato(estado);
-    await db.local_outbox.add({ client_mutation_id: julgamento.client_mutation_id, ...escopo, julgamento, estado: "PENDENTE", tentativas: 0, tentar_apos: 0, mensagem: null, conflito_detalhes: null });
+    await db.local_outbox.add({ client_mutation_id: julgamento.client_mutation_id, ...escopo, julgamento, estado: "PENDENTE", tentativas: 0, tentar_apos: 0, mensagem: null, conflito_detalhes: null, primeiro_envio_iniciado_em: null });
     await db.estados.put({ ...registro, retrato: estado });
     return { julgamento, retrato: estado };
   });
@@ -128,6 +129,18 @@ export async function drenarFilaLocal(db: BancoJurado, entrada: EscopoJurado, en
       if (item.estado !== "PENDENTE") return { estado: "BLOQUEADA", enviados };
       if (!item.ordem || item.client_mutation_id !== item.julgamento.client_mutation_id || !julgamentoSchema.safeParse(item.julgamento).success) throw new ErroFilaLocal("A fila local contém uma armada inválida; preserve os dados para conferência.");
       if (item.tentar_apos > Date.now()) return { estado: "AGUARDAR", enviados };
+      // Antes de qualquer requisição, registre a possibilidade de o Hub ter recebido a armada.
+      // Registros antigos sem o campo permanecem com histórico de envio desconhecido.
+      if (item.primeiro_envio_iniciado_em === null) {
+        const instante = new Date().toISOString();
+        const ordemAtual = item.ordem;
+        await db.transaction("rw", db.local_outbox, async () => {
+          const atual = await db.local_outbox.get(ordemAtual);
+          if (!atual || atual.client_mutation_id !== item.client_mutation_id || atual.estado !== "PENDENTE" || atual.primeiro_envio_iniciado_em !== null) throw new ErroFilaLocal("A fila local mudou antes do envio.");
+          await db.local_outbox.update(ordemAtual, { primeiro_envio_iniciado_em: instante });
+        });
+        item.primeiro_envio_iniciado_em = instante;
+      }
       let resposta: { status: number; corpo: unknown } | undefined;
       try { resposta = await enviar(item); } catch { /* preserva a armada para reenvio */ }
       if (resposta?.status === 401 || resposta?.status === 403) return { estado: "AUTENTICACAO", enviados };

@@ -98,3 +98,23 @@ it("serializa lançamentos simultâneos e não remove armada diante de resposta 
   expect(await drenarFilaLocal(db, escopo, async () => respostaIncoerente)).toEqual({ estado: "AGUARDAR", enviados: 0 });
   expect((await listarFilaLocal(db, escopo)).map((item) => item.client_mutation_id)).toEqual(antes.map((item) => item.client_mutation_id));
 });
+
+it("registra o início do envio antes da rede e preserva a incerteza após falha", async () => {
+  const { db, estado, escopo } = preparar();
+  await guardarRetrato(db, estado);
+  const criado = await registrarArmadaLocal(db, escopo, "POSITIVA");
+  expect((await listarFilaLocal(db, escopo))[0]?.primeiro_envio_iniciado_em).toBeNull();
+  let observado: { salvo: string | null | undefined; enviado: string | null | undefined; id: string } | undefined;
+  const resultado = await drenarFilaLocal(db, escopo, async item => {
+    const salvo = (await listarFilaLocal(db, escopo))[0];
+    observado = { salvo: salvo?.primeiro_envio_iniciado_em, enviado: item.primeiro_envio_iniciado_em, id: item.client_mutation_id };
+    throw new Error("resposta perdida após envio");
+  });
+  expect(resultado.estado).toBe("AGUARDAR");
+  expect(observado?.salvo).toBeTruthy();
+  expect(observado?.enviado).toBe(observado?.salvo);
+  expect(observado?.id).toBe(criado.julgamento.client_mutation_id);
+  const antes = (await listarFilaLocal(db, escopo))[0];
+  db.close(); await db.open();
+  expect((await listarFilaLocal(db, escopo))[0]?.primeiro_envio_iniciado_em).toBe(antes?.primeiro_envio_iniciado_em);
+});

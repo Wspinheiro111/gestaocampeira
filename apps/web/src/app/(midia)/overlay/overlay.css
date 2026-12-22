@@ -1,0 +1,24 @@
+/* 1rem = 10px em 1920x1080. Fundo transparente para o OBS; com ?chroma=green, verde puro e nenhuma outra cor próxima dele. */
+html { font-size:min(calc(100vw / 192), calc(100vh / 108)); }
+html, body { background:transparent; }
+main.faixa { --painel:#143421; --painel-forte:#0d2417; --positiva:#1f9d57; --negativa:#c0392b; --ouro-claro:#e7c766; position:fixed; top:0; left:0; right:0; bottom:0; max-width:none; padding:0; overflow:hidden; color:#fffaf0; font-size:2.4rem; line-height:1.2; }
+/* O recorte por cor apagaria os verdes da marca: aqui o painel fica escuro e a armada positiva, azul. */
+main.faixa-verde { --painel:#2a1d12; --painel-forte:#1a1209; --positiva:#1f5fae; background:#00ff00; }
+main.faixa-ensaio { background:#5b6470; }main.faixa-verde.faixa-ensaio { background:#00ff00; }
+.faixa p, .faixa ol { margin:0; padding:0; }.faixa ol { list-style:none; }
+.faixa-recado { position:absolute; top:5.4rem; left:9.6rem; max-width:110rem; padding:1.4rem 2rem; background:#1a1409; font-size:2.6rem; }
+.faixa-patrocinio { position:absolute; top:5.4rem; right:9.6rem; }.faixa-patrocinio .patrocinador { height:12rem; min-width:26rem; max-width:44rem; padding:1rem 2rem; display:flex; align-items:center; justify-content:center; background:#fffaf0; color:#1a1409; border-radius:.8rem; text-align:center; }.faixa-patrocinio img { max-width:40rem; max-height:10rem; object-fit:contain; }.patrocinador-nome { font-size:3rem; }
+.faixa-area { position:absolute; left:9.6rem; right:9.6rem; bottom:5.4rem; }
+.faixa-janela { height:9rem; overflow:hidden; display:flex; align-items:flex-end; }
+.faixa .faixa-armada { display:flex; align-items:center; gap:2.4rem; height:9rem; padding:0 3rem; border-radius:.8rem .8rem 0 0; background:var(--painel-forte); animation:faixa-subir 4s cubic-bezier(.2,.8,.2,1) both; will-change:transform; }.faixa-armada strong { font-size:5rem; }.faixa-armada span { font-size:3.6rem; font-weight:700; }
+.faixa-armada-positiva { background:var(--positiva); }.faixa-armada-negativa, .faixa-armada-falta, .faixa-armada-wo { background:var(--negativa); }.faixa-armada-revisada { background:var(--ouro-claro); color:#1a1409; animation:none; }
+@keyframes faixa-subir { 0% { transform:translateY(100%); } 7%, 92% { transform:none; } 100% { transform:translateY(100%); } }
+.faixa-base { min-height:15rem; display:flex; background:var(--painel); border-radius:0 .8rem .8rem .8rem; border-bottom:.5rem solid var(--ouro-claro); overflow:hidden; }
+.faixa-prova { flex:none; width:36rem; padding:1.6rem 2.2rem; background:var(--painel-forte); display:flex; flex-direction:column; justify-content:center; gap:.3rem; }.faixa-prova strong { font-size:3rem; line-height:1.1; color:var(--ouro-claro); }.faixa-prova span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:2.2rem; }
+.faixa-equipe { flex:1; min-width:0; padding:1.4rem 2.6rem; display:flex; flex-direction:column; justify-content:center; gap:.8rem; }.faixa-equipe p { font-size:2.2rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.faixa-equipe b { color:var(--ouro-claro); }
+.faixa-integrantes { display:flex; gap:1.2rem 3rem; }.faixa-integrantes li { flex:1 1 0; min-width:0; padding-bottom:.6rem; border-bottom:.4rem solid transparent; }.faixa-integrantes li[aria-current] { border-color:var(--ouro-claro); }
+.faixa-integrantes li > span:first-child { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:3.2rem; font-weight:800; }.faixa-integrantes .marcas { display:flex; flex-wrap:wrap; gap:.6rem; margin-top:.6rem; }
+.faixa-integrantes-muitos { flex-wrap:wrap; gap:.6rem 2rem; }.faixa-integrantes-muitos li { flex:0 0 calc(20% - 1.6rem); padding-bottom:.3rem; }.faixa-integrantes-muitos li > span:first-child { font-size:2.2rem; }.faixa-integrantes-muitos .marca { width:2.4rem; height:2.4rem; font-size:1.7rem; }
+.marca { width:3.4rem; height:3.4rem; display:flex; align-items:center; justify-content:center; border:.25rem solid #9aa79f; border-radius:.5rem; font-style:normal; font-weight:900; font-size:2.4rem; line-height:1; color:#fff; }.marca-positiva { background:var(--positiva); border-color:var(--positiva); }.marca-negativa { background:var(--negativa); border-color:var(--negativa); }
+.faixa-campeas { font-size:4.6rem; line-height:1.1; }.faixa-campeas-muitas { font-size:3.2rem; }
+.faixa-placar { flex:none; width:22rem; background:var(--painel-forte); display:flex; flex-direction:column; align-items:center; justify-content:center; }.faixa-placar strong { font-size:7.6rem; line-height:1; color:var(--ouro-claro); }.faixa-placar small { font-size:4rem; }.faixa-placar span { font-size:2.2rem; }

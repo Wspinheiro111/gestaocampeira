@@ -24,7 +24,7 @@ export async function buscarMidia(endereco: string, sinal: AbortSignal): Promise
  */
 export function acompanharMidia<T>({ ler, aoMudar, intervaloMs = 5000, validadeMs = 15_000, limiteMs = 5000 }: Opcoes<T>) {
   let situacao: SituacaoMidia<T> = { retrato: null, estado: "ABRINDO", recebidoEm: null };
-  let encerrado = false, repetir = false, falhas = 0;
+  let encerrado = false, pausado = false, repetir = false, falhas = 0;
   let emCurso: Promise<void> | null = null;
   let proxima: ReturnType<typeof setTimeout> | undefined, validade: ReturnType<typeof setTimeout> | undefined;
   let cancelar: AbortController | null = null;
@@ -53,16 +53,17 @@ export function acompanharMidia<T>({ ler, aoMudar, intervaloMs = 5000, validadeM
   /** Avisos seguidos viram no máximo uma consulta em curso e outra logo depois. */
   function atualizar(): Promise<void> {
     if (encerrado) return Promise.resolve();
+    pausado = false;
     if (emCurso) { repetir = true; return emCurso; }
     clearTimeout(proxima);
     emCurso = consultar().finally(() => {
       emCurso = null;
-      if (!encerrado) proxima = setTimeout(() => { void atualizar(); }, falhas ? Math.min(intervaloMs, 1000 * falhas) : intervaloMs);
+      if (!encerrado && !pausado) proxima = setTimeout(() => { void atualizar(); }, falhas ? Math.min(intervaloMs, 1000 * falhas) : intervaloMs);
     });
     return emCurso;
   }
   function encerrar(): void { encerrado = true; clearTimeout(proxima); clearTimeout(validade); cancelar?.abort(); }
   /** Sem consultas enquanto ninguém vê a página: poupa a franquia do celular. */
-  function pausar(): void { clearTimeout(proxima); }
+  function pausar(): void { pausado = true; clearTimeout(proxima); }
   return { atualizar, pausar, encerrar };
 }

@@ -90,3 +90,5 @@ jobs:
         run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
       - name: Validar telão e transmissão com Hub real
         run: pnpm --filter @gestao-campeira/web test:e2e:midia
+      - name: Validar página pública do rodeio com nuvem e Hub reais
+        run: pnpm --filter @gestao-campeira/web test:e2e:portal

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { EquipeMidia, PatrocinadorMidia, RetratoOverlay } from "@gestao-campeira/contracts";
 import { armadaNova, enderecoImagem, marcasDoIntegrante, sequenciaPatrocinadores } from "../../lib/telas-midia";
 import type { Marca } from "../../lib/telas-midia";
-import { usarDestaque, usarVez } from "./usar-midia";
+import { usarDestaque, usarVez } from "./usar-relogio";
 
 const SIMBOLOS: Record<Marca, { sinal: string; texto: string }> = { POSITIVA: { sinal: "✓", texto: "positiva" }, NEGATIVA: { sinal: "✕", texto: "negativa" }, PENDENTE: { sinal: "", texto: "a laçar" } };
 

@@ -272,6 +272,10 @@ export const consentimentoLgpdSchema = z.object({ responsavel_legal_nome: nomeSc
 export const generoSchema = z.enum(["M", "F"]);
 export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), genero: generoSchema.optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
 export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), termo_aceite_versao: z.string().trim().min(1) }).strict();
+/** CTG, piquete ou outra entidade do diretório nacional. Não é dado pessoal. */
+export const entidadeOpcaoSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), cidade_uf: z.string() });
+export type EntidadeOpcao = z.infer<typeof entidadeOpcaoSchema>;
+export const buscaEntidadesSchema = z.strictObject({ entidades: z.array(entidadeOpcaoSchema).max(10) });
 /** Texto provisório, derivado da SPEC 9.6; precisa de validação jurídica da organização. Mudou o texto, muda a versão. */
 export const TERMO_INSCRICAO = {
   versao: "1",
@@ -393,7 +397,7 @@ export const competidorBalcaoSchema = z.strictObject({
 export const balcaoSchema = z.strictObject({
   rodeio: z.strictObject({ nome: z.string(), slug: z.string(), status: z.string(), data_inicio: dateCivilSchema }), operador: z.string(),
   turno: z.strictObject({ sessao_id: uuidV7Schema, aberto_em: utcTimestampSchema, saldo_inicial_centavos: centavosSchema }).nullable(), impressora: z.boolean(),
-  entidades: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), cidade_uf: z.string() })),
+  entidades: z.array(entidadeOpcaoSchema),
 });
 export type Balcao = z.infer<typeof balcaoSchema>;
 /** Turno de caixa e a conferência da gaveta. Só o dinheiro em espécie entra no esperado. */

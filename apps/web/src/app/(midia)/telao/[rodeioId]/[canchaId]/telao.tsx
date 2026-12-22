@@ -5,7 +5,8 @@ import { AVISO_PARCIAL, retratoTelaoSchema } from "@gestao-campeira/contracts";
 import type { RetratoTelao } from "@gestao-campeira/contracts";
 import { nomeForca, paginar, RESULTADOS, rotuloVolta, situacaoLinha } from "../../../../../lib/telas-midia";
 import { Integrantes, Marcas, RodizioPatrocinadores, usarArmadaNova } from "../../../pecas";
-import { usarMidia, usarVez } from "../../../usar-midia";
+import { usarMidia } from "../../../usar-midia";
+import { usarVez } from "../../../usar-relogio";
 import type { Endereco } from "../../../usar-midia";
 
 const LINHAS_POR_PAGINA = 8, SEGUNDOS_POR_PAGINA = 10, DESTAQUE_MS = 4000;

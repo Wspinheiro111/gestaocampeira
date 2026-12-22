@@ -60,6 +60,7 @@ import { registrarRecompraPublica } from "./prefila/recompra.js";
 import { criarErp, erpSchema } from "./adapters/erp.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
+import { registrarBuscaEntidades } from "./inscricoes/entidades.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
 import { registrarConsultaBalcao } from "./inscricoes/consulta-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
@@ -233,6 +234,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarPatrocinadores(api, db);
       registrarEquipe(api, db, configuracao.jwtSecret);
       registrarCheckout(api, db, pagamentos);
+      registrarBuscaEntidades(api, db);
       registrarWebhooks(api, db, pagamentos);
       registrarFechamentoNuvem(api, db, erp);
       registrarPreFilaPublica(api, db);

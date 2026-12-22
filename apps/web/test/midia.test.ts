@@ -50,6 +50,20 @@ it("espera o rodeio existir quando a tela é aberta antes dele", async () => {
   controle.encerrar();
 });
 
+it("com a aba escondida para de consultar, mesmo com uma consulta em curso, e volta ao ser vista", async () => {
+  let leituras = 0, responder: () => void = () => undefined;
+  const controle = acompanharMidia({ ler: () => { leituras++; return new Promise<number>((resolver) => { responder = () => resolver(leituras); }); }, aoMudar: () => undefined });
+  const primeira = controle.atualizar();
+  controle.pausar(); responder(); await primeira;
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(leituras).toBe(1);
+  const segunda = controle.atualizar(); responder(); await segunda;
+  expect(leituras).toBe(2);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(leituras).toBe(3);
+  controle.encerrar();
+});
+
 it("reveza patrocinadores pelo peso sem repetir o mesmo em seguida", () => {
   const empresa = (nome: string, peso: number): PatrocinadorMidia => ({ id: v7(), nome, cota: "OURO", logo: null, banner: null, peso });
   const [a, b, c] = [empresa("A", 3), empresa("B", 2), empresa("C", 1)];

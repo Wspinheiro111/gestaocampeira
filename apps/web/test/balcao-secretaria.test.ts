@@ -4,11 +4,12 @@ import { v7 } from "uuid";
 import { consultaBalcaoSchema, inscricaoBalcaoSchema, membrosParaRodeioSchema, modalidadeRodeioSchema, previaBalcaoSchema, recompraBalcaoSchema } from "@gestao-campeira/contracts";
 import type { ModalidadeRodeio, PreviaBalcao } from "@gestao-campeira/contracts";
 import { calcularPagamento, centavosDe, cpfFormatado, enviarAoHub, exigenciasDe, integranteVazio, lerDataDigitada, montarEquipe, mostrarData, pendenciasDoRecebimento, situacaoPorteira } from "../src/lib/balcao-secretaria";
-import type { Categoria, Integrante } from "../src/lib/balcao-secretaria";
+import type { Integrante } from "../src/lib/balcao-secretaria";
 import { consultaDo, montarPedido, rascunhoEmUso, rascunhoVazio, trocarIntegrante, trocarModalidade, trocarParceria } from "../src/lib/rascunho-balcao";
 import type { Rascunho } from "../src/lib/rascunho-balcao";
 
 const [ANA, BENTO, CAIO, RESPONSAVEL] = ["52998224725", "11144477735", "39053344705", "15350946056"] as const;
+type Categoria = ModalidadeRodeio["categorias"][number];
 const DATA_INICIO = "2026-12-19", rodeio = v7();
 const categoria = (dados: Partial<Categoria> = {}): Categoria => ({ id: v7(), nome: "Livre", idade_min: null, idade_max: null, genero: null, exige_responsavel_menor: 0, distancia_raia_metros: null, valor_override_centavos: null, ...dados });
 function modalidade(tamanho_equipe: number, categorias: Categoria[] = []): ModalidadeRodeio {

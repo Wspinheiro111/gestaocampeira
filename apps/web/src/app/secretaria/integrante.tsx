@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { TERMO_RESPONSAVEL, cpfSchema } from "@gestao-campeira/contracts";
 import type { Balcao } from "@gestao-campeira/contracts";
-import { cpfFormatado, dataBrasileira, exigenciasDe, integranteVazio, lerDataDigitada, mostrarData, somenteDigitos } from "../../lib/balcao-secretaria";
-import type { Categoria, Integrante, Parceria, Responsavel } from "../../lib/balcao-secretaria";
+import { cpfFormatado, dataBrasileira, exigenciasDe, integranteVazio, lerDataDigitada, mostrarData } from "../../lib/balcao-secretaria";
+import type { Categoria, Integrante, Parceria } from "../../lib/balcao-secretaria";
+import { BlocoResponsavel } from "../bloco-responsavel";
 import { BuscaPessoa } from "./busca-pessoa";
 
 type Pessoa = { cpf: string; nome: string };
@@ -22,18 +22,6 @@ export function CavaloCompartilhado({ pessoa, colegas, parceria, aoMudar }: { pe
     <BuscaPessoa rotulo="Compartilha cavalo com" dica="CPF ou nome de quem já está inscrito nesta modalidade." focar aoEscolher={escolher} />
     <button type="button" className="link" onClick={() => { desistiu.current = true; setAberto(false); }}>Não compartilha</button>
   </div>;
-}
-
-function BlocoResponsavel({ prefixo, responsavel, aoMudar }: { prefixo: string; responsavel: Responsavel; aoMudar: (novo: Responsavel) => void }) {
-  const mudar = (parte: Partial<Responsavel>) => aoMudar({ ...responsavel, ...parte });
-  return <fieldset className="responsavel"><legend>Responsável legal (LGPD)</legend>
-    <label>Nome do responsável<input data-exigido={!responsavel.nome.trim() || undefined} value={responsavel.nome} maxLength={200} autoComplete="off" onChange={(evento) => mudar({ nome: evento.target.value })} /></label>
-    <label>CPF do responsável<input data-exigido={!cpfSchema.safeParse(responsavel.cpf).success || undefined} value={cpfFormatado(responsavel.cpf)} inputMode="numeric" autoComplete="off" onChange={(evento) => mudar({ cpf: somenteDigitos(evento.target.value).slice(0, 11) })} /></label>
-    <label>Telefone (opcional)<input value={responsavel.telefone} maxLength={30} inputMode="tel" autoComplete="off" onChange={(evento) => mudar({ telefone: evento.target.value })} /></label>
-    <p id={`${prefixo}-termo`} className="termo">“{TERMO_RESPONSAVEL.texto}”</p>
-    <label className="marcar"><input type="checkbox" data-exigido={!responsavel.aceite_em || undefined} aria-describedby={`${prefixo}-termo`} checked={responsavel.aceite_em !== null} onChange={(evento) => mudar({ aceite_em: evento.target.checked ? new Date().toISOString() : null })} />O responsável leu e autorizou agora</label>
-    <label className="marcar"><input type="checkbox" checked={responsavel.mascarar} onChange={(evento) => mudar({ mascarar: evento.target.checked })} />Em público, mostrar só o primeiro nome e as iniciais</label>
-  </fieldset>;
 }
 
 type Propriedades = {
@@ -65,7 +53,7 @@ export function CampoIntegrante({ indice, total, integrante, categoria, dataInic
       <label>Cavalo (opcional)<input value={integrante.cavalo} maxLength={200} autoComplete="off" onChange={(evento) => mudar({ cavalo: evento.target.value })} /></label>
     </div>
     {perguntaIdade && <label className="marcar"><input type="checkbox" checked={integrante.menor} onChange={(evento) => mudar({ menor: evento.target.checked })} />É menor de 18 anos</label>}
-    {exige.responsavel && <BlocoResponsavel prefixo={`responsavel-${indice}`} responsavel={integrante.responsavel} aoMudar={(responsavel) => mudar({ responsavel })} />}
+    {exige.responsavel && <BlocoResponsavel prefixo={`responsavel-${indice}`} aceite="O responsável leu e autorizou agora" responsavel={integrante.responsavel} aoMudar={(responsavel) => mudar({ responsavel })} />}
     <CavaloCompartilhado pessoa={integrante} colegas={colegas} parceria={parceria} aoMudar={aoParceria} />
   </fieldset>;
 }

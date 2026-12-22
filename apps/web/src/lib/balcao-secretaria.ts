@@ -5,7 +5,7 @@ import type { DecisaoCadastro, MetodoBalcao, ModalidadeRodeio, PreviaBalcao, com
 import { ErroHttp, requisitar } from "./api";
 
 export type Competidor = z.infer<typeof competidorBalcaoSchema>;
-export type Categoria = ModalidadeRodeio["categorias"][number];
+export type Categoria = Pick<ModalidadeRodeio["categorias"][number], "id" | "nome" | "idade_min" | "idade_max" | "genero" | "exige_responsavel_menor">;
 type Membro = z.infer<typeof membroInscricaoSchema>;
 export type Responsavel = { nome: string; cpf: string; telefone: string; mascarar: boolean; aceite_em: string | null };
 /** O que está digitado para um laçador. `cadastro` é o que o Hub já sabe do CPF; o digitado só complementa. */
@@ -52,14 +52,14 @@ export function idadeNoRodeio(integrante: Integrante, dataInicio: string): numbe
   return nascimento && dateCivilSchema.safeParse(nascimento).success && nascimento <= dataInicio ? calculateAgeOnDate(nascimento, dataInicio) : null;
 }
 
-/** Quais blocos a pessoa precisa preencher. Em categoria adulta sem idade, um cadastro novo segue só com CPF e nome. */
-export function exigenciasDe(integrante: Integrante, categoria: Categoria | null, dataInicio: string) {
+/** Quais blocos a pessoa precisa preencher. No balcão, em categoria adulta sem idade, um cadastro novo segue só com CPF e nome; pela internet a data vai sempre. */
+export function exigenciasDe(integrante: Integrante, categoria: Categoria | null, dataInicio: string, pelaInternet = false) {
   const { cadastro } = integrante, idade = idadeNoRodeio(integrante, dataInicio);
   const pelaCategoria = categoria !== null && (categoria.idade_min !== null || categoria.idade_max !== null || categoria.exige_responsavel_menor === 1);
   const responsavelPelaCategoria = categoria?.exige_responsavel_menor === 1;
   return {
     idade,
-    nascimento: (pelaCategoria || integrante.menor) && !cadastro?.data_nascimento,
+    nascimento: (pelaInternet || pelaCategoria || integrante.menor) && !cadastro?.data_nascimento,
     genero: Boolean(categoria?.genero) && !cadastro?.genero,
     responsavel: (responsavelPelaCategoria || (idade === null ? integrante.menor : idade < 18)) && !cadastro?.responsavel_registrado,
   };
@@ -71,8 +71,8 @@ export function faixaDaCategoria({ idade_min, idade_max }: Pick<Categoria, "idad
   return idade_min !== null ? `a partir de ${idade_min} anos` : idade_max !== null ? `até ${idade_max} anos` : "sem limite de idade";
 }
 
-function faltasDoIntegrante(integrante: Integrante, categoria: Categoria | null, dataInicio: string): string[] {
-  const exige = exigenciasDe(integrante, categoria, dataInicio), faltas: string[] = [];
+function faltasDoIntegrante(integrante: Integrante, categoria: Categoria | null, dataInicio: string, pelaInternet: boolean): string[] {
+  const exige = exigenciasDe(integrante, categoria, dataInicio, pelaInternet), faltas: string[] = [];
   if (!cpfSchema.safeParse(integrante.cpf).success) faltas.push(integrante.cpf.length === 11 ? "o CPF não confere, revise os números" : "informe o CPF");
   if (!integrante.nome.trim()) faltas.push("informe o nome");
   if (integrante.nascimento && exige.idade === null) faltas.push("confira a data de nascimento, em dia, mês e ano");
@@ -108,14 +108,14 @@ function membroDe(integrante: Integrante, categoria: Categoria | null, dataInici
 export const parceriasValidas = (parcerias: readonly Parceria[], cpfs: readonly string[]) => parcerias.filter(({ cpf, com }) => cpfs.includes(cpf) && com.cpf !== cpf);
 export const cavalosDoPedido = (parcerias: readonly Parceria[]) => parcerias.length ? { cavalos_compartilhados: parcerias.map(({ cpf, com }) => ({ cpf, com_cpf: com.cpf })) } : {};
 
-/** Monta a equipe digitada ou diz, laçador por laçador, o que ainda falta. O Hub confere tudo de novo. */
-export function montarEquipe({ modalidade, categoriaId, integrantes, parcerias, dataInicio }: { modalidade: ModalidadeRodeio | null; categoriaId: string; integrantes: readonly Integrante[]; parcerias: readonly Parceria[]; dataInicio: string }) {
+/** Monta a equipe digitada ou diz, laçador por laçador, o que ainda falta. O serviço confere tudo de novo. */
+export function montarEquipe({ modalidade, categoriaId, integrantes, parcerias, dataInicio, pelaInternet = false }: { modalidade: { id: string; categorias: readonly Categoria[] } | null; categoriaId: string; integrantes: readonly Integrante[]; parcerias: readonly Parceria[]; dataInicio: string; pelaInternet?: boolean }) {
   if (!modalidade) return { faltas: ["Escolha a modalidade."], corpo: null };
   const categoria = modalidade.categorias.find(({ id }) => id === categoriaId) ?? null, faltas: string[] = [];
   if (modalidade.categorias.length && !categoria) faltas.push("Escolha a categoria.");
   const quem = (indice: number) => integrantes[indice]?.nome.trim() || (integrantes.length > 1 ? `Laçador ${indice + 1}` : "Laçador");
   for (const [indice, integrante] of integrantes.entries()) {
-    faltas.push(...faltasDoIntegrante(integrante, categoria, dataInicio).map((falta) => `${quem(indice)}: ${falta}.`));
+    faltas.push(...faltasDoIntegrante(integrante, categoria, dataInicio, pelaInternet).map((falta) => `${quem(indice)}: ${falta}.`));
     if (integrante.cpf.length === 11 && integrantes.findIndex(({ cpf }) => cpf === integrante.cpf) < indice) faltas.push(`${quem(indice)}: este CPF já está na equipe.`);
   }
   if (faltas.length) return { faltas, corpo: null };

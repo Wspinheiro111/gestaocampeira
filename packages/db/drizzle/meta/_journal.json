@@ -8,6 +8,62 @@
       "when": 1796428800000,
       "tag": "0000_initial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796783257007,
+      "tag": "0001_hub_authority",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796863458307,
+      "tag": "0002_homologacao_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797055392526,
+      "tag": "0003_preflight_impressao",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797925609549,
+      "tag": "0004_inscricao_online",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797929048527,
+      "tag": "0005_entradas_hub",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797930726451,
+      "tag": "0006_premiacao_e_racha",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797932665913,
+      "tag": "0007_creditos_chuva",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797938176894,
+      "tag": "0008_impressoes",
+      "breakpoints": true
     }
   ]
 }

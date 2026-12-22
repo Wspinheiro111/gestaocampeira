@@ -137,7 +137,7 @@ export function avaliarMataMata(subtotais: readonly { inscricao_id: string; posi
   const maior = subtotais.reduce((max, item) => Math.max(max, item.positivas), 0);
   const finalistas = subtotais.filter((item) => item.positivas === maior).map((item) => item.inscricao_id);
   const status = maior === 0 ? "REPETIR_RODADA_TODOS_ERRARAM" : finalistas.length === 1 ? "CAMPEAO_DEFINIDO" : "MATA_MATA_CONTINUA";
-  return { status, finalistas };
+  return { status, finalistas } as const;
 }
 
 export function buildNarratorInsight(volta: AvaliacaoVolta): string {

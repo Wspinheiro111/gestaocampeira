@@ -60,20 +60,58 @@ export function calculatePaymentSplit(input: {
   };
 }
 
+/**
+ * Taxa prevista do provedor de pagamento: parte fixa mais percentual sobre o valor cobrado, arredondada para cima.
+ * Quando o competidor paga as taxas, o percentual também incide sobre elas; por isso o cálculo parte do valor que precisa sobrar.
+ */
+export function estimateGatewayFee(input: { valorCentavos: number; fixoCentavos: number; percentualBps: number; repassarTaxaCompetidor: boolean }): number {
+  const valor = BigInt(centavosSchema.parse(input.valorCentavos));
+  const fixo = BigInt(centavosSchema.parse(input.fixoCentavos));
+  validarInteiroNaoNegativo(input.percentualBps);
+  if (input.percentualBps >= Number(PONTOS_BASE)) throw new RangeError("Taxa do provedor deve ser menor que 100%.");
+  const percentual = BigInt(input.percentualBps);
+  const paraCima = (dividendo: bigint, divisor: bigint) => (dividendo + divisor - 1n) / divisor;
+  const taxa = input.repassarTaxaCompetidor
+    ? paraCima((valor + fixo) * PONTOS_BASE, PONTOS_BASE - percentual) - valor
+    : fixo + paraCima(valor * percentual, PONTOS_BASE);
+  return centavosSchema.parse(Number(taxa));
+}
+
 export function calculatePisoComplementar(pisoMinimoCentavos: number, totalSplitOnlinePagoCentavos: number): number {
   return Math.max(0, centavosSchema.parse(pisoMinimoCentavos) - centavosSchema.parse(totalSplitOnlinePagoCentavos));
 }
 
+/** Divide um valor em partes iguais. As sobras de centavos ficam na primeira parte, para a soma ser sempre o valor inteiro. */
+export function dividirEmPartesIguais(valorCentavos: number, partes: number): number[] {
+  if (!Number.isSafeInteger(partes) || partes < 1) throw new RangeError("Informe pelo menos uma parte.");
+  const valor = BigInt(centavosSchema.parse(valorCentavos));
+  const divisor = BigInt(partes);
+  return Array.from({ length: partes }, (_, indice) => Number(valor / divisor + (indice === 0 ? valor % divisor : 0n)));
+}
+
 export function calculateRachaDistribution<T extends string>(poteCentavos: number, finalistas: readonly T[]) {
-  const pote = BigInt(centavosSchema.parse(poteCentavos));
   if (finalistas.length < 2 || new Set(finalistas).size !== finalistas.length) {
     throw new RangeError("O acordo de racha exige pelo menos dois finalistas distintos.");
   }
-  const divisor = BigInt(finalistas.length);
-  const parcela = pote / divisor;
-  const resto = pote % divisor;
-  return finalistas.map((inscricaoId, indice) => ({
-    inscricaoId,
-    valorCentavos: Number(parcela + (indice === 0 ? resto : 0n)),
-  }));
+  const parcelas = dividirEmPartesIguais(poteCentavos, finalistas.length);
+  return finalistas.map((inscricaoId, indice) => ({ inscricaoId, valorCentavos: parcelas[indice] ?? 0 }));
+}
+
+const MILIONESIMOS = 1_000_000;
+
+/**
+ * Valores de referência para o prêmio por percentual do arrecadado. As sobras de centavos vão para o primeiro lugar,
+ * de modo que a soma das colocações é sempre igual ao pote.
+ */
+export function calculatePremiacaoPercentual(arrecadadoCentavos: number, percentualPote: number, distribuicao: ReadonlyMap<number, number>) {
+  const fracao = (valor: bigint, percentual: number): bigint => {
+    if (!Number.isFinite(percentual) || percentual < 0 || percentual > 100) throw new RangeError("Percentual do prêmio inválido.");
+    return valor * BigInt(Math.round(percentual * MILIONESIMOS)) / BigInt(100 * MILIONESIMOS);
+  };
+  const colocacoes = [...distribuicao.entries()].sort(([a], [b]) => a - b);
+  if (colocacoes.length === 0 || Math.abs(colocacoes.reduce((soma, [, percentual]) => soma + percentual, 0) - 100) > 1e-8) throw new RangeError("A distribuição do prêmio deve somar 100%.");
+  const pote = fracao(BigInt(centavosSchema.parse(arrecadadoCentavos)), percentualPote);
+  const valores = colocacoes.map(([colocacao, percentual]) => ({ colocacao, valor: fracao(pote, percentual) }));
+  const sobra = pote - valores.reduce((soma, { valor }) => soma + valor, 0n);
+  return { poteCentavos: Number(pote), colocacoes: valores.map(({ colocacao, valor }, indice) => ({ colocacao, valorCentavos: Number(indice === 0 ? valor + sobra : valor) })) };
 }

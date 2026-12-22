@@ -53,6 +53,7 @@ function TelaConexao() {
   }
   return <main className="jurado"><h1>Teste do tablet do jurado</h1><p>Conecte este aparelho à rede do rodeio. O código deve ser informado à organização.</p>
     <p className="jurado-aviso">Este acesso testa a conexão. Os botões de julgamento ainda não estão disponíveis nesta tela.</p>
+    {uuid(canchaId) && uuid(rodeio) && <p><a href={`/jurado/${encodeURIComponent(canchaId)}/operacao?rodeio=${encodeURIComponent(rodeio)}`}>Abrir terminal do jurado em desenvolvimento</a></p>}
     {conectado ? <section className="jurado-codigo" aria-live="polite"><h2>Conectado ao Hub</h2><p>Mostre este código à organização:</p><strong>{codigo}</strong><p>Mantenha esta tela aberta e confirme em menos de um minuto. Após a expiração, conecte novamente.</p><button onClick={() => { if (timer.current) clearTimeout(timer.current); timer.current = null; socketAtual.current?.disconnect(); socketAtual.current = null; setConectado(false); setCodigo(""); setErro(""); }}>Encerrar conexão</button></section> :
       <form onSubmit={conectar}><label>PIN do jurado<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} required /></label><button disabled={ocupado}>{ocupado ? "Conectando…" : "Conectar ao Hub"}</button></form>}
     {erro && <p className="jurado-erro" role="alert">{erro}</p>}

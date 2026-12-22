@@ -10,7 +10,7 @@ import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
-import { documentoDaInscricao } from "../impressoes/documentos.js";
+import { documentoDaInscricao, SEM_PORTAL } from "../impressoes/documentos.js";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { avisarBrete } from "../realtime/brete.js";
 import { aplicarInscricaoBalcao, conferirElegibilidade, creditosDaEquipe, integrantesDe, planejarInscricao, tipoEventoBalcao } from "./balcao.js";
@@ -98,7 +98,7 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) throw new ErroInscricao(409, "Identificador da solicitação já utilizado.");
           return { dados: inscricaoRecebidaSchema.parse(JSON.parse(recibo.result_json)), canchaId: null };
         }
-        if (!portalUrl) throw new ErroInscricao(503, "Configure o endereço público do portal para gerar o comprovante.");
+        if (!portalUrl) throw new ErroInscricao(409, SEM_PORTAL);
         const agora = new Date().toISOString();
         const { cadastros: conferidos, integrantes, ...equipe } = await montar(tx, escopo, pedido, entrada.conferencias ?? [], agora);
         const divergentes = conferidos.filter(pendente);

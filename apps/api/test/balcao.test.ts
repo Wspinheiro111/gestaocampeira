@@ -87,6 +87,22 @@ it("inscreve no balcão sem pré-fila, com cadastro simplificado, e a nuvem repe
   expect(await nuvem.db.select().from(competidores).where(eq(competidores.cpf, MARIA.cpf))).toEqual([pessoa]);
 }, 30_000);
 
+it("sem o endereço do portal no Hub, recusa com certeza e aceita o mesmo pedido depois de configurado", async () => {
+  const { abrirCaixa, local, pendentes, post, reabrirHub, tokens } = await iniciar();
+  const pedido = { ...pagamento(await abrirCaixa()), modalidade_id: INDIVIDUAL, membros: [MARIA] }, antes = (await pendentes()).length;
+  const semPortal = await reabrirHub({ portalUrl: undefined });
+  try {
+    const recusa = await semPortal.inject({ method: "POST", url: `/api/v1/${turbo}`, headers: { authorization: `Bearer ${tokens.SECRETARIA}` }, payload: pedido });
+    // Um 503 faria a tela dizer que não sabe se gravou, com o dinheiro já na mão.
+    expect([recusa.statusCode, recusa.json().erro]).toEqual([409, expect.stringContaining("Nada foi gravado")]);
+  } finally { await semPortal.close(); }
+  expect(await local.db.select().from(competidores).where(eq(competidores.cpf, MARIA.cpf))).toHaveLength(0);
+  expect(await local.db.select().from(transacoes_financeiras)).toHaveLength(0);
+  expect(await pendentes()).toHaveLength(antes);
+  const aceita = await post(turbo, "SECRETARIA", pedido);
+  expect(aceita.statusCode, aceita.body).toBe(201);
+}, 60_000);
+
 it("exige responsável legal do menor e nascimento quando a categoria pede idade", async () => {
   const { local, nuvem, post, abrirCaixa, sincronizar, retrato } = await iniciar();
   const caixa = await abrirCaixa();

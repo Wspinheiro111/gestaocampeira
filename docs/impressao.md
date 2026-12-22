@@ -36,7 +36,7 @@ O registro fica na tabela `impressoes` do Hub, sem exclusão nem edição depois
 
 ## Configuração
 
-`PRINTER_MODE` (`PREVIEW_ONLY`, `TCP` ou `SPOOLER`), `PRINTER_TCP_HOST`, `PRINTER_TCP_PORT`, `PRINTER_SPOOLER_QUEUE`, `PRINTER_WIDTH_MM` (58 ou 80) e `PRINTER_CODEPAGE` (`cp850` ou `cp860`). O comprovante de inscrição também precisa de `PUBLIC_PORTAL_URL`, usado no QR Code. O destino nunca vem da requisição.
+`PRINTER_MODE` (`PREVIEW_ONLY`, `TCP` ou `SPOOLER`), `PRINTER_TCP_HOST`, `PRINTER_TCP_PORT`, `PRINTER_SPOOLER_QUEUE`, `PRINTER_WIDTH_MM` (58 ou 80) e `PRINTER_CODEPAGE` (`cp850` ou `cp860`). O comprovante de inscrição também precisa de `PUBLIC_PORTAL_URL`, usado no QR Code. Sem ele, o teste da impressora no pré-voo não passa e a secretaria recebe uma recusa clara, sem nada gravado. O destino nunca vem da requisição.
 
 ## O que foi testado
 

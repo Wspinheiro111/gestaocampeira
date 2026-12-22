@@ -194,7 +194,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
-      registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarTesteImpressora(api, db, configuracao.perfilTermico, configuracao.portalUrl, entrada.enviarImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTabletHub(api, configuracao.webOrigin, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTesteContingencia(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);

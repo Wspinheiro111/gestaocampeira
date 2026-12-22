@@ -24,7 +24,7 @@ export function verificarProvaImpressora(prova: z.infer<typeof provaImpressoraSc
 }
 
 // O recibo é gravado ANTES do efeito físico. EM_ENVIO após queda é resultado incerto, nunca reenvio automático.
-export function registrarTesteImpressora(api: FastifyInstance, banco: Banco, perfil: PerfilBobina, enviar?: EnviarImpressora, token?: string, deviceId?: string): void {
+export function registrarTesteImpressora(api: FastifyInstance, banco: Banco, perfil: PerfilBobina, portalUrl: string | undefined, enviar?: EnviarImpressora, token?: string, deviceId?: string): void {
   api.post("/api/v1/preflight/impressora/enviar", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!token || !deviceId) return reply.code(503).send({ erro: "Identidade ou credencial do Hub não configurada." });
     if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
@@ -42,14 +42,16 @@ export function registrarTesteImpressora(api: FastifyInstance, banco: Banco, per
         }
         const [outro] = await tx.select({ id: mutation_receipts.client_mutation_id }).from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, pedido.data.client_mutation_id));
         if (outro) return { conflito: true } as const;
-        if (!enviar) return { conflito: false, indisponivel: true } as const;
+        if (!enviar) return { conflito: false, indisponivel: "Impressora não configurada neste Hub." } as const;
+        // O ticket de teste não leva QR Code, mas o comprovante da inscrição leva. Sem o endereço, a secretaria só descobriria com a fila na frente.
+        if (!portalUrl) return { conflito: false, indisponivel: "O Hub está sem o endereço público do portal, que vai no comprovante da inscrição. Configure PUBLIC_PORTAL_URL e repita o teste." } as const;
         const [registro] = await tx.insert(preflight_impressoes).values({ client_mutation_id: pedido.data.client_mutation_id, rodeio_id: pedido.data.rodeio_id,
           device_id: deviceId, request_hash: hash, referencia, status: "EM_ENVIO", criado_em: agora, atualizado_em: agora }).returning();
         if (!registro) throw new Error("Não foi possível reservar o ticket.");
         return { conflito: false, registro, novo: true } as const;
       }));
       if (reserva.conflito) return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." });
-      if ("indisponivel" in reserva) return reply.code(503).send({ erro: "Impressora não configurada neste Hub." });
+      if ("indisponivel" in reserva) return reply.code(503).send({ erro: reserva.indisponivel });
       let registro = reserva.registro;
       if (reserva.novo) {
         let estado: "ENVIADO" | "PREVIA" | "INCERTO";

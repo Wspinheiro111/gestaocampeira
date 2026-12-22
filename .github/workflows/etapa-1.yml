@@ -128,6 +128,8 @@ jobs:
         run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
       - name: Validar duas canchas ao mesmo tempo, com queda de rede e telas públicas
         run: pnpm --filter @gestao-campeira/web test:e2e:simultanea
+      - name: Validar revisão, forças, racha, botão de pânico e fechamento com piso
+        run: pnpm --filter @gestao-campeira/web test:e2e:comissao
   caos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

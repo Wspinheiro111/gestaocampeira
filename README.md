@@ -13,7 +13,7 @@ Leia primeiro `SPEC_GESTAO_CAMPEIRA_v2.1.md`, que manda no produto, e `AGENTS.md
 | 3. Nuvem e Hub | Código e testes automatizados no [mapa dos cenários](docs/cenarios-obrigatorios.md). Aguarda revisão. |
 | 4. Telas de campo | Jurado, narrador e secretaria com testes automatizados. Aguarda revisão e uso nos aparelhos reais. |
 | 5. Pré-voo, telão, portal e painel | Telas prontas, com testes automatizados em navegador. Aguarda revisão e uso no parque, no OBS e em telão real. |
-| 6. Teste de caos e ponta a ponta | Não iniciada. |
+| 6. Teste de caos e ponta a ponta | Código e testes automatizados no [mapa dos cenários](docs/cenarios-obrigatorios.md#gate-da-etapa-6). Aguarda revisão. |
 
 **Não use em rodeio oficial.** Teste automatizado verde não aprova impressora, tablet, rede do parque, certificado HTTPS, cobrança real no Asaas nem segurança. Os textos do termo de inscrição e da autorização do responsável por menor são provisórios e precisam de revisão jurídica.
 
@@ -40,7 +40,14 @@ O banco local padrão é `data/cloud.db`. As variáveis estão descritas em `.en
 
 As telas leem `NEXT_PUBLIC_CLOUD_API_URL` e `NEXT_PUBLIC_HUB_API_URL` no momento da compilação.
 
-Os testes de navegador ficam no pacote `@gestao-campeira/web`: `test:e2e:cadastro`, `test:e2e:prevoo`, `test:e2e:portal`, `test:e2e:prefila`, `test:e2e:secretaria`, `test:e2e:jurado`, `test:e2e:narrador`, `test:e2e:midia` e `test:e2e:painel`. Todos os gates em banco descartável: `bash validation/run-gates.sh`.
+| Verificação | Comando |
+| :--- | :--- |
+| Tipos e testes em banco descartável | `bash validation/run-gates.sh` |
+| Caos: 10 quedas de internet no meio do rodeio | `pnpm test:chaos` |
+| Todos os fluxos no navegador, um por vez | `pnpm test:e2e` |
+| Um fluxo só | `pnpm --filter @gestao-campeira/web test:e2e:<nome>`, com os nomes em `apps/web/package.json` |
+
+O navegador é o Chromium do Playwright: `pnpm --filter @gestao-campeira/web exec playwright install chromium`. Para usar outro, informe `PLAYWRIGHT_CHROMIUM_EXECUTABLE`.
 
 ## Pastas
 

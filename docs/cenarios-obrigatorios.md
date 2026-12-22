@@ -29,9 +29,32 @@ Onde cada cenário é exercitado. Um teste automatizado verde não aprova equipa
 | 16 e 17. Todos erram; refugo | `packages/engines/test/cancha.test.ts` |
 | 19. Racha e piso | `packages/engines/test/financas.test.ts`, `packages/engines/test/fechamento.test.ts`, `apps/api/test/racha.test.ts` |
 
-## Etapas seguintes
+## Gate da Etapa 6
 
-| Cenário | Situação |
+O gate final da SPEC é `pnpm test && pnpm test:chaos && pnpm test:e2e`.
+
+### Cenário 1: paridade sob caos
+
+`apps/hub-lan/test/chaos-parity.test.ts`, com o processo real do Hub e dois bancos em arquivo:
+
+- **Movimento:** 300 inscrições (online e balcão) e 1.200 armadas, metade em cada cancha, lançadas ao mesmo tempo.
+- **Quedas:** 10, em pontos sorteados, de cinco jeitos: antes de enviar, no meio do envio, sem confirmação, com a confirmação pela metade e linha muda. Em três deles a nuvem grava e o Hub não fica sabendo.
+- **Conferência:** toda tabela que existe nos dois lados, linha a linha e coluna a coluna, e os dois lados contra uma conta feita à parte: forças, acertos por equipe, dinheiro e turnos de caixa. Uma tabela nova sem classificação faz o teste falhar.
+- **Repetir uma falha:** o sorteio muda a cada execução e a semente aparece no nome do teste. Use `CAOS_SEMENTE=<número> pnpm test:chaos`.
+- **O teste sabe falhar?** Em 2026-12-22 foram plantados quatro defeitos, um por vez: evento perdido, evento repetido, um centavo a mais e força trocada. Os quatro foram acusados.
+
+### Cinco fluxos no navegador
+
+| Fluxo da SPEC | Teste em `apps/web/test/e2e/` |
 | :--- | :--- |
-| 14. Offline real no tablet | `apps/web/test/e2e/jurado-offline.mjs` e `jurado-continuidade.mjs` cobrem queda de rede, recarga e envio sem duplicar em Chromium. Falta o tablet físico. |
-| 1. Paridade sob caos | Pendente (Etapa 6): `apps/hub-lan/test/chaos-parity.test.ts`. |
+| 1. Rodeio travado sem pré-voo, testes e liberação | `pre-voo.mjs` |
+| 2. Pré-fila no celular, com menor na Vaca Parada, e resgate no balcão | `pre-fila.mjs` |
+| 3. Inscrição online com a trava de cartão em D-5 e Pix | `portal.mjs` |
+| 4. Duas canchas, narrador e transmissão ao mesmo tempo, com o jurado sem rede e recarregando a tela | `operacao-simultanea.mjs` |
+| 5. Revisão e homologação com PIN, forças A, B e C, racha, botão de pânico e fechamento com piso | `decisao-comissao.mjs` |
+
+`pnpm test:e2e` roda esses cinco e os demais testes de navegador, um por vez. O fluxo 3 usa o provedor de demonstração do próprio sistema, com aviso de pagamento assinado. Falta repetir com uma conta de testes do Asaas.
+
+### Cenário 14: offline real no tablet
+
+`jurado-offline.mjs`, `jurado-continuidade.mjs` e `operacao-simultanea.mjs` cobrem queda de rede, recarga e envio sem duplicar em Chromium. Falta o tablet físico.

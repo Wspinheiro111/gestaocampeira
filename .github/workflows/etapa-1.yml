@@ -94,3 +94,19 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:portal
       - name: Validar pré-fila do celular, com o peso da página
         run: pnpm --filter @gestao-campeira/web test:e2e:prefila
+  painel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar painel do rodeio com nuvem e Hub reais
+        run: pnpm --filter @gestao-campeira/web test:e2e:painel

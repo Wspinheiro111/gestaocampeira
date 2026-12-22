@@ -41,7 +41,7 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     };
     const device = v7();
     const subirHub = async () => {
-      servicos.hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { ...comum, HUB_DATABASE_URL: url("hub"), HUB_PORT: String(portaHub), CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, SYNC_PUSH_INTERVAL_MS: "250", PRINTER_MODE: "PREVIEW_ONLY" });
+      servicos.hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { ...comum, HUB_DATABASE_URL: url("hub"), HUB_PORT: String(portaHub), CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, SYNC_PUSH_INTERVAL_MS: "600", PRINTER_MODE: "PREVIEW_ONLY" });
       await aguardar(`${origemHub}/`, servicos.hub.processo);
     };
     const derrubar = async qual => { const servico = servicos[qual]; delete servicos[qual]; await encerrar(servico); };

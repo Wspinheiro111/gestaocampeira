@@ -15,13 +15,14 @@ import { usarConsulta } from "../usar-consulta";
 import { Caixa } from "./caixa";
 import { Inscricoes } from "./inscricoes";
 import { Online } from "./online";
+import { premiacoesSchema, premioAPagar, Premios } from "./premios";
 import { Turbo } from "./turbo";
 
 const modalidadesSchema = z.object({ modalidades: z.array(modalidadeRodeioSchema) }), pendentesSchema = z.object({ pendentes: z.array(pendenciaOnlineSchema) });
 
 const ACESSO: AcessoPin = { papeis: ["SECRETARIA"], rotulo: "PIN da secretaria", recusa: "Este PIN não pertence à secretaria.", enderecoIncompleto: "O endereço da secretaria está incompleto. Peça outro link à organização." };
 
-const ABAS = [["turbo", "Modo turbo"], ["inscricoes", "Inscrições"], ["online", "Pagamentos online"], ["caixa", "Caixa"]] as const;
+const ABAS = [["turbo", "Modo turbo"], ["inscricoes", "Inscrições"], ["online", "Pagamentos online"], ["premios", "Prêmios"], ["caixa", "Caixa"]] as const;
 type Aba = (typeof ABAS)[number][0];
 
 function Secretaria({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string; sessao: Sessao; aoTrocarSessao: (sessao: Sessao) => void; aoSair: () => void }) {
@@ -33,6 +34,8 @@ function Secretaria({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string
   const lerBalcao = useMemo(() => (sinal: AbortSignal) => consultar(`${caminho}/balcao`, balcaoSchema, sinal), [consultar, caminho]);
   const lerModalidades = useMemo(() => (sinal: AbortSignal) => consultar(`${caminho}/modalidades`, modalidadesSchema, sinal), [consultar, caminho]);
   const lerPendentes = useMemo(() => (sinal: AbortSignal) => consultar(`${caminho}/inscricoes/online-pendentes`, pendentesSchema, sinal), [consultar, caminho]);
+  const lerPremiacoes = useMemo(() => (sinal: AbortSignal) => consultar(`${caminho}/premiacoes`, premiacoesSchema, sinal), [consultar, caminho]);
+  const premiacoes = usarConsulta("premiacoes", lerPremiacoes, { intervaloMs: 10_000 }), aPagar = premiacoes.dados?.premiacoes.filter(premioAPagar).length ?? 0;
   const balcao = usarConsulta("balcao", lerBalcao, { intervaloMs: 5000 }), modalidades = usarConsulta("modalidades", lerModalidades, { intervaloMs: 15_000 }), pendentes = usarConsulta("pendentes", lerPendentes, { intervaloMs: 10_000 });
   // Sem caixa aberto não se recebe nada: quem acabou de entrar já cai no campo do troco.
   const aba = escolhida ?? (balcao.dados && !balcao.dados.turno ? "caixa" : "turbo");
@@ -43,7 +46,7 @@ function Secretaria({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string
     <header className="topo terminal-topo"><div className="marca"><strong>Secretaria</strong><span>{balcao.dados ? `${balcao.dados.rodeio.nome} · ${balcao.dados.operador}` : "Gestão Campeira"}</span></div>
       <div className="sinais" role="status"><SinalConexao servico="HUB" conectado={conectado} falhou={balcao.falha !== null} /><EstadoNuvem rodeio={rodeio} sessao={sessao} semInternet="Sem internet: o balcão segue normal" /></div>
       <button type="button" className="sair" disabled={ocupado} title={ocupado ? "Aguarde a resposta do Hub antes de sair" : undefined} onClick={aoSair}>Sair</button></header>
-    <nav className="abas" aria-label="Áreas da secretaria">{ABAS.map(([id, nome]) => <button key={id} type="button" aria-current={aba === id ? "page" : undefined} onClick={() => setAba(id)}>{nome}{id === "online" && aguardam > 0 && <b> ({aguardam})</b>}{id === "caixa" && balcao.dados && !balcao.dados.turno && <b> (fechado)</b>}</button>)}</nav>
+    <nav className="abas" aria-label="Áreas da secretaria">{ABAS.map(([id, nome]) => <button key={id} type="button" aria-current={aba === id ? "page" : undefined} onClick={() => setAba(id)}>{nome}{id === "online" && aguardam > 0 && <b> ({aguardam})</b>}{id === "premios" && aPagar > 0 && <b> ({aPagar})</b>}{id === "caixa" && balcao.dados && !balcao.dados.turno && <b> (fechado)</b>}</button>)}</nav>
     <main className="terminal secretaria">
       <p className="desenvolvimento">Terminal em desenvolvimento: não utilize em rodeio oficial antes da validação completa.</p>
       <PedidoSemResposta servico="HUB" envio={envio} orientacao="Não receba outra vez. Repetir é seguro: o Hub reconhece o pedido e não cobra em dobro."><button type="button" onClick={() => setAba("inscricoes")}>Ver últimas inscrições</button></PedidoSemResposta>
@@ -53,6 +56,7 @@ function Secretaria({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string
         <div hidden={aba !== "inscricoes"}><Inscricoes visivel={aba === "inscricoes"} podeRecomprar={!ocupado && !rascunhoEmUso(rascunho)}
           aoRecomprar={({ inscricao_id, codigo_formacao }) => { setRascunho((atual) => ({ ...rascunhoVazio(), modalidadeId: atual.modalidadeId, origem: { tipo: "RECOMPRA", inscricao_id, codigo: codigo_formacao } })); setAba("turbo"); }} /></div>
         <div hidden={aba !== "online"}><Online pendentes={pendentes} /></div>
+        <div hidden={aba !== "premios"}><Premios premiacoes={premiacoes} balcao={balcao.dados} aoMudar={balcao.atualizar} aoIrAoCaixa={() => setAba("caixa")} /></div>
         <div hidden={aba !== "caixa"}><Caixa balcao={balcao.dados} visivel={aba === "caixa"} aoMudar={balcao.atualizar} aoAbrir={() => setAba("turbo")} /></div></>}
     </main>
     {envio.vencida && <Renovar texto="Digite o PIN para continuar de onde parou. Nada do que está na tela se perde." sair="Sair e trocar de operador" aoSair={aoSair}>

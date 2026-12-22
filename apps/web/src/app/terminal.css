@@ -11,7 +11,7 @@ main.terminal { max-width:1440px; margin:0 auto; padding:16px 24px 40px; }
 .terminal input:not([type="checkbox"], [type="radio"]), .terminal select, .renovar input { min-height:42px; width:100%; border:1px solid #7d705f; border-radius:6px; background:#fff; padding:7px 10px; color:var(--texto); }
 .terminal :is(button, input, select):focus-visible, .renovar :is(button, input):focus-visible, .abas button:focus-visible { outline:3px solid #1d4ed8; outline-offset:2px; }.abas button:focus-visible { outline-color:#ffd98a; outline-offset:-4px; }
 .terminal :disabled { opacity:.65; }.terminal fieldset:disabled :disabled { opacity:1; }.terminal fieldset:disabled { opacity:.65; }
-.terminal [hidden] { display:none; }
+.terminal [hidden] { display:none; }.terminal ::placeholder { font-weight:400; color:#6d665b; }
 .oculto { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .terminal .dica { color:#465348; font-size:14px; }.terminal .busca-aviso { color:#8a1f11; font-size:14px; font-weight:700; }
 .terminal .alerta, .renovar .alerta { border-left:5px solid #a23b24; background:#fae7dc; color:#6b200e; padding:9px 12px; font-weight:700; }
@@ -25,3 +25,5 @@ kbd { border:1px solid currentColor; border-radius:4px; padding:1px 7px; font:70
 .renovar { width:min(460px,calc(100vw - 24px)); border:3px solid var(--verde); border-radius:10px; padding:20px 24px; }.renovar::backdrop { background:rgb(9 9 11 / .65); }.renovar h2 { margin:0 0 8px; }.renovar form { display:grid; gap:12px; margin-bottom:10px; }
 .terminal table { border-collapse:collapse; width:100%; margin:8px 0; }.terminal :is(th, td) { text-align:left; padding:6px 10px 6px 0; border-bottom:1px solid var(--borda); vertical-align:top; }
 .terminal .principal { background:var(--verde); color:#fff; border:2px solid var(--verde); border-radius:6px; padding:9px 18px; font-weight:700; }.terminal .confere { border-left:5px solid #397947; background:#dfefdf; color:#194d27; padding:9px 12px; font-weight:700; }
+.ficha { background:#f8f5ef; border:1px solid var(--borda); border-radius:8px; padding:12px 16px; margin-bottom:6px; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }.ficha-texto { flex:1 1 380px; min-width:0; margin:0; }.terminal .ficha p { margin:3px 0; }.ficha-alta { align-items:flex-start; }.ficha :is(h3, h4) span, .codigo-equipe { font-family:ui-monospace, Consolas, monospace; font-weight:700; margin-right:6px; }
+.etiqueta { display:inline-block; border:1px solid #7d705f; border-radius:6px; background:#ece6da; color:#3b352b; padding:2px 8px; font-size:14px; font-weight:700; }.etiqueta-ok { background:#d9edda; border-color:#397947; color:#143d20; }

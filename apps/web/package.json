@@ -15,7 +15,8 @@
     "test:e2e:prevoo": "node test/e2e/pre-voo.mjs",
     "test:e2e:midia": "node test/e2e/midia.mjs",
     "test:e2e:portal": "node test/e2e/portal.mjs",
-    "test:e2e:prefila": "node test/e2e/pre-fila.mjs"
+    "test:e2e:prefila": "node test/e2e/pre-fila.mjs",
+    "test:e2e:painel": "node test/e2e/painel.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",

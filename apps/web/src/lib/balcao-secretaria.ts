@@ -27,7 +27,8 @@ export function cpfFormatado(cpf: string): string {
   const [a, b, c, d] = [cpf.slice(0, 3), cpf.slice(3, 6), cpf.slice(6, 9), cpf.slice(9, 11)];
   return `${a}${b && `.${b}`}${c && `.${c}`}${d && `-${d}`}`;
 }
-export const reais = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+// Somar zero tira o sinal de "-0", que apareceria como dívida de R$ 0,00.
+export const reais = (centavos: number) => ((centavos + 0) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 /** Lê um valor digitado em reais. Devolve nulo quando há dúvida: "12.5" pode ser doze e cinquenta ou cento e vinte e cinco. */
 export function centavosDe(texto: string): number | null {
   const partes = /^(?:R\$)?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/.exec(texto.replace(/\s/g, ""));

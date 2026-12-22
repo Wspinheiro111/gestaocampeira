@@ -18,8 +18,8 @@ export async function buscarContingencia(canchaId: string, formato: "pdf" | "csv
   return buscarArquivo(`/api/v1/canchas/${encodeURIComponent(canchaId)}/contingencia/export?formato=${formato}`, formato, token, hub, { semResposta: "O Hub não respondeu à exportação.", recusa: "O Hub não gerou a exportação." });
 }
 
-/** Baixa um arquivo gerado pelo Hub e confere se veio mesmo o que foi pedido, e não uma página de erro. */
-export async function buscarArquivo(caminho: string, formato: "pdf" | "csv", token: string, hub: string, avisos = { semResposta: "O Hub não respondeu.", recusa: "O Hub não gerou o arquivo." }): Promise<Blob> {
+/** Baixa um arquivo gerado pelo Hub ou pela nuvem e confere se veio mesmo o que foi pedido, e não uma página de erro. */
+export async function buscarArquivo(caminho: string, formato: "pdf" | "csv", token: string, hub: string, avisos: { semResposta: string; recusa: string; origem?: string } = { semResposta: "O Hub não respondeu.", recusa: "O Hub não gerou o arquivo." }): Promise<Blob> {
   let resposta: Response;
   try {
     resposta = await fetch(`${hub}${caminho}`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000) });
@@ -29,9 +29,9 @@ export async function buscarArquivo(caminho: string, formato: "pdf" | "csv", tok
     throw new ErroHttp(resposta.status, typeof corpo === "object" && corpo !== null && "erro" in corpo && typeof corpo.erro === "string" ? corpo.erro : avisos.recusa);
   }
   const tipo = resposta.headers.get("content-type") ?? "";
-  if (!tipo.startsWith(formato === "pdf" ? "application/pdf" : "text/csv")) throw new Error("O Hub devolveu um arquivo inesperado.");
+  if (!tipo.startsWith(formato === "pdf" ? "application/pdf" : "text/csv")) throw new Error(`${avisos.origem ?? "O Hub"} devolveu um arquivo inesperado.`);
   const arquivo = await resposta.blob();
-  if (!arquivo.size) throw new Error("O Hub devolveu um arquivo vazio.");
+  if (!arquivo.size) throw new Error(`${avisos.origem ?? "O Hub"} devolveu um arquivo vazio.`);
   return arquivo;
 }
 

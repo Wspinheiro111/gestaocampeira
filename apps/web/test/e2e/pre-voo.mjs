@@ -151,7 +151,7 @@ try {
   assert.equal(await botao("Reabrir pré-voo").count(), 0);
   assert.equal(consultar("select status from rodeios where id = ?", rodeio)[0].status, "EM_ANDAMENTO");
   const acoes = consultar("select acao, count(*) as total from audit_logs where rodeio_id = ? group by acao", rodeio);
-  assert.deepEqual(Object.fromEntries(acoes.map(({ acao, total }) => [acao, total])), { CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: 2, CONFIRMAR_CONTINGENCIA_PREFLIGHT: 1, CONFIRMAR_IMPRESSORA_PREFLIGHT: 1, LIBERAR_PREFLIGHT: 1, REABRIR_PREFLIGHT: 1 });
+  assert.deepEqual(Object.fromEntries(acoes.map(({ acao, total }) => [acao, total])), { CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: 2, CONFIRMAR_CONTINGENCIA_PREFLIGHT: 1, CONFIRMAR_IMPRESSORA_PREFLIGHT: 1, INICIAR_OPERACAO: 1, LIBERAR_PREFLIGHT: 1, REABRIR_PREFLIGHT: 1 });
   const guardado = await painel.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
   assert.ok(!guardado.includes("eyJ"), "A sessão não pode ficar gravada no navegador."); assert.ok(!guardado.includes(credencial));
   assert.deepEqual(errosPagina, []);

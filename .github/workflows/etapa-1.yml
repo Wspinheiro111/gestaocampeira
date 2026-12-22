@@ -74,3 +74,19 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:secretaria
       - name: Validar pré-voo com nuvem, Hub e HTTPS reais
         run: pnpm --filter @gestao-campeira/web test:e2e:prevoo
+  telas-publicas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar telão e transmissão com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:midia

@@ -8,10 +8,10 @@ export function origem(valor: string | undefined, obrigatoria = false): string {
 export class ErroHttp extends Error {
   constructor(readonly status: number, mensagem: string) { super(mensagem); }
 }
-export async function requisitar(caminho: string, token?: string, dados?: object, base = origem(process.env.NEXT_PUBLIC_CLOUD_API_URL)): Promise<unknown> {
+export async function requisitar(caminho: string, token?: string, dados?: object, base = origem(process.env.NEXT_PUBLIC_CLOUD_API_URL), sinal?: AbortSignal): Promise<unknown> {
   let resposta: Response;
   try {
-    resposta = await fetch(`${base}${caminho}`, { method: dados ? "POST" : "GET", headers: { ...(dados ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(dados ? { body: JSON.stringify(dados) } : {}), cache: "no-store", redirect: "error" });
+    resposta = await fetch(`${base}${caminho}`, { method: dados ? "POST" : "GET", headers: { ...(dados ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(dados ? { body: JSON.stringify(dados) } : {}), cache: "no-store", redirect: "error", ...(sinal ? { signal: sinal } : {}) });
   } catch { throw new Error("Não foi possível conectar ao serviço. Confira a rede e tente novamente."); }
   const corpo: unknown = await resposta.json().catch(() => null);
   if (!resposta.ok) throw new ErroHttp(resposta.status, typeof corpo === "object" && corpo !== null && "erro" in corpo && typeof corpo.erro === "string" ? corpo.erro : "Não foi possível completar a solicitação.");

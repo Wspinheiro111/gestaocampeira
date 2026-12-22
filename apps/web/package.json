@@ -9,7 +9,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e:jurado": "node test/e2e/jurado-offline.mjs"
+    "test:e2e:jurado": "node test/e2e/jurado-offline.mjs",
+    "test:e2e:narrador": "node test/e2e/narrador-cockpit.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",

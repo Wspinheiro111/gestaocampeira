@@ -1,51 +1,15 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { v7 } from "uuid";
+import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Executa somente com dados e PINs de demonstração em banco temporário.
-const raiz = fileURLToPath(new URL("../../../../", import.meta.url));
-const exec = promisify(execFile);
 const rodeio = "018f7f11-0000-7000-8000-000000000002", cancha = "018f7f11-0000-7000-8000-000000000004", modalidade = "018f7f11-0000-7000-8000-000000000014";
-async function portaLivre() {
-  const servidor = createServer();
-  await new Promise((resolve, reject) => { servidor.once("error", reject); servidor.listen(0, "127.0.0.1", resolve); });
-  const endereco = servidor.address();
-  if (!endereco || typeof endereco === "string") throw new Error("Porta de teste indisponível.");
-  await new Promise((resolve, reject) => servidor.close(erro => erro ? reject(erro) : resolve()));
-  return endereco.port;
-}
-async function aguardar(url, processo) {
-  const fim = Date.now() + 45_000;
-  while (Date.now() < fim) {
-    if (processo.exitCode !== null) throw new Error("O serviço de teste encerrou antes de ficar pronto.");
-    try { await fetch(url, { signal: AbortSignal.timeout(1000) }); return; } catch { await new Promise(resolve => setTimeout(resolve, 200)); }
-  }
-  throw new Error("O serviço de teste não ficou disponível.");
-}
-function iniciar(args, env) {
-  const processo = spawn("pnpm", args, { cwd: raiz, env: { ...process.env, ...env }, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
-  let saida = "";
-  for (const stream of [processo.stdout, processo.stderr]) stream.on("data", dados => { saida = (saida + dados.toString()).slice(-12_000); });
-  return { processo, saida: () => saida };
-}
-async function encerrar(servico) {
-  if (!servico || !servico.processo.pid) return;
-  const processo = servico.processo;
-  const terminou = processo.exitCode === null ? new Promise(resolve => processo.once("exit", resolve)) : Promise.resolve();
-  try { if (process.platform === "win32") processo.kill("SIGTERM"); else process.kill(-processo.pid, "SIGTERM"); } catch { /* o grupo de teste já terminou */ }
-  let timer;
-  await Promise.race([terminou, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
-  if (timer) clearTimeout(timer);
-  if (processo.exitCode === null) { try { if (process.platform === "win32") processo.kill("SIGKILL"); else process.kill(-processo.pid, "SIGKILL"); } catch { /* o grupo de teste já terminou */ } }
-}
 
 const pasta = await mkdtemp(join(tmpdir(), "gestaocampeira-jurado-e2e-"));
 let hub, web, browser;

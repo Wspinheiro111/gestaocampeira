@@ -68,3 +68,5 @@ jobs:
         run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
       - name: Validar jurado offline com Hub real
         run: pnpm --filter @gestao-campeira/web test:e2e:jurado
+      - name: Validar cockpit do narrador com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:narrador

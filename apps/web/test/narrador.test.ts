@@ -14,7 +14,7 @@ const volta = v7(), cancha = v7();
 type Status = EstadoNarrador["fila"][number]["status"];
 function retrato(status: Status[], cursor = 1): EstadoNarrador {
   return estadoNarradorSchema.parse({
-    tenant_id: v7(), rodeio_id: v7(), usuario_id: v7(), cancha_id: cancha, cursor_seq: cursor, gerado_em: "2026-12-22T12:00:00.000Z", cancha_nome: "Cancha Principal", descanso_minimo: 4, insight: null, ultimo_lancamento: null,
+    tenant_id: v7(), rodeio_id: v7(), usuario_id: v7(), cancha_id: cancha, cursor_seq: cursor, gerado_em: "2026-12-22T12:00:00.000Z", ancora: { seq: cursor, client_mutation_id: v7() }, ancora_conferida: null, cancha_nome: "Cancha Principal", descanso_minimo: 4, insight: null, ultimo_lancamento: null,
     volta: { id: volta, numero: 1, fase: "CLASSIFICATORIA", forca: null, modalidade_id: v7(), modalidade_nome: "Laço Individual", tipo_motor: "TIRO_DE_LACO", regras: { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: 1, armadas_por_integrante: [1], voltas_classificatorias: 1, forcas: [{ nome: "A", min_armadas: 0, max_armadas: 1 }], desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: false, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { "1": 1 } } } },
     fila: status.map((situacao, i) => {
       const competidor = v7();
@@ -63,6 +63,14 @@ it("nunca mostra retrato antigo como confirmado e volta sozinha quando o Hub res
   await controle.atualizar();
   expect(historico.at(-1)).toMatchObject({ confirmado: false, mensagem: "O ponteiro da brete precisa de conferência." });
   controle.encerrar();
+});
+
+it("reconhece um Hub restaurado mesmo quando a sequência dele já passou da anterior", async () => {
+  const historico: Acompanhamento[] = [], conhecidas: unknown[] = [], primeiro = retrato(["NA_BRETE"], 5), restaurado = retrato(["NA_BRETE"], 9);
+  const controle = acompanharCancha({ ler: (_sinal, conhecida) => { conhecidas.push(conhecida); return Promise.resolve(conhecida ? { ...restaurado, ancora_conferida: { ...conhecida, reconhecida: false } } : primeiro); }, aoMudar: (situacao) => historico.push(situacao), aoRecusar: () => undefined });
+  await controle.atualizar(); expect(historico.at(-1)).toMatchObject({ regrediu: false });
+  await controle.atualizar(); expect(historico.at(-1)).toMatchObject({ confirmado: true, regrediu: true, estado: { cursor_seq: 9 } });
+  expect(conhecidas).toEqual([null, primeiro.ancora]); controle.encerrar();
 });
 
 it("junta avisos seguidos, corta consulta sem resposta e recusa no toque um retrato vencido", async () => {

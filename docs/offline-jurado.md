@@ -4,11 +4,11 @@ O Hub expõe `GET /api/v1/canchas/:canchaId/estado-jurado` para jurado autentica
 
 `apps/web/src/lib/offline-db.ts` contém a base local em Dexie/IndexedDB. O retrato e cada armada são atualizados na mesma transação local. A fila mantém a ordem de gravação por cancha, usa um identificador UUIDv7 por armada e guarda o identificador do dispositivo. Ela usa os mesmos motores esportivos do Hub para avançar o ponteiro, inclusive para repetição, e não armazena PIN nem token de acesso.
 
-A drenagem exige Web Locks em contexto seguro, ocorre em ordem e não troca de usuário enquanto houver lançamentos pendentes. Uma perda de conexão ou resposta preserva a armada para repetição com os mesmos dados e identificador. Uma recusa do Hub bloqueia a fila para conferência; um conflito registrado pelo Hub preserva os identificadores do julgamento conflitante e do ativo, e interrompe a drenagem. A fila não descarta essas situações automaticamente. Após confirmar a última armada, os retratos locais daquela cancha passam a exigir nova leitura do Hub antes de outro lançamento.
+A drenagem exige Web Locks em contexto seguro, ocorre em ordem e não troca de usuário enquanto houver lançamentos pendentes. Uma perda de conexão ou resposta preserva a armada para repetição com os mesmos dados e identificador. Uma recusa do Hub bloqueia a fila para conferência; um conflito registrado pelo Hub preserva os identificadores do julgamento conflitante e do ativo, e interrompe a drenagem. A fila não descarta essas situações automaticamente. Depois da última confirmação, o próximo lançamento exige um retrato do Hub que já inclua as armadas enviadas; a própria confirmação costuma trazê-lo (veja "Continuidade quando o Hub cai ou é trocado").
 
 Os testes automatizados de unidade usam uma implementação de IndexedDB para teste. Além deles, a base foi exercitada em Chromium com IndexedDB real e um Hub real em banco descartável: oito armadas foram gravadas com a rede desconectada, o banco local foi fechado e reaberto, a primeira resposta do Hub foi interrompida após a gravação e a fila foi reenviada na ordem, sem duplicação. O estado foi então reconciliado com o Hub.
 
-Esta é uma base de armazenamento e sincronização: o terminal do jurado permite lançar, desfazer e sincronizar armadas. Ainda faltam a resolução operacional de recusas e conflitos, a validação física dos equipamentos e os demais testes de aceitação do sistema. Não considerar o terminal offline ou o pré-voo concluídos por esta base.
+Esta é uma base de armazenamento e sincronização: o terminal do jurado permite lançar, desfazer e sincronizar armadas. Recusas e conflitos são resolvidos na própria tela, com a comissão. Ainda faltam a validação física dos equipamentos e os demais testes de aceitação do sistema. Não considerar o terminal offline ou o pré-voo concluídos por esta base.
 
 A preparação do shell offline está disponível como infraestrutura em `apps/web/public/sw-jurado.js` e `apps/web/src/lib/shell-jurado.ts`, e está conectada à consulta em desenvolvimento, que permite guardar a tela básica. O service worker aceita somente a rota operacional exata de uma cancha e um rodeio com UUIDv7, e só guarda o HTML quando a resposta pública contém o marcador `x-gestaocampeira-shell: jurado-v1`. Arquivos estáticos do Next são armazenados sem credenciais; requisições à API, autenticação e demais rotas não são armazenadas. Uma falha ao buscar os arquivos impede a confirmação de preparo. Nenhum retrato ou armada é apagado ao atualizar o cache.
 
@@ -22,7 +22,7 @@ O service worker também permite buscar pela rede arquivos estáticos que ainda 
 
 A consulta online também lê a fila IndexedDB da cancha no aparelho e apresenta a quantidade de itens guardados, pendências de outro usuário e situações de conflito ou bloqueio. A leitura não modifica os itens. O terminal também registra novas armadas no aparelho. A exibição de fila vazia e de um registro de teste pertencente a outro usuário foi conferida em Chromium com IndexedDB e Hub reais, em ambiente descartável.
 
-A consulta permite solicitar a sincronização das armadas pendentes do próprio usuário autenticado. A fila é drenada em ordem sob Web Locks, e itens de outro usuário, conflitos ou recusas não são enviados silenciosamente. Ao esvaziar a fila, a tela busca e guarda o retrato atualizado do Hub antes de confirmar a reconciliação. Em Chromium com Hub e IndexedDB reais, duas armadas previamente registradas foram enviadas pela tela; a primeira resposta foi interrompida após a gravação no Hub, e uma nova tentativa reenviou o mesmo identificador, sem duplicação. Isso não testa criação pela tela, desfazer offline ou recarga F5 offline.
+A consulta permite solicitar a sincronização das armadas pendentes do próprio usuário autenticado. A fila é drenada em ordem sob Web Locks, e itens de outro usuário, conflitos ou recusas não são enviados silenciosamente. Ao esvaziar a fila, a tela guarda o retrato que veio na última confirmação ou, na falta dele, busca um novo no Hub antes de confirmar a reconciliação. Em Chromium com Hub e IndexedDB reais, duas armadas previamente registradas foram enviadas pela tela; a primeira resposta foi interrompida após a gravação no Hub, e uma nova tentativa reenviou o mesmo identificador, sem duplicação. Isso não testa criação pela tela, desfazer offline ou recarga F5 offline.
 
 Se a fila for esvaziada e a leitura do retrato falhar, uma nova consulta à cancha tenta reconciliar o estado local usando um retrato atualizado do Hub. O bloqueio local não é removido se o retrato for antigo ou se surgirem pendências. A recuperação de um retrato marcado para reconciliação também foi verificada em Chromium com IndexedDB e Hub reais.
 
@@ -46,4 +46,28 @@ O teste reproduzível `pnpm --filter @gestao-campeira/web test:e2e:jurado` cria 
 
 Na revisão de segurança, a operação composta foi corrigida para não criar um check-in transitório da equipe seguinte quando a armada é desfeita na mesma transação. A regra foi aplicada ao Hub e ao espelho da nuvem; testes verificam ausência de check-in indevido, preservação de um check-in anterior e o carimbo normal quando a chamada é efetiva.
 
-Após a última confirmação, se o Hub ficar indisponível antes da leitura do retrato atualizado, o retrato local permanece marcado para reconciliação e novos lançamentos são bloqueados até nova consulta. Esse caso de disponibilidade ainda precisa ser resolvido sem aceitar uma sequência divergente.
+## Continuidade quando o Hub cai ou é trocado
+
+**O problema.** Confirmada a última armada, o aparelho precisava de uma nova leitura do Hub para saber quem é o próximo. Se o Hub caísse nesse intervalo, o jurado ficava parado. Usar o retrato antigo não é seguro: outra pessoa pode ter mudado a brete. O número de sequência dos eventos também não prova nada, porque um Hub restaurado de uma cópia antiga reutiliza números com eventos diferentes.
+
+**Confirmação com retrato.** `POST .../julgamentos` e `POST .../julgamentos-desfeitos-offline` aceitam `?confirmacao=evento|retrato&ancora=<seq>.<identificador>`. A resposta passa a trazer o evento gravado e, na última armada da fila, o retrato da cancha lido depois da gravação. O aparelho troca fila, arquivo, referência e retrato em uma única transação local. Uma falha ao montar o retrato nunca invalida a armada já gravada: nesse caso os lançamentos esperam uma nova leitura do Hub, como antes.
+
+**Âncora do histórico.** O aparelho guarda o número e o identificador do último evento do Hub que viu na cancha. O Hub responde se ainda reconhece esse evento. Se não reconhecer, recusa a armada nova antes de gravar (`409`, código `HISTORICO_DIVERGENTE`), o aparelho para de lançar e de enviar, e o bloqueio sobrevive a recarga da página. Se o Hub voltar a reconhecer o evento, o bloqueio termina sozinho.
+
+**Conferência do histórico.** A tela pergunta ao Hub (`GET .../armadas/situacao`) quais armadas já confirmadas não existem mais nele e as lista. Ao escolher reenviar, elas voltam à posição original da fila, com os mesmos identificadores e horários, e o Hub valida cada uma de novo. A troca fica registrada no aparelho como ocorrência.
+
+**Armada recusada ou em conflito.** A tela mostra o motivo do Hub e quem está na brete segundo ele. O jurado pode tentar de novo com a mesma armada. Não aproveitá-la exige PIN do juiz chefe ou da direção campeira e motivo; o Hub guarda o conteúdo original na auditoria e recusa a mesma armada se ela reaparecer (`POST .../armadas-recusadas/desconsiderar`). Conflitos passam pela revisão da comissão já existente. A armada só sai da fila quando o Hub informa a decisão, inclusive se a resposta anterior tiver se perdido, e continua no arquivo do aparelho.
+
+**Consulta automática.** O terminal consulta o Hub a cada quatro segundos e a cada aviso em tempo real, e diz se o Hub está respondendo. Se a brete mudar no instante do toque, nada é lançado.
+
+**O que foi testado.** `test:e2e:jurado` também executa `jurado-continuidade.mjs`, com Hub, banco e Chromium reais: o Hub é derrubado logo após confirmar a única armada, com as demais consultas bloqueadas, e o jurado lança mais duas; o Hub volta de uma cópia sem a última armada, o aparelho detecta, reenvia e o banco termina com os mesmos identificadores, sem duplicação; e uma equipe é pulada enquanto o aparelho está sem rede, a armada é recusada, o PIN do jurado não basta para descartá-la e o do juiz chefe conclui a decisão.
+
+**Limites que permanecem.**
+
+- Se a confirmação chegar sem retrato e o Hub cair, os lançamentos esperam o Hub.
+- Se só o aparelho perder a rede, a cancha pode seguir sem ele; as armadas que não couberem na nova ordem serão recusadas e irão para conferência.
+- Um Hub restaurado também precisa ser conferido com a nuvem: o espelho recusa um identificador já usado com outro conteúdo e a sincronização para até essa conferência.
+- Uma decisão de não aproveitar armada que se perca com a troca do Hub fica apenas no arquivo do aparelho e na nuvem, se já tiver sincronizado.
+- A nuvem deve ser atualizada antes do Hub, porque o espelho recusa tipos de evento que não conhece.
+- Offline, a assinatura do token e a revogação do usuário não são verificadas, e o relógio do aparelho não é atestado.
+- Som, vibração, toque com luva e leitura sob sol não foram comprovados em equipamento de campo.

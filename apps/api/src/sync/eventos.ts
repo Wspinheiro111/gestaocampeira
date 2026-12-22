@@ -18,6 +18,7 @@ import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
 import { aplicarRevisao, revisaoEventoSchema } from "../cancha/revisar.js";
 import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar.js";
 import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
+import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -88,6 +89,11 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de revisão inválido.");
             if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.revisado_em !== evento.occurred_at) throw new ErroSync(409, "Revisão fora do escopo do evento.");
             await aplicarRevisao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
+          } else if (evento.event_type === "ARMADA_RECUSADA_DESCONSIDERADA") {
+            const resultado = desconsideradasEventoSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de armada desconsiderada inválido.");
+            if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.registrado_em !== evento.occurred_at) throw new ErroSync(409, "Decisão fora do escopo do evento.");
+            await aplicarDesconsideracao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
           } else if (evento.event_type === "JULGAMENTO_DESFEITO") {
             const resultado = desfazerEventoSchema.safeParse(evento.payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de correção inválido.");

@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { io } from "socket.io-client";
-import { estadoNarradorSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { escreverAncora, estadoNarradorSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { EstadoNarrador } from "@gestao-campeira/contracts";
 import { acompanharCancha } from "../../../lib/acompanhar-cancha";
 import type { Acompanhamento } from "../../../lib/acompanhar-cancha";
@@ -74,8 +74,8 @@ function Cockpit({ canchaId, rodeio, sessao, aoSair }: { canchaId: string; rodei
     montado.current = true; dispositivo.current = idDispositivo();
     const caminho = `/api/v1/canchas/${encodeURIComponent(canchaId)}/estado-narrador`;
     const controle = acompanharCancha({
-      ler: async (sinal) => {
-        const retrato = estadoNarradorSchema.parse(await requisitar(caminho, sessao.token, undefined, sessao.hub, sinal));
+      ler: async (sinal, conhecida) => {
+        const retrato = estadoNarradorSchema.parse(await requisitar(`${caminho}${conhecida ? `?ancora=${escreverAncora(conhecida)}` : ""}`, sessao.token, undefined, sessao.hub, sinal));
         if (retrato.cancha_id !== canchaId || retrato.rodeio_id !== rodeio) throw new Error("O Hub respondeu com dados de outra cancha.");
         return retrato;
       },

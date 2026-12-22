@@ -11,7 +11,7 @@ import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.
 // Executa somente com dados e PINs de demonstração em banco temporário. CAPTURAS=pasta grava as telas para conferência visual.
 const rodeio = "018f7f11-0000-7000-8000-000000000002", cancha = "018f7f11-0000-7000-8000-000000000004", modalidade = "018f7f11-0000-7000-8000-000000000014";
 const TAMANHOS = [[1024, 768], [768, 1024], [1280, 800], [1366, 768]];
-const capturas = process.env.CAPTURAS;
+const capturas = process.env.CAPTURAS, ENDERECO_ESTADO = /\/estado-narrador(\?|$)/;
 
 const pasta = await mkdtemp(join(tmpdir(), "gestaocampeira-narrador-e2e-"));
 let hub, web, browser;
@@ -53,7 +53,7 @@ try {
   const contexto = await browser.newContext({ viewport: { width: 1024, height: 768 }, acceptDownloads: true }); contexto.setDefaultTimeout(10_000);
   const pagina = await contexto.newPage(); const errosPagina = [], recebido = [];
   pagina.on("pageerror", erro => errosPagina.push(erro.message));
-  pagina.on("response", resposta => { if (resposta.url().endsWith("/estado-narrador") && resposta.ok()) recebido.push(resposta.text().catch(() => "")); });
+  pagina.on("response", resposta => { if (new URL(resposta.url()).pathname.endsWith("/estado-narrador") && resposta.ok()) recebido.push(resposta.text().catch(() => "")); });
   const botao = nome => pagina.getByRole("button", { name: nome, exact: true });
   const brete = pagina.getByRole("region", { name: "Na brete" }), fila = pagina.getByRole("region", { name: "Fila da mangueira" }), ultimo = pagina.getByRole("region", { name: "Último lançamento" });
   const ordem = () => consultar("select o.inscricao_id, o.status, o.posicao, o.volta_id, o.competidor_atual_id, i.codigo_formacao as codigo from ordem_chamada o join inscricoes i on i.id = o.inscricao_id order by o.posicao");
@@ -169,7 +169,7 @@ try {
   await armada(); await brete.getByText(`${c} · Laçador 2 de 2`, { exact: false }).waitFor();
 
   // Só para o desenho da tela: equipe de quatro, nomes longos, insight, descanso curto e puladas ao mesmo tempo.
-  await contexto.route("**/estado-narrador", async rota => {
+  await contexto.route(ENDERECO_ESTADO, async rota => {
     const resposta = await rota.fetch(); const estado = await resposta.json();
     for (const item of estado.fila) {
       const base = item.membros[0];
@@ -183,7 +183,7 @@ try {
   });
   await brete.getByText("Tio Bagual do Passo 1", { exact: true }).first().waitFor({ timeout: 10_000 });
   await conferirSemRolagem("equipe-de-quatro");
-  await contexto.unroute("**/estado-narrador");
+  await contexto.unroute(ENDERECO_ESTADO);
 
   const guardado = await pagina.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
   assert.ok(!guardado.includes("eyJ"), "A sessão não pode ficar gravada no aparelho.");

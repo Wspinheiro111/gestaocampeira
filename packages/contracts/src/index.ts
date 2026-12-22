@@ -88,7 +88,7 @@ export const tiroDeLacoConfigSchema = z.object({
 export type TiroDeLacoConfig = z.infer<typeof tiroDeLacoConfigSchema>;
 export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
@@ -114,11 +114,24 @@ const itemFilaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo: nome
   membros: z.array(membroFilaSchema).min(1).max(10),
   armadas: z.array(z.strictObject({ competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema })),
   ponteiro: z.strictObject({ competidor_id: uuidV7Schema, ordem_membro: positiveCount, numero_tentativa: positiveCount }).nullable(), conflitos_pendentes: count });
+// Último evento conhecido do rodeio. O par identifica o histórico: um Hub restaurado de cópia antiga reutiliza números de sequência, nunca identificadores.
+export const ancoraHistoricoSchema = z.strictObject({ seq: positiveCount, client_mutation_id: uuidV7Schema });
+export type AncoraHistorico = z.infer<typeof ancoraHistoricoSchema>;
+export const ancoraConferidaSchema = ancoraHistoricoSchema.extend({ reconhecida: z.boolean() });
+export function escreverAncora(ancora: AncoraHistorico): string { return `${ancora.seq}.${ancora.client_mutation_id}`; }
+/** Forma textual usada na consulta HTTP; o conteúdo é conferido pelo mesmo contrato. */
+export const ancoraConsultaSchema = z.string().regex(/^[1-9]\d{0,15}\.[0-9a-f-]{36}$/).transform((texto) => { const [seq, id] = texto.split("."); return { seq: Number(seq), client_mutation_id: id }; }).pipe(ancoraHistoricoSchema);
 export const estadoJuradoSchema = z.strictObject({
   tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema, usuario_id: uuidV7Schema, cancha_id: uuidV7Schema, cursor_seq: count, gerado_em: utcTimestampSchema,
+  ancora: ancoraHistoricoSchema.nullable(), ancora_conferida: ancoraConferidaSchema.nullable(),
   volta: z.strictObject({ id: uuidV7Schema, numero: positiveCount, fase: z.enum(["CLASSIFICATORIA", "FORCA_FINAL", "MATA_MATA", "DESEMPATE"]), forca: z.string().nullable(), modalidade_id: uuidV7Schema, modalidade_nome: nomeSchema, tipo_motor: z.enum(["TIRO_DE_LACO", "VACA_PARADA"]), regras: tiroDeLacoConfigSchema }).nullable(),
   fila: z.array(itemFilaSchema),
 });
+// Acompanha a confirmação de uma armada quando o terminal pede: o tablet sai da rede já com o retrato que inclui o que acabou de enviar.
+export const confirmacaoJuradoSchema = z.strictObject({ evento: ancoraHistoricoSchema.nullable(), ancora_conferida: ancoraConferidaSchema.nullable(), retrato: estadoJuradoSchema.nullable() });
+export type ConfirmacaoJurado = z.infer<typeof confirmacaoJuradoSchema>;
+// Recusa específica: o Hub não reconhece o último evento que o aparelho já tinha visto, sinal de cópia antiga restaurada.
+export const recusaHistoricoSchema = z.object({ erro: z.string(), codigo: z.literal("HISTORICO_DIVERGENTE") });
 const entidadeFilaSchema = z.strictObject({ nome: nomeSchema, cidade_uf: nomeSchema, regiao: z.string().nullable() });
 // Retrato do cockpit: acrescenta somente dados de anúncio público, sem documentos nem contatos.
 export const estadoNarradorSchema = estadoJuradoSchema.extend({
@@ -139,6 +152,14 @@ export const breteAtualizadaSchema = z.strictObject({ cancha_id: uuidV7Schema, v
 export type BreteAtualizada = z.infer<typeof breteAtualizadaSchema>;
 export const homologacaoPinSchema = mutationSchema.extend({ pin: pinSchema }).strict();
 export const revisaoJulgamentoSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), resultado_binario: resultadoBinarioSchema }).strict();
+export const cancelamentoLocalSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ocorrido_no_dispositivo_em: utcTimestampSchema });
+/** Armada guardada no aparelho que o Hub não aceitou; o jurado de origem acompanha a decisão da comissão. */
+export const armadaRecusadaSchema = z.strictObject({ juiz_id: uuidV7Schema, julgamento: julgamentoSchema, cancelamento: cancelamentoLocalSchema.nullable() });
+export const desconsiderarArmadasSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), armadas: z.array(armadaRecusadaSchema).min(1).max(50) }).strict();
+/** Como o Hub enxerga uma armada enviada por um aparelho; permite retomar decisões cuja resposta se perdeu. */
+export const situacaoArmadaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, situacao: z.enum(["REGISTRADA", "CONFLITO_PENDENTE", "DESCONSIDERADA", "DESCONHECIDA"]), resultado_ativo: resultadoBinarioSchema.nullable() });
+export type SituacaoArmada = z.infer<typeof situacaoArmadaSchema>;
+export const situacaoArmadasSchema = z.strictObject({ armadas: z.array(situacaoArmadaSchema).max(40) });
 export const publicCompetidorDTOSchema = z.object({ id: uuidV7Schema, nomeExibicao: nomeSchema, entidadeNome: nomeSchema.nullable(), cidadeUf: z.string().nullable() }).strict();
 export type PublicCompetidorDTO = z.infer<typeof publicCompetidorDTOSchema>;
 export function formatPublicDisplayName(nome: string, apelidoCancha: string | null, isMenor: boolean, mascararNomePublico: boolean): string {

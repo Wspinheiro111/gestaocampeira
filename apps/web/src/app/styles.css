@@ -27,3 +27,8 @@ main { max-width: 1400px; padding: 32px 32px 50px; width:100%; }.titulo { displa
 .consulta-jurado .consulta-nome { font-size: 2rem; font-weight: 800; }
 .consulta-jurado li { margin-bottom: .75rem; }
 .jurado-acoes { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap:12px; margin:1rem 0; }
+.jurado .jurado-conexao { font-size:16px; margin:.5rem 0 0; }.jurado .sem-hub { border-left:6px solid #a1271d; padding-left:10px; font-weight:700; }
+.jurado-conferencia { border:4px solid #a1271d; padding:1rem; margin:1rem 0; }.jurado-conferencia h2 { margin:0 0 .5rem; font-size:28px; }.jurado-conferencia button { margin-top:12px; }
+.jurado-dialogo { width:min(720px, calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; background:#fff; color:#09090b; border:3px solid #18181b; padding:24px; }.jurado-dialogo::backdrop { background:rgb(9 9 11 / .7); }.jurado-dialogo h2 { margin:0 0 12px; font-size:28px; }.jurado-dialogo form { max-width:none; margin:16px 0; }
+.jurado fieldset { border:2px solid #18181b; padding:12px 16px; margin:0; min-width:0; }.jurado legend { font-size:20px; font-weight:700; padding:0 6px; }.jurado .jurado-opcao { display:flex; align-items:center; gap:14px; min-height:56px; font-size:20px; }.jurado .jurado-opcao input { width:32px; height:32px; min-height:0; flex:none; padding:0; }
+.jurado .jurado-dialogo input:not([type="password"], [type="radio"], [type="checkbox"]) { font-size:20px; font-weight:400; }

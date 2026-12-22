@@ -1,8 +1,9 @@
-import type { EstadoNarrador } from "@gestao-campeira/contracts";
+import type { AncoraHistorico, EstadoNarrador } from "@gestao-campeira/contracts";
 import { ErroHttp } from "./api";
 
-export type Acompanhamento = {
-  estado: EstadoNarrador | null;
+type Retrato = Pick<EstadoNarrador, "cursor_seq" | "ancora" | "ancora_conferida">;
+export type Acompanhamento<T extends Retrato = EstadoNarrador> = {
+  estado: T | null;
   /** Verdadeiro somente enquanto o Hub confirma o retrato; dado antigo nunca passa por atual. */
   confirmado: boolean;
   recebidoEm: number | null;
@@ -10,9 +11,10 @@ export type Acompanhamento = {
   /** O histórico do Hub recuou: sinal de backup restaurado ou de troca de equipamento. */
   regrediu: boolean;
 };
-type Opcoes = {
-  ler: (sinal: AbortSignal) => Promise<EstadoNarrador>;
-  aoMudar: (situacao: Acompanhamento) => void;
+type Opcoes<T extends Retrato> = {
+  /** Recebe o último evento conhecido para o Hub dizer se ele ainda faz parte do histórico. */
+  ler: (sinal: AbortSignal, conhecida: AncoraHistorico | null) => Promise<T>;
+  aoMudar: (situacao: Acompanhamento<T>) => void;
   aoRecusar: (erro: ErroHttp) => void;
   intervaloMs?: number; validadeMs?: number; limiteMs?: number;
 };
@@ -21,13 +23,13 @@ type Opcoes = {
  * Mantém o retrato da cancha em dia. Avisos em tempo real apenas pedem nova consulta: a tela nunca monta
  * a fila a partir de mensagens soltas, que podem chegar fora de ordem ou se perder.
  */
-export function acompanharCancha({ ler, aoMudar, aoRecusar, intervaloMs = 4000, validadeMs = 10_000, limiteMs = 5000 }: Opcoes) {
-  let situacao: Acompanhamento = { estado: null, confirmado: false, recebidoEm: null, mensagem: null, regrediu: false };
+export function acompanharCancha<T extends Retrato>({ ler, aoMudar, aoRecusar, intervaloMs = 4000, validadeMs = 10_000, limiteMs = 5000 }: Opcoes<T>) {
+  let situacao: Acompanhamento<T> = { estado: null, confirmado: false, recebidoEm: null, mensagem: null, regrediu: false };
   let encerrado = false, repetir = false, falhas = 0;
   let emCurso: Promise<void> | null = null;
   let proxima: ReturnType<typeof setTimeout> | undefined, validade: ReturnType<typeof setTimeout> | undefined;
   let cancelar: AbortController | null = null;
-  const publicar = (mudanca: Partial<Acompanhamento>) => { situacao = { ...situacao, ...mudanca }; aoMudar(situacao); };
+  const publicar = (mudanca: Partial<Acompanhamento<T>>) => { situacao = { ...situacao, ...mudanca }; aoMudar(situacao); };
 
   async function consultar(): Promise<void> {
     do {
@@ -35,13 +37,13 @@ export function acompanharCancha({ ler, aoMudar, aoRecusar, intervaloMs = 4000, 
       const controle = new AbortController(); cancelar = controle;
       const prazo = setTimeout(() => controle.abort(), limiteMs);
       try {
-        const estado = await ler(controle.signal);
+        const estado = await ler(controle.signal, situacao.estado?.ancora ?? null);
         if (encerrado) return;
         falhas = 0;
         const anterior = situacao.estado;
         clearTimeout(validade);
         validade = setTimeout(() => publicar({ confirmado: false, mensagem: "O Hub parou de responder." }), validadeMs);
-        publicar({ estado, confirmado: true, recebidoEm: Date.now(), mensagem: null, regrediu: situacao.regrediu || (anterior !== null && estado.cursor_seq < anterior.cursor_seq) });
+        publicar({ estado, confirmado: true, recebidoEm: Date.now(), mensagem: null, regrediu: situacao.regrediu || estado.ancora_conferida?.reconhecida === false || (anterior !== null && estado.cursor_seq < anterior.cursor_seq) });
       } catch (falha) {
         if (encerrado) return;
         if (falha instanceof ErroHttp && [401, 403, 404].includes(falha.status)) { encerrar(); aoRecusar(falha); return; }

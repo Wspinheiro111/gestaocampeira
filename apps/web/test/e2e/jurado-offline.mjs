@@ -89,7 +89,7 @@ try {
   const requisicaoIniciada = new Promise(resolve => { avisarRequisicao = resolve; });
   const redeSuspensa = new Promise(resolve => { liberarRequisicao = resolve; });
   let atrasar = true;
-  await contexto.route("**/julgamentos", async rota => {
+  await contexto.route(/\/julgamentos\?/, async rota => {
     if (atrasar) { atrasar = false; avisarRequisicao(); await redeSuspensa; await rota.abort("failed"); }
     else await rota.continue();
   });
@@ -113,7 +113,7 @@ try {
   await pagina.getByText("10 armada(s) preservada(s) neste aparelho.").waitFor();
   await pagina.getByRole("button", { name: "Abrir lançamentos" }).click();
   let primeira = true; const pares = [];
-  await contexto.route("**/julgamentos-desfeitos-offline", async rota => {
+  await contexto.route(/\/julgamentos-desfeitos-offline\?/, async rota => {
     pares.push(rota.request().postDataJSON());
     if (primeira) { primeira = false; await rota.fetch({ timeout: 30_000 }); await rota.abort("failed"); }
     else await rota.continue();

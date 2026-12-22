@@ -229,13 +229,14 @@ export const pre_inscricoes_fila = sqliteTable("pre_inscricoes_fila", {
   payload_membros_json: text("payload_membros_json").notNull(),
   status: text("status").notNull().default("AGUARDANDO_BALCAO"),
   inscricao_gerada_id: text("inscricao_gerada_id"),
+  expira_em: text("expira_em").notNull(),
+  created_at: text("created_at").notNull(),
+  // As colunas abaixo entraram na migração 0004; o ALTER TABLE as põe no fim, e o esquema precisa seguir a mesma ordem.
   // Preenchida somente quando o código curto é de recompra: aponta a inscrição eliminada que volta à prova.
   inscricao_origem_id: text("inscricao_origem_id").references((): AnySQLiteColumn => inscricoes.id),
   termo_aceite_versao: text("termo_aceite_versao"),
   termo_aceite_em: text("termo_aceite_em"),
   termo_aceite_ip: text("termo_aceite_ip"),
-  expira_em: text("expira_em").notNull(),
-  created_at: text("created_at").notNull(),
 }, (t) => [
   check("ck_pre_inscricoes_fila_codigo_curto_1", sql`length(codigo_curto) = 4 AND codigo_curto NOT GLOB '*[^A-HJ-NP-Z2-9]*'`),
   check("ck_pre_inscricoes_fila_status_1", sql`status IN ('AGUARDANDO_BALCAO', 'RESGATADA', 'EXPIRADA', 'CANCELADA')`),

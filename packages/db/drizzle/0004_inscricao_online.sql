@@ -61,7 +61,7 @@ ALTER TABLE `pre_inscricoes_fila` ADD `termo_aceite_versao` text;--> statement-b
 ALTER TABLE `pre_inscricoes_fila` ADD `termo_aceite_em` text;--> statement-breakpoint
 ALTER TABLE `pre_inscricoes_fila` ADD `termo_aceite_ip` text;--> statement-breakpoint
 DROP VIEW `prefila_balcao`;--> statement-breakpoint
-CREATE VIEW `prefila_balcao` AS select "id", "tenant_id", "rodeio_id", "modalidade_id", "categoria_id", "codigo_curto", "payload_membros_json", "status", "inscricao_gerada_id", "inscricao_origem_id", "termo_aceite_versao", "termo_aceite_em", "termo_aceite_ip", "expira_em", "created_at" from "pre_inscricoes_fila";
+CREATE VIEW `prefila_balcao` AS select "id", "tenant_id", "rodeio_id", "modalidade_id", "categoria_id", "codigo_curto", "payload_membros_json", "status", "inscricao_gerada_id", "expira_em", "created_at", "inscricao_origem_id", "termo_aceite_versao", "termo_aceite_em", "termo_aceite_ip" from "pre_inscricoes_fila";
 --> statement-breakpoint
 CREATE TRIGGER trg_cobrancas_online_escopo BEFORE INSERT ON cobrancas_online
 WHEN NOT EXISTS (SELECT 1 FROM transacoes_financeiras t WHERE t.id = NEW.transacao_id AND t.tenant_id = NEW.tenant_id AND t.rodeio_id = NEW.rodeio_id

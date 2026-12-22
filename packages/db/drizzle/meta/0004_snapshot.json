@@ -2898,6 +2898,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "expira_em": {
+          "name": "expira_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "inscricao_origem_id": {
           "name": "inscricao_origem_id",
           "type": "text",
@@ -2924,20 +2938,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false,
-          "autoincrement": false
-        },
-        "expira_em": {
-          "name": "expira_em",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
           "autoincrement": false
         }
       },
@@ -4821,6 +4821,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "expira_em": {
+          "name": "expira_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "inscricao_origem_id": {
           "name": "inscricao_origem_id",
           "type": "text",
@@ -4848,25 +4862,11 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "expira_em": {
-          "name": "expira_em",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
         }
       },
       "name": "prefila_balcao",
       "isExisting": false,
-      "definition": "select \"id\", \"tenant_id\", \"rodeio_id\", \"modalidade_id\", \"categoria_id\", \"codigo_curto\", \"payload_membros_json\", \"status\", \"inscricao_gerada_id\", \"inscricao_origem_id\", \"termo_aceite_versao\", \"termo_aceite_em\", \"termo_aceite_ip\", \"expira_em\", \"created_at\" from \"pre_inscricoes_fila\""
+      "definition": "select \"id\", \"tenant_id\", \"rodeio_id\", \"modalidade_id\", \"categoria_id\", \"codigo_curto\", \"payload_membros_json\", \"status\", \"inscricao_gerada_id\", \"expira_em\", \"created_at\", \"inscricao_origem_id\", \"termo_aceite_versao\", \"termo_aceite_em\", \"termo_aceite_ip\" from \"pre_inscricoes_fila\""
     },
     "sync_outbox": {
       "columns": {

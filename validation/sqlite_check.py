@@ -40,7 +40,8 @@ def run():
                 db.execute(statement)
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
-        total_tabelas = 25 + int('hub_authorities' in SQL.read_text()) + int('preflight_impressoes' in SQL.read_text())
+        total_tabelas = 25 + sum(f'CREATE TABLE `{nome}`' in SQL.read_text() for nome in (
+            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway'))
         ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):
@@ -161,6 +162,38 @@ def run():
             fail('recibo nao reutiliza identificador do ticket', 'INSERT INTO mutation_receipts (client_mutation_id,tenant_id,request_hash,result_json,created_at) VALUES (?,?,?,?,?)', (uid(900),uid(1),'hash','{}',NOW))
             db.execute('INSERT INTO mutation_receipts (client_mutation_id,tenant_id,request_hash,result_json,created_at) VALUES (?,?,?,?,?)', (uid(902),uid(1),'hash','{}',NOW))
             fail('ticket nao reutiliza identificador de recibo', impressao_sql, (uid(902),uid(4),uid(901),'hash','PV-OUTRO','EM_ENVIO',NOW,NOW))
+        if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cobrancas_online'").fetchone()[0]:
+            lancamento_sql = 'INSERT INTO transacoes_financeiras (id,client_mutation_id,tenant_id,rodeio_id,inscricao_id,tipo,origem,metodo,valor_bruto_centavos,valor_liquido_ctg_centavos,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
+            db.execute(lancamento_sql, (uid(920),uid(921),uid(1),uid(4),uid(93),'INSCRICAO','ONLINE','PIX',1000,900,'PENDENTE',NOW))
+            fail('lancamento nao muda de valor', 'UPDATE transacoes_financeiras SET valor_bruto_centavos=1 WHERE id=?', (uid(920),))
+            fail('lancamento nao muda de forma de pagamento', "UPDATE transacoes_financeiras SET metodo='DINHEIRO' WHERE id=?", (uid(920),))
+            cobranca_sql = 'INSERT INTO cobrancas_online (transacao_id,tenant_id,rodeio_id,inscricao_id,provider,vence_em,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)'
+            fail('cobranca de outra inscricao rejeitada', cobranca_sql, (uid(920),uid(1),uid(4),uid(10),'SANDBOX',NOW,NOW,NOW))
+            cobranca = (uid(920),uid(1),uid(4),uid(93),'SANDBOX',NOW,NOW,NOW)
+            db.execute(cobranca_sql, cobranca)
+            fail('cobranca sem REPLACE', cobranca_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), cobranca)
+            fail('cobranca sem exclusao fisica', 'DELETE FROM cobrancas_online WHERE transacao_id=?', (uid(920),))
+            db.execute("UPDATE cobrancas_online SET status='ABERTA' WHERE transacao_id=?", (uid(920),))
+            fail('cobranca aberta nao volta a ser criada', "UPDATE cobrancas_online SET status='CRIANDO' WHERE transacao_id=?", (uid(920),))
+            db.execute("UPDATE cobrancas_online SET status='ENCERRADA' WHERE transacao_id=?", (uid(920),))
+            fail('cobranca encerrada nao reabre', "UPDATE cobrancas_online SET status='ABERTA' WHERE transacao_id=?", (uid(920),))
+            aviso_sql = 'INSERT INTO webhooks_gateway (id,provider,evento_id,tipo,transacao_id,tenant_id,rodeio_id,situacao,detalhe,recebido_em) VALUES (?,?,?,?,?,?,?,?,?,?)'
+            fail('aviso de pagamento em outra entidade rejeitado', aviso_sql, (uid(922),'SANDBOX','evt-1','PAGO',uid(920),uid(2),uid(4),'APLICADO','Teste',NOW))
+            db.execute(aviso_sql, (uid(922),'SANDBOX','evt-1','PAGO',uid(920),uid(1),uid(4),'APLICADO','Teste',NOW))
+            fail('aviso de pagamento sem REPLACE pelo evento', aviso_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), (uid(923),'SANDBOX','evt-1','PAGO',uid(920),uid(1),uid(4),'APLICADO','Teste',NOW))
+            fail('aviso de pagamento imutavel', "UPDATE webhooks_gateway SET situacao='IGNORADO' WHERE id=?", (uid(922),))
+            fail('aviso de pagamento sem exclusao', 'DELETE FROM webhooks_gateway WHERE id=?', (uid(922),))
+            vinculo_sql = 'INSERT INTO competidores_vinculos_hub (competidor_hub_id,competidor_id,tenant_id,criado_em) VALUES (?,?,?,?)'
+            fail('vinculo nao cobre cadastro existente', vinculo_sql, (uid(9),uid(8),uid(1),NOW))
+            db.execute(vinculo_sql, (uid(924),uid(8),uid(1),NOW))
+            fail('vinculo sem REPLACE', vinculo_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), (uid(924),uid(9),uid(1),NOW))
+            fail('vinculo imutavel', 'UPDATE competidores_vinculos_hub SET competidor_id=? WHERE competidor_hub_id=?', (uid(9),uid(924)))
+            fail('vinculo sem exclusao', 'DELETE FROM competidores_vinculos_hub WHERE competidor_hub_id=?', (uid(924),))
+            recompra_sql = 'INSERT INTO pre_inscricoes_fila (id,tenant_id,rodeio_id,modalidade_id,codigo_curto,payload_membros_json,inscricao_origem_id,expira_em,created_at) VALUES (?,?,?,?,?,?,?,?,?)'
+            fail('codigo de recompra com origem de outra entidade rejeitado', recompra_sql, (uid(925),uid(1),uid(4),uid(7),'C7K2','[]',uid(104),NOW,NOW))
+            db.execute(recompra_sql, (uid(925),uid(1),uid(4),uid(7),'C7K2','[]',uid(93),NOW,NOW))
+            fail('origem do codigo de recompra imutavel', 'UPDATE pre_inscricoes_fila SET inscricao_origem_id=? WHERE id=?', (uid(10),uid(925)))
+            fail('aceite da pre-fila imutavel', "UPDATE pre_inscricoes_fila SET termo_aceite_versao='9' WHERE id=?", (uid(925),))
         ok('foreign_key_check sem violações',db.execute('PRAGMA foreign_key_check').fetchall()==[])
         ok('integrity_check ok',db.execute('PRAGMA integrity_check').fetchone()[0]=='ok')
         db.close()

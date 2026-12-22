@@ -25,6 +25,7 @@ import { registrarRevisao } from "./cancha/revisar.js";
 import { registrarRecusadas } from "./cancha/recusadas.js";
 import { registrarPrevia } from "./cancha/previa.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
+import { registrarAcordoRacha } from "./cancha/racha.js";
 import { registrarContingencia } from "./contingencia/rotas.js";
 import { registrarDiagnosticoBanco } from "./preflight/banco.js";
 import { registrarEnsaio } from "./preflight/ensaio.js";
@@ -149,6 +150,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarRecusadas(api, db, configuracao.jwtSecret);
       registrarPrevia(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);
+      registrarAcordoRacha(api, db, configuracao.jwtSecret);
       registrarContingencia(api, db);
       const diretorioBanco = await diretorioRealDoBanco(databaseUrl(configuracao.databaseUrl));
       registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);

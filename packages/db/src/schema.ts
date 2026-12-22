@@ -391,6 +391,7 @@ export const premiacoes_homologadas = sqliteTable("premiacoes_homologadas", {
   check("ck_premiacoes_homologadas_por_acordo_racha_1", sql`por_acordo_racha IN (0, 1)`),
   check("ck_premiacoes_homologadas_valor_premio_centavos_1", sql`valor_premio_centavos IS NULL OR typeof(valor_premio_centavos) = 'integer'`),
   check("ck_premiacoes_homologadas_pago_1", sql`pago IN (0, 1)`),
+  uniqueIndex("uq_premiacao_inscricao").on(t.inscricao_id),
 ]);
 
 export const sessoes_caixa = sqliteTable("sessoes_caixa", {

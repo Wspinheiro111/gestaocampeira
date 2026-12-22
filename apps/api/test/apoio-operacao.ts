@@ -1,5 +1,5 @@
-import { asc, eq } from "drizzle-orm";
-import { audit_logs, inscricao_membros, inscricoes, local_event_store, openDatabase, ordem_chamada, pre_inscricoes_fila, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
+import { asc, eq, inArray } from "drizzle-orm";
+import { audit_logs, canchas, homologacao_pin, inscricao_membros, inscricoes, local_event_store, modalidades, openDatabase, ordem_chamada, pre_inscricoes_fila, premiacoes_homologadas, transacoes_financeiras, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -25,6 +25,20 @@ export async function avisarPagamento(cloud: Cloud, transacaoId: string, valor_c
   const resposta = await cloud.inject({ method: "POST", url: "/api/v1/financeiro/webhooks/sandbox", headers: { "content-type": "application/json", [CABECALHO_SANDBOX]: assinarSandbox(corpo, segredoWebhook) }, payload: corpo });
   expect(resposta.statusCode, resposta.body).toBe(200);
   return resposta.json().situacao;
+}
+
+/**
+ * Prepara o Tiro de Laço Individual com uma volta classificatória de uma armada e deixa pagas as primeiras inscrições.
+ * O pagamento entra como dado da fixture, sem simular gateway.
+ */
+export async function prepararFinais(db: Banco["db"], quantidade: number, ajustes: Record<string, unknown> = {}): Promise<string[]> {
+  const lista = await db.select({ id: inscricoes.id }).from(inscricoes).where(eq(inscricoes.modalidade_id, INDIVIDUAL)).orderBy(asc(inscricoes.id)).limit(quantidade);
+  expect(lista).toHaveLength(quantidade);
+  await db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(inArray(inscricoes.id, lista.map(({ id }) => id)));
+  const regras = { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: 1, voltas_classificatorias: 1, forcas: [{ nome: "A", min_armadas: 1, max_armadas: 1 }, { nome: "B", min_armadas: 0, max_armadas: 0 }],
+    desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: true, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { "1": 50000, "2": 25000 } }, ...ajustes };
+  await db.update(modalidades).set({ modo_avaliacao: "ACUMULATIVO_FORCAS", intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify(regras) }).where(eq(modalidades.id, INDIVIDUAL));
+  return lista.map(({ id }) => id);
 }
 
 /** Nuvem e Hub reais com o rodeio de demonstração em andamento. `preparar` ajusta a nuvem antes de o Hub copiar os dados. */
@@ -82,6 +96,24 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     return ultimo;
   }
 
+  /** Julga a volta inteira na ordem sorteada, com o resultado que cada inscrição recebeu no teste. */
+  async function correrVolta(voltaId: string, resultados: Readonly<Record<string, "POSITIVA" | "NEGATIVA">>, quantas = Number.POSITIVE_INFINITY): Promise<void> {
+    await chamarPrimeira();
+    for (const { inscricao_id } of (await ordem(voltaId)).slice(0, quantas)) await julgar(voltaId, inscricao_id, resultados[inscricao_id] ?? "NEGATIVA");
+  }
+  const versaoDaPrevia = async (voltaId: string): Promise<string> => {
+    const resposta = await get(`canchas/${CANCHA}/voltas/${voltaId}/previa-homologacao`, "DIRETOR_CAMPEIRO");
+    expect(resposta.statusCode, resposta.body).toBe(200);
+    return resposta.json().versao;
+  };
+  /** Assina a volta como diretor. O endereço varia para o limite de tentativas de PIN não interferir no cenário. */
+  let assinaturas = 0;
+  async function homologar(voltaId: string) {
+    const versao_previa = await versaoDaPrevia(voltaId);
+    return hub.inject({ method: "POST", url: `/api/v1/canchas/${CANCHA}/voltas/${voltaId}/homologar`, remoteAddress: `10.1.0.${++assinaturas}`, headers: { authorization: `Bearer ${tokens.DIRETOR_CAMPEIRO}` },
+      payload: { client_mutation_id: v7(), device_id: "diretor", pin: "222222", motivo: "Conferência da comissão julgadora", versao_previa } });
+  }
+
   let sincronizados = 0;
   const enviar = (eventos: object[]) => cloud.inject({ method: "POST", url: "/api/v1/sync/events", headers: { authorization: `Bearer ${syncToken}`, "x-hub-device-id": hubDeviceId }, payload: eventos });
   /** Eventos ainda não enviados, no formato que o serviço do Hub usa. */
@@ -108,9 +140,11 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     inscricoes: await db.select().from(inscricoes).orderBy(asc(inscricoes.id)), integrantes: await db.select().from(inscricao_membros).orderBy(asc(inscricao_membros.id)),
     ordem: await db.select().from(ordem_chamada).orderBy(asc(ordem_chamada.id)), pagamentos: await db.select().from(transacoes_financeiras).orderBy(asc(transacoes_financeiras.id)),
     prefila: await db.select().from(pre_inscricoes_fila).orderBy(asc(pre_inscricoes_fila.id)), auditoria: await db.select().from(audit_logs).orderBy(asc(audit_logs.id)),
+    voltas: await db.select().from(voltas_baterias).orderBy(asc(voltas_baterias.id)), canchas: await db.select({ id: canchas.id, volta_ativa_id: canchas.volta_ativa_id }).from(canchas).orderBy(asc(canchas.id)),
+    premiacoes: await db.select().from(premiacoes_homologadas).orderBy(asc(premiacoes_homologadas.id)), pins: await db.select().from(homologacao_pin).orderBy(asc(homologacao_pin.id)),
   });
   return {
-    cloud, hub, nuvem, local, tokens, reabrirHub, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
+    cloud, hub, nuvem, local, tokens, reabrirHub, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, correrVolta, homologar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
     async encerrar() { local.client.close(); nuvem.client.close(); await hub.close(); await cloud.close(); await copia.apagar(); },
   };
 }

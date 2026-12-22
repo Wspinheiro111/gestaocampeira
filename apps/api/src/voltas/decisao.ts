@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { openDatabase, voltas_baterias } from "@gestao-campeira/db";
@@ -31,4 +32,17 @@ export async function inscricoesAssinadas(tx: Transacao, anterior: Volta, proxim
     return resultado.data.apuracao_final.finalistas;
   }
   return null;
+}
+
+/** A rodada homologada por PIN que abriu esta final e as inscrições que ela deixou na disputa. */
+export async function origemDaRodada(tx: Transacao, volta: Volta, voltasClassificatorias: number, rodeioId: string): Promise<{ anterior: Volta; assinadas: string[] } | null> {
+  const etapa = volta.numero_volta - voltasClassificatorias;
+  if (volta.fase === "FORCA_FINAL" ? etapa !== 1 : volta.fase !== "MATA_MATA" || etapa < 2) return null;
+  const faseAnterior = etapa === 1 ? "CLASSIFICATORIA" : etapa === 2 ? "FORCA_FINAL" : "MATA_MATA";
+  const candidatas = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, volta.modalidade_id), eq(voltas_baterias.tenant_id, volta.tenant_id),
+    eq(voltas_baterias.numero_volta, volta.numero_volta - 1), eq(voltas_baterias.fase, faseAnterior), eq(voltas_baterias.status, "HOMOLOGADA")));
+  const [anterior, ...outras] = etapa === 1 ? candidatas : candidatas.filter((item) => item.forca === volta.forca);
+  if (!anterior || outras.length) return null;
+  const assinadas = await inscricoesAssinadas(tx, anterior, volta, rodeioId);
+  return assinadas ? { anterior, assinadas } : null;
 }

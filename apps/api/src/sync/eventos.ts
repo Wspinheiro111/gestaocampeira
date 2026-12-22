@@ -16,6 +16,7 @@ import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
 import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
 import { aplicarRevisao, revisaoEventoSchema } from "../cancha/revisar.js";
 import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar.js";
+import { aplicarAcordoRacha, PAPEIS_RACHA, rachaEventoSchema } from "../cancha/racha.js";
 import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
@@ -31,6 +32,7 @@ const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().po
 const loteSchema = z.array(eventoSchema).min(1).max(100);
 const papeisFila: readonly string[] = PAPEIS_FILA;
 const papeisCadastro: readonly string[] = PAPEIS_CADASTRO;
+const papeisRacha: readonly string[] = PAPEIS_RACHA;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -84,6 +86,11 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de homologação inválido.");
             if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.homologada_em !== evento.occurred_at) throw new ErroSync(409, "Homologação fora do escopo do evento.");
             await aplicarHomologacao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
+          } else if (evento.event_type === "FORCA_ENCERRADA_RACHA_PIN") {
+            const resultado = rachaEventoSchema.safeParse(payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de acordo de racha inválido.");
+            if (!papeisRacha.includes(ator.role) || resultado.data.homologada_em !== evento.occurred_at) throw new ErroSync(409, "Acordo de racha fora do escopo do evento.");
+            await aplicarAcordoRacha(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
           } else if (evento.event_type === "JULGAMENTO_REVISADO") {
             const resultado = revisaoEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de revisão inválido.");

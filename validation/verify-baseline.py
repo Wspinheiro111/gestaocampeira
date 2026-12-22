@@ -74,6 +74,14 @@ def fingerprint(path):
         return objects
 
 
+def triggers_finais(path):
+    # Lidos do banco pronto: cobre gatilho recriado por migração posterior e instrução precedida de comentário.
+    with sqlite3.connect(':memory:') as db:
+        for statement in statements(path):
+            db.execute(statement)
+        return [sql for (sql,) in db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' ORDER BY rowid")]
+
+
 def main():
     original, folder = Path(sys.argv[1]), Path(sys.argv[2])
     generated = folder / '0000_initial.sql'
@@ -88,10 +96,12 @@ def main():
             print(f'DIVERGÊNCIA: {name}\n  original={old.get(name)}\n  gerado={new.get(name)}')
     if errors:
         raise SystemExit('Baseline divergente; revisar antes de adotar snapshot.')
-    triggers = [s for s in statements(original) if re.match(r'CREATE\s+TRIGGER\b', s, re.I)]
+    triggers = triggers_finais(original)
     if not triggers:
         raise SystemExit('Migration original sem triggers de proteção.')
-    generated.write_text(generated.read_text().rstrip()+'\n'+BREAK+'\n'+('\n'+BREAK+'\n').join(triggers)+'\n')
+    generated.write_text(generated.read_text().rstrip()+'\n'+BREAK+'\n'+('\n'+BREAK+'\n').join(sql+';' for sql in triggers)+'\n')
+    if triggers_finais(generated) != triggers:
+        raise SystemExit('Triggers do candidato divergem dos que as migrations deixam no banco.')
     print(f'PASS estrutura SQLite: {len(old)} tabelas/views; {len(triggers)} triggers preservados no candidato.')
 
 

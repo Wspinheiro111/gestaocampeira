@@ -341,6 +341,27 @@ export const cancelamentoLocalSchema = z.strictObject({ client_mutation_id: uuid
 /** Armada guardada no aparelho que o Hub não aceitou; o jurado de origem acompanha a decisão da comissão. */
 export const armadaRecusadaSchema = z.strictObject({ juiz_id: uuidV7Schema, julgamento: julgamentoSchema, cancelamento: cancelamentoLocalSchema.nullable() });
 export const desconsiderarArmadasSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), armadas: z.array(armadaRecusadaSchema).min(1).max(50) }).strict();
+const poteSchema = z.number().int().positive().safe();
+/** Encerramento de uma final por acordo. O valor do pote é sempre informado por quem assina; o sistema não o deduz do cadastro. */
+export const acordoRachaSchema = homologacaoPinSchema.extend({
+  motivo: motivoCadastroSchema, device_id: z.string().trim().min(1).max(200), versao_previa: z.string().regex(/^[0-9a-f]{64}$/), valor_pote_centavos: poteSchema,
+}).strict();
+const parcelaRachaSchema = z.strictObject({ inscricao_id: uuidV7Schema, valor_centavos: poteSchema });
+export const resultadoRachaSchema = z.strictObject({
+  volta_id: uuidV7Schema, forca: nomeSchema.nullable(), valor_pote_centavos: poteSchema, homologada_em: utcTimestampSchema,
+  premiacoes: z.array(parcelaRachaSchema.extend({ id: uuidV7Schema, recibo_codigo: z.string().min(1) })).min(2),
+});
+export const previaRachaSchema = z.strictObject({
+  volta_id: uuidV7Schema, modalidade_nome: nomeSchema, forca: nomeSchema.nullable(), fase: z.enum(["FORCA_FINAL", "MATA_MATA"]), numero_volta: positiveCount,
+  aviso: z.string().min(1), versao: z.string().regex(/^[0-9a-f]{64}$/),
+  finalistas: z.array(z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string().min(1), integrantes: z.array(nomeSchema).min(1) })).min(2),
+  /** Soma dos valores fixos cadastrados para as colocações em disputa. É só um lembrete: quem assina informa o pote. */
+  referencia_cadastro_centavos: poteSchema.nullable(),
+  divisao: z.array(parcelaRachaSchema).min(2).nullable(),
+});
+export type PreviaRacha = z.infer<typeof previaRachaSchema>;
+/** SPEC 9.6: acompanha toda prévia de homologação ou de acordo. */
+export const AVISO_HOMOLOGACAO = "Os cálculos abaixo são sugestão técnica. A homologação esportiva é soberana da Comissão Julgadora.";
 /** Como o Hub enxerga uma armada enviada por um aparelho; permite retomar decisões cuja resposta se perdeu. */
 export const situacaoArmadaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, situacao: z.enum(["REGISTRADA", "CONFLITO_PENDENTE", "DESCONSIDERADA", "DESCONHECIDA"]), resultado_ativo: resultadoBinarioSchema.nullable() });
 export type SituacaoArmada = z.infer<typeof situacaoArmadaSchema>;

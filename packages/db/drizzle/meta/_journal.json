@@ -43,6 +43,13 @@
       "when": 1797929048527,
       "tag": "0005_entradas_hub",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797930726451,
+      "tag": "0006_premiacao_e_racha",
+      "breakpoints": true
     }
   ]
 }

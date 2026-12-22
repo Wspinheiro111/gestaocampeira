@@ -7,6 +7,7 @@ import type { AvaliacaoVolta } from "@gestao-campeira/engines";
 import { audit_logs, canchas, competidores, entidades_tradicionalistas, homologacao_pin, hub_sync_receipts, inscricao_membros, inscricoes, julgamentos, local_event_store, modalidades, openDatabase, ordem_chamada, patrocinadores_midia, premiacoes_homologadas, rodeios, tenants, voltas_baterias } from "@gestao-campeira/db";
 import { ErroApuracao } from "../cancha/apurar.js";
 import { trocadasPorRecompra } from "../cancha/desfecho.js";
+import { armadasDeWo } from "../cancha/wo-assinado.js";
 import { configuracaoMidia } from "./configuracao.js";
 import { momentoDeExibicao } from "../realtime/exibicao.js";
 import { obterHomologacao } from "../voltas/evidencia.js";
@@ -65,20 +66,23 @@ export async function lerEquipes(tx: Transacao, rodeio: Rodeio, ids: readonly st
   }));
 }
 
-/** Prova já conferida de um lançamento: desde quando conta e se é correção assinada. Lançamentos e recibos não mudam depois de gravados, então a conferência não se repete. */
-type Prova = { desde: string; revisada: boolean };
+/** Prova já conferida de um lançamento: desde quando conta e de onde veio. Lançamentos e recibos não mudam depois de gravados, então a conferência não se repete. */
+type Prova = { desde: string; origem: "JURADO" | "REVISAO" | "WO" };
 const provas = new Map<string, Prova>();
 const LIMITE_PROVAS = 50_000;
 
 async function conferirProvas(tx: Transacao, servico: Servico, ids: string[]): Promise<void> {
   if (provas.size + ids.length > LIMITE_PROVAS) provas.clear();
+  // A equipe ausente não tem lançamento de jurado: a prova é a auditoria assinada. Na nuvem, o relógio do parque adiantado não pode esconder a decisão.
+  const agora = new Date().toISOString();
+  for (const [id, { declarado_em }] of await armadasDeWo(tx, ids)) provas.set(`${servico}:${id}`, { desde: servico === "HUB" || declarado_em < agora ? declarado_em : agora, origem: "WO" });
   if (servico === "HUB") {
     const linhas = await tx.select({ julgamento: julgamentos, evento: local_event_store, pin: homologacao_pin, auditoria: audit_logs }).from(julgamentos)
       .leftJoin(local_event_store, and(eq(local_event_store.client_mutation_id, julgamentos.client_mutation_id), eq(local_event_store.tenant_id, julgamentos.tenant_id), eq(local_event_store.rodeio_id, julgamentos.rodeio_id), eq(local_event_store.cancha_id, julgamentos.cancha_id)))
       .leftJoin(homologacao_pin, eq(homologacao_pin.client_mutation_id, julgamentos.client_mutation_id)).leftJoin(audit_logs, eq(audit_logs.id, homologacao_pin.audit_log_id)).where(inArray(julgamentos.id, ids));
     for (const linha of linhas) {
       const desde = momentoDeExibicao(linha);
-      if (desde) provas.set(`HUB:${linha.julgamento.id}`, { desde, revisada: linha.evento?.event_type === "JULGAMENTO_REVISADO" });
+      if (desde) provas.set(`HUB:${linha.julgamento.id}`, { desde, origem: linha.evento?.event_type === "JULGAMENTO_REVISADO" ? "REVISAO" : "JURADO" });
     }
     return;
   }
@@ -87,7 +91,7 @@ async function conferirProvas(tx: Transacao, servico: Servico, ids: string[]): P
     .leftJoin(homologacao_pin, and(eq(homologacao_pin.client_mutation_id, julgamentos.client_mutation_id), eq(homologacao_pin.acao, "REVISAR_JULGAMENTO"))).where(inArray(julgamentos.id, ids));
   for (const { id, tipo, desde, pin } of linhas) {
     const revisada = tipo === "JULGAMENTO_REVISADO" && pin !== null;
-    if (revisada || tipo === "JULGAMENTO_REGISTRADO") provas.set(`NUVEM:${id}`, { desde, revisada });
+    if (revisada || tipo === "JULGAMENTO_REGISTRADO") provas.set(`NUVEM:${id}`, { desde, origem: revisada ? "REVISAO" : "JURADO" });
   }
 }
 
@@ -104,8 +108,8 @@ async function lerArmadas(tx: Transacao, servico: Servico, rodeio: Rodeio, canch
   const atraso = servico === "HUB" ? 0 : configuracaoMidia(rodeio.config_midia_json).broadcastDelayMs;
   return linhas.map((julgamento) => {
     const prova = provas.get(`${servico}:${julgamento.id}`);
-    const exibir_em = !prova ? null : prova.revisada || !atraso ? prova.desde : new Date(Date.parse(prova.desde) + atraso).toISOString();
-    return { julgamento, revisada: prova?.revisada ?? false, exibir_em };
+    const exibir_em = !prova ? null : prova.origem !== "JURADO" || !atraso ? prova.desde : new Date(Date.parse(prova.desde) + atraso).toISOString();
+    return { julgamento, origem: prova?.origem ?? null, exibir_em };
   });
 }
 
@@ -185,7 +189,7 @@ export async function lerCanchaPublica(tx: Transacao, servico: Servico, rodeio: 
       .sort((a, b) => a.indice - b.indice || a.julgamento.numero_tentativa - b.julgamento.numero_tentativa);
     // Volta assinada já é pública por inteiro. Antes disso, uma armada só aparece depois de todas as anteriores da equipe: a ordem não pode denunciar o resultado retido.
     const corte = desfecho ? -1 : ordenadas.findIndex(({ exibir_em }) => exibir_em === null || exibir_em > agora);
-    const publicadas = (corte < 0 ? ordenadas : ordenadas.slice(0, corte)).map(({ julgamento, revisada, exibir_em }) => ({ julgamento, revisada, exibir_em, resultado: resultadoBinarioSchema.parse(julgamento.resultado_binario) }));
+    const publicadas = (corte < 0 ? ordenadas : ordenadas.slice(0, corte)).map(({ julgamento, origem, exibir_em }) => ({ julgamento, origem, exibir_em, revisada: origem === "REVISAO", resultado: resultadoBinarioSchema.parse(julgamento.resultado_binario) }));
     const pendente = desfecho ? null : ordenadas.flatMap(({ exibir_em }) => exibir_em !== null && exibir_em > agora ? [exibir_em] : []).sort()[0] ?? null;
     let avaliacao: AvaliacaoVolta;
     try { avaliacao = engine.avaliarVolta(equipe.integrantes.map(({ id }) => id), publicadas.map(({ julgamento, resultado }) => ({ competidor_id: julgamento.competidor_id, numero_tentativa: julgamento.numero_tentativa, resultado_binario: resultado, is_superseded: 0 })), volta.numero_volta); }
@@ -208,7 +212,8 @@ export async function lerCanchaPublica(tx: Transacao, servico: Servico, rodeio: 
   };
   const aguardando = situacoes.filter(({ ordem }) => ordem.status === "AGUARDANDO");
   const proximas = desfecho ? [] : [...(naBrete && naBrete !== emCena ? [naBrete] : []), ...aguardando].slice(0, 5).map(({ equipe }) => equipe);
-  const ultimas = situacoes.flatMap(({ equipe, publicadas, avaliacao }) => publicadas.map((item) => ({ ...item, equipe, positivas: avaliacao.positivas })))
+  // W.O. assinado aparece na classificação. Em "últimas armadas" ele tomaria a lista inteira com laçadas que não aconteceram.
+  const ultimas = situacoes.flatMap(({ equipe, publicadas, avaliacao }) => publicadas.filter(({ origem }) => origem !== "WO").map((item) => ({ ...item, equipe, positivas: avaliacao.positivas })))
     .sort((a, b) => b.julgamento.created_at.localeCompare(a.julgamento.created_at) || b.julgamento.id.localeCompare(a.julgamento.id)).slice(0, 5)
     .flatMap(({ julgamento, resultado, revisada, equipe, positivas }) => {
       const competidor = equipe.integrantes.find(({ id }) => id === julgamento.competidor_id);
@@ -218,7 +223,7 @@ export async function lerCanchaPublica(tx: Transacao, servico: Servico, rodeio: 
   const classificacao = situacoes.filter((item) => item.lancou || item.anterior > 0 || desfecho !== null)
     .sort((a, b) => Number(desfecho?.campeas.includes(b.ordem.inscricao_id) ?? false) - Number(desfecho?.campeas.includes(a.ordem.inscricao_id) ?? false)
       || (b.acumulado ?? b.avaliacao.positivas) - (a.acumulado ?? a.avaliacao.positivas) || b.avaliacao.positivas - a.avaliacao.positivas || a.ordem.posicao - b.ordem.posicao)
-    .map((item) => ({ equipe: item.equipe, positivas: item.avaliacao.positivas, armadas_feitas: item.feitas, armadas_total: item.total, acumulado: item.acumulado, ...(desfecho?.resultado(item.ordem.inscricao_id, item.avaliacao) ?? { resultado: null, forca: null }) }));
+    .map((item) => ({ equipe: item.equipe, positivas: item.avaliacao.positivas, armadas_feitas: item.feitas, armadas_total: item.total, acumulado: item.acumulado, wo: item.lancou && item.publicadas.every(({ resultado }) => resultado === "WO"), ...(desfecho?.resultado(item.ordem.inscricao_id, item.avaliacao) ?? { resultado: null, forca: null }) }));
   const concluidas = situacoes.filter(({ avaliacao }) => avaliacao.concluida).length;
   return {
     volta: { id: volta.id, modalidade_id: modalidade.id, modalidade: modalidade.nome, numero: volta.numero_volta, voltas_classificatorias: regras.voltas_classificatorias, fase: faseVoltaSchema.parse(volta.fase), forca: volta.forca,

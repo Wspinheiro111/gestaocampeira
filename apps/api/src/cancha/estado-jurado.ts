@@ -9,6 +9,7 @@ import { audit_logs, canchas, competidores, entidades_tradicionalistas, inscrica
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { ErroApuracao } from "./apurar.js";
+import { armadasDeWo } from "./wo-assinado.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -172,7 +173,9 @@ async function lerEstadoCancha(banco: Banco, perfil: Perfil, sessao: Sessao, can
       .map(({ id, ...descanso }) => [id, descanso]));
     const naBrete = fila.find(({ ordem }) => ordem.status === "NA_BRETE");
     const avaliacaoBrete = naBrete && avaliacoes.get(naBrete.inscricao.id);
-    const ultimo = registros.reduce<typeof registros[number] | undefined>((maior, j) => !maior || j.criado_em > maior.criado_em || (j.criado_em === maior.criado_em && j.id > maior.id) ? j : maior, undefined);
+    // O W.O. da comissão não passou pela brete: o narrador continua vendo a última armada laçada.
+    const assinadas = await armadasDeWo(tx, registros.flatMap(({ id, resultado_binario }) => resultado_binario === "WO" ? [id] : []));
+    const ultimo = registros.filter(({ id }) => !assinadas.has(id)).reduce<typeof registros[number] | undefined>((maior, j) => !maior || j.criado_em > maior.criado_em || (j.criado_em === maior.criado_em && j.id > maior.id) ? j : maior, undefined);
     const itemUltimo = ultimo && itens.find((item) => item.inscricao_id === ultimo.inscricao_id);
     return { status: 200, dados: estadoNarradorSchema.parse({ ...dados, cancha_nome: atual.nome, descanso_minimo: modalidade.intervalo_minimo_descanso,
       insight: avaliacaoBrete ? buildNarratorInsight(avaliacaoBrete) : null,

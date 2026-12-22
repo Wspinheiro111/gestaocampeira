@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { armadasVoltaSchema, resultadoBinarioSchema, uuidV7Schema } from "@gestao-campeira/contracts";
@@ -30,6 +30,13 @@ export function registrarArmadas(api: FastifyInstance, banco: Banco): void {
         .where(eq(ordem_chamada.volta_id, volta.id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
       const registros = await tx.select({ armada: julgamentos, juiz: usuarios.nome }).from(julgamentos).leftJoin(usuarios, eq(usuarios.id, julgamentos.juiz_id)).where(eq(julgamentos.volta_id, volta.id)).orderBy(asc(julgamentos.numero_tentativa), asc(julgamentos.created_at));
       const revisoes = await tx.select({ novo: audit_logs.valor_novo_json }).from(audit_logs).innerJoin(julgamentos, eq(julgamentos.id, audit_logs.registro_id)).where(and(eq(julgamentos.volta_id, volta.id), eq(audit_logs.acao, "REVISAR_JULGAMENTO")));
+      const decisoes = await tx.select({ ordem_id: audit_logs.registro_id, acao: audit_logs.acao, motivo: audit_logs.motivo, em: audit_logs.created_at, responsavel: usuarios.nome }).from(audit_logs)
+        .innerJoin(ordem_chamada, eq(ordem_chamada.id, audit_logs.registro_id)).innerJoin(usuarios, eq(usuarios.id, audit_logs.usuario_id))
+        .where(and(eq(ordem_chamada.volta_id, volta.id), eq(audit_logs.entidade_alvo, "ordem_chamada"), inArray(audit_logs.acao, ["PULAR_INSCRICAO", "DECLARAR_WO"]))).orderBy(desc(audit_logs.created_at));
+      const decisao = (ordemId: string, acao: "PULAR_INSCRICAO" | "DECLARAR_WO") => {
+        const registro = decisoes.find((item) => item.ordem_id === ordemId && item.acao === acao);
+        return registro ? { motivo: registro.motivo, em: registro.em, responsavel: registro.responsavel } : null;
+      };
       const substitutos = new Set(revisoes.map(({ novo }) => z.object({ julgamento_id: uuidV7Schema }).parse(JSON.parse(novo ?? "{}")).julgamento_id));
       const armadas = registros.flatMap(({ armada, juiz }) => {
         const resultado = resultadoBinarioSchema.safeParse(armada.resultado_binario);
@@ -39,6 +46,7 @@ export function registrarArmadas(api: FastifyInstance, banco: Banco): void {
         volta_id: volta.id, revisavel: volta.status === "EM_ANDAMENTO" && cancha.volta_ativa_id === volta.id && local.status === "EM_ANDAMENTO",
         equipes: fila.map(({ linha, codigo }) => ({
           inscricao_id: linha.inscricao_id, codigo_formacao: codigo, posicao: linha.posicao, status: statusSchema.parse(linha.status),
+          pulo: linha.status === "PULADO" ? decisao(linha.id, "PULAR_INSCRICAO") : null, wo: decisao(linha.id, "DECLARAR_WO"),
           integrantes: membros.filter(({ inscricao_id }) => inscricao_id === linha.inscricao_id).map(({ competidor_id, nome }) => {
             const doMembro = armadas.filter((item) => item.inscricao_id === linha.inscricao_id && item.competidor_id === competidor_id);
             return { competidor_id, nome, armadas: doMembro.filter((item) => item.is_superseded === 0).map((ativa) => ({

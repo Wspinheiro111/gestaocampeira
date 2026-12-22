@@ -4,6 +4,7 @@ import { breteAtualizadaSchema, formatPublicDisplayName, utcTimestampSchema, uui
 import type { BreteAtualizada } from "@gestao-campeira/contracts";
 import { audit_logs, canchas, competidores, inscricao_membros, inscricoes, julgamentos, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { ErroApuracao } from "./apurar.js";
+import { ordensComWo } from "./wo-assinado.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -11,6 +12,8 @@ type Escopo = { tenant_id: string; rodeio_id: string; cancha_id: string };
 type Autoria = Escopo & { actor_id: string; device_id: string };
 
 export const PAPEIS_FILA = ["NARRADOR", "JUIZ", "DIRETOR_CAMPEIRO"] as const;
+/** Quem pode assinar W.O. também pode dar outra chance à equipe pulada. */
+export const PAPEIS_RECHAMADA = [...PAPEIS_FILA, "JUIZ_CHEFE"] as const;
 export const motivoFilaSchema = z.string().trim().min(3).max(300);
 export const chamadaEventoSchema = z.strictObject({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, ordem_id: uuidV7Schema, chamado_em: utcTimestampSchema });
 export const puloEventoSchema = z.strictObject({
@@ -22,7 +25,7 @@ export const rechamadaEventoSchema = z.strictObject({
   situacao: z.enum(["AGUARDANDO", "NA_BRETE"]),
 });
 
-async function exigirVoltaAtiva(tx: Transacao, escopo: Escopo, voltaEsperada?: string) {
+export async function exigirVoltaAtiva(tx: Transacao, escopo: Escopo, voltaEsperada?: string) {
   const [cancha] = await tx.select().from(canchas).where(and(eq(canchas.id, escopo.cancha_id), eq(canchas.tenant_id, escopo.tenant_id), eq(canchas.rodeio_id, escopo.rodeio_id), eq(canchas.ativa, 1)));
   const [rodeio] = await tx.select({ id: rodeios.id }).from(rodeios).where(and(eq(rodeios.id, escopo.rodeio_id), eq(rodeios.tenant_id, escopo.tenant_id), eq(rodeios.status, "EM_ANDAMENTO")));
   const [volta] = cancha?.volta_ativa_id ? await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, cancha.volta_ativa_id), eq(voltas_baterias.cancha_id, escopo.cancha_id), eq(voltas_baterias.tenant_id, escopo.tenant_id), eq(voltas_baterias.status, "EM_ANDAMENTO"))) : [];
@@ -99,12 +102,13 @@ export async function aplicarRechamada(tx: Transacao, entrada: Rechamada): Promi
   return { volta_id: volta.id, inscricao_id: item.inscricao_id, ordem_id: item.id, audit_id: entrada.audit_id, motivo: entrada.motivo, rechamada_em: entrada.rechamada_em, situacao };
 }
 
-/** Uma equipe chamada depois deste instante já concluiu? A posição não basta: rechamadas correm fora da ordem do sorteio. */
+/** Uma equipe chamada depois deste instante já concluiu? A posição não basta: rechamadas correm fora da ordem do sorteio. O W.O. assinado não conta: quem não foi chamada não fez a fila andar. */
 export async function filaAvancouDesde(tx: Transacao, voltaId: string, ordemId: string, instante: string): Promise<boolean> {
   const concluidas = await tx.select({ id: ordem_chamada.id, chamado_em: ordem_chamada.chamado_em, concluido_em: ordem_chamada.concluido_em }).from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, voltaId), eq(ordem_chamada.status, "CONCLUIDO")));
+  const ausentes = await ordensComWo(tx, voltaId);
   return concluidas.some((item) => {
     const referencia = item.chamado_em ?? item.concluido_em;
-    return item.id !== ordemId && (referencia === null || referencia >= instante);
+    return item.id !== ordemId && !ausentes.has(item.id) && (referencia === null || referencia >= instante);
   });
 }
 

@@ -23,6 +23,7 @@ import { registrarDesfazer } from "./cancha/desfazer.js";
 import { registrarDesfazerOffline } from "./cancha/desfazer-offline.js";
 import { registrarRevisao } from "./cancha/revisar.js";
 import { registrarRecusadas } from "./cancha/recusadas.js";
+import { registrarWo } from "./cancha/wo.js";
 import { registrarPrevia } from "./cancha/previa.js";
 import { registrarArmadas } from "./cancha/armadas.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
@@ -180,6 +181,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarDesfazerOffline(api, db);
       registrarRevisao(api, db, configuracao.jwtSecret, placar);
       registrarRecusadas(api, db, configuracao.jwtSecret);
+      registrarWo(api, db, configuracao.jwtSecret, placar);
       registrarPrevia(api, db);
       registrarArmadas(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);

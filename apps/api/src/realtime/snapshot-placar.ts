@@ -4,6 +4,8 @@ import { z } from "zod";
 import { resultadoBinarioSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { audit_logs, canchas, homologacao_pin, julgamentos, local_event_store, openDatabase } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { armadasDeWo } from "../cancha/wo-assinado.js";
+import { woEventoSchema } from "../cancha/wo.js";
 import { momentoDeExibicao } from "./exibicao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -32,15 +34,22 @@ export function registrarSnapshotPlacar(api: FastifyInstance, banco: Banco): voi
       const publicados: Array<{ seq: number; julgamento_id: string; volta_id: string; inscricao_id: string; resultado_binario: string }> = [];
       const pendentes: Array<{ seq: number; julgamento_id: string; exibir_em: string }> = [];
       let legadosSemPrazo = 0;
+      const assinadas = await armadasDeWo(tx, linhas.flatMap(({ julgamento, evento }) => evento || julgamento.resultado_binario !== "WO" ? [] : [julgamento.id]));
+      const decisoes = assinadas.size ? await tx.select({ seq: local_event_store.seq, payload: local_event_store.payload_json }).from(local_event_store)
+        .where(and(eq(local_event_store.event_type, "INSCRICAO_WO_PIN"), eq(local_event_store.tenant_id, sessao.tenantId), eq(local_event_store.rodeio_id, cancha.rodeio_id), eq(local_event_store.cancha_id, cancha.id))) : [];
+      const seqDoWo = new Map(decisoes.flatMap(({ seq, payload }) => woEventoSchema.parse(JSON.parse(payload)).armadas.map(({ id }) => [id, seq] as const)));
       for (const { julgamento, evento, pin, auditoria } of linhas) {
         const resultado = resultadoBinarioSchema.safeParse(julgamento.resultado_binario);
         if (!resultado.success) continue;
+        const seqAssinado = assinadas.has(julgamento.id) ? seqDoWo.get(julgamento.id) : undefined;
+        if (seqAssinado !== undefined) { publicados.push({ seq: seqAssinado, julgamento_id: julgamento.id, volta_id: julgamento.volta_id, inscricao_id: julgamento.inscricao_id, resultado_binario: resultado.data }); continue; }
         if (!evento) { legadosSemPrazo++; continue; }
         const exibirEm = momentoDeExibicao({ julgamento, evento, pin, auditoria });
         if (!exibirEm) { legadosSemPrazo++; continue; }
         if (exibirEm > agora) pendentes.push({ seq: evento.seq, julgamento_id: julgamento.id, exibir_em: exibirEm });
         else publicados.push({ seq: evento.seq, julgamento_id: julgamento.id, volta_id: julgamento.volta_id, inscricao_id: julgamento.inscricao_id, resultado_binario: resultado.data });
       }
+      publicados.sort((a, b) => a.seq - b.seq);
       return { cancha_id: cancha.id, volta_ativa_id: canchaAtual?.volta_ativa_id ?? null, cursor_seq: Number(cursor?.seq ?? 0), gerado_em: agora, publicados, pendentes, legados_sem_prazo: legadosSemPrazo };
     });
     return reply.header("cache-control", "no-store").send(dados);

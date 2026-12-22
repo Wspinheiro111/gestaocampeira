@@ -251,7 +251,7 @@ export type EquipeRodeio = z.infer<typeof equipeRodeioSchema>;
 
 export const enderecoErpSchema = z.strictObject({ client_mutation_id: uuidV7Schema, url: z.string().trim().max(2_000).nullable(), motivo: motivoCadastroSchema });
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "INSCRICAO_WO_PIN", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
@@ -458,6 +458,10 @@ export const cancelamentoLocalSchema = z.strictObject({ client_mutation_id: uuid
 /** Armada guardada no aparelho que o Hub não aceitou; o jurado de origem acompanha a decisão da comissão. */
 export const armadaRecusadaSchema = z.strictObject({ juiz_id: uuidV7Schema, julgamento: julgamentoSchema, cancelamento: cancelamentoLocalSchema.nullable() });
 export const desconsiderarArmadasSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), armadas: z.array(armadaRecusadaSchema).min(1).max(50) }).strict();
+/** Equipe pulada que não voltou: só a comissão, com PIN e motivo, transforma a ausência em W.O. */
+export const declararWoSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), volta_id: uuidV7Schema, inscricao_id: uuidV7Schema }).strict();
+export const woDeclaradoSchema = z.strictObject({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, declarado_em: utcTimestampSchema, armadas: positiveCount });
+export type WoDeclarado = z.infer<typeof woDeclaradoSchema>;
 /** Escolhas que a SPEC não define e que só a comissão pode fazer, assinando a homologação. */
 export const decisaoComissaoSchema = z.enum(["DECLARAR_CAMPEA", "SEGUIR_DISPUTA", "MANTER_TODAS"]);
 export type DecisaoComissao = z.infer<typeof decisaoComissaoSchema>;
@@ -707,6 +711,8 @@ const breteMidiaSchema = z.strictObject({
 const ultimaMidiaSchema = armadaMidiaSchema.extend({ julgamento_id: uuidV7Schema, codigo: nomeSchema, competidor: publicCompetidorDTOSchema, positivas_equipe: count });
 const linhaClassificacaoSchema = z.strictObject({
   equipe: equipeMidiaSchema, positivas: count, armadas_feitas: count, armadas_total: positiveCount, acumulado: count.nullable(),
+  /** Todas as armadas da volta foram W.O.: a tela diz por que a equipe aparece zerada. */
+  wo: z.boolean(),
   /** Nulo enquanto a volta não foi homologada. */
   resultado: z.enum(["SEGUE", "ELIMINADA", "CAMPEA"]).nullable(), forca: z.string().nullable(),
 });
@@ -770,10 +776,13 @@ export type PainelRodeio = z.infer<typeof painelRodeioSchema>;
 
 /** Armadas de uma volta para a comissão conferir e revisar. `conflitos` são decisões diferentes para a mesma armada que ainda esperam revisão. */
 const armadaConferenciaSchema = z.strictObject({ julgamento_id: uuidV7Schema, resultado: resultadoBinarioSchema, juiz: nomeSchema.nullable(), registrada_em: utcTimestampSchema });
+const decisaoFilaSchema = z.strictObject({ motivo: z.string(), em: utcTimestampSchema, responsavel: nomeSchema });
 export const armadasVoltaSchema = z.strictObject({
   volta_id: uuidV7Schema, revisavel: z.boolean(),
   equipes: z.array(equipeInternaSchema.omit({ integrantes: true }).extend({
     posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
+    /** Por que a equipe espera a comissão, e a decisão assinada quando ela saiu por W.O. */
+    pulo: decisaoFilaSchema.nullable(), wo: decisaoFilaSchema.nullable(),
     integrantes: z.array(z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, armadas: z.array(armadaConferenciaSchema.extend({ numero: positiveCount, revisada: z.boolean(), conflitos: z.array(armadaConferenciaSchema) })) })).min(1),
   })),
 });
@@ -784,7 +793,7 @@ export type GrupoAuditoria = z.infer<typeof grupoAuditoriaSchema>;
 /** Toda ação que o sistema grava na auditoria, com o nome que a patronagem lê. */
 export const ACOES_AUDITORIA = {
   HOMOLOGAR_VOLTA: ["PROVA", "Volta homologada"], ACORDO_RACHA: ["PROVA", "Acordo de racha assinado"], HOMOLOGAR_PREMIACAO: ["PROVA", "Premiação assinada"], REVISAR_JULGAMENTO: ["PROVA", "Armada revisada"],
-  DESFAZER_JULGAMENTO: ["PROVA", "Armada desfeita pelo jurado"], DESCONSIDERAR_ARMADA_RECUSADA: ["PROVA", "Armada recusada e desconsiderada"], PULAR_INSCRICAO: ["PROVA", "Equipe pulada"], RECHAMAR_INSCRICAO: ["PROVA", "Equipe rechamada"],
+  DESFAZER_JULGAMENTO: ["PROVA", "Armada desfeita pelo jurado"], DESCONSIDERAR_ARMADA_RECUSADA: ["PROVA", "Armada recusada e desconsiderada"], PULAR_INSCRICAO: ["PROVA", "Equipe pulada"], RECHAMAR_INSCRICAO: ["PROVA", "Equipe rechamada"], DECLARAR_WO: ["PROVA", "W.O. assinado pela comissão"],
   COMPARTILHAR_CAVALO: ["PROVA", "Cavalo compartilhado"], ENCAIXE_DESCANSO_REDUZIDO: ["PROVA", "Encaixe com descanso reduzido"], FECHAR_PORTEIRA: ["PROVA", "Porteira fechada"], REABRIR_PORTEIRA: ["PROVA", "Porteira reaberta"],
   PAGAMENTO_ONLINE_INCLUIDO: ["DINHEIRO", "Pagamento online incluído na prova"], PAGAMENTO_ONLINE_A_DEVOLVER: ["DINHEIRO", "Pagamento online a devolver"], ESTORNO_EQUIPE_RETIRADA: ["DINHEIRO", "Equipe retirada após estorno"], ESTORNO_EQUIPE_MANTIDA: ["DINHEIRO", "Equipe mantida após estorno"],
   CONVERTER_CREDITOS: ["DINHEIRO", "Inscrições convertidas em crédito"], CONFERIR_AVISO_PAGAMENTO: ["DINHEIRO", "Aviso do provedor conferido"], ENVIAR_FECHAMENTO_ERP: ["DINHEIRO", "Fechamento enviado à contabilidade"],

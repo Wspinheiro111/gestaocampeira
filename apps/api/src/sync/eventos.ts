@@ -20,8 +20,9 @@ import { aplicarAcordoRacha, PAPEIS_RACHA, rachaEventoSchema } from "../cancha/r
 import { aplicarPremiacao, PAPEIS_PREMIACAO, premiacaoEventoSchema } from "../cancha/premiacao.js";
 import { aplicarConversao, conversaoEventoSchema, ErroCredito, PAPEIS_CREDITO } from "../financeiro/creditos.js";
 import { aplicarPagamentoPremio, ErroPremio, PAPEIS_CAIXA, pagamentoPremioEventoSchema } from "../financeiro/premios.js";
-import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
+import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, PAPEIS_RECHAMADA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
+import { aplicarWo, PAPEIS_WO, woEventoSchema } from "../cancha/wo.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 import { PAPEIS_CADASTRO } from "../rodeios/mutacao.js";
 import { aplicarEncerramento, encerramentoEventoSchema, ErroEncerramento, PAPEIS_ENCERRAMENTO } from "../rodeios/encerrar.js";
@@ -36,6 +37,8 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
 const loteSchema = z.array(eventoSchema).min(1).max(100);
 const papeisFila: readonly string[] = PAPEIS_FILA;
+const papeisRechamada: readonly string[] = PAPEIS_RECHAMADA;
+const papeisWo: readonly string[] = PAPEIS_WO;
 const papeisCadastro: readonly string[] = PAPEIS_CADASTRO;
 const papeisRacha: readonly string[] = PAPEIS_RACHA;
 const papeisPremiacao: readonly string[] = PAPEIS_PREMIACAO;
@@ -161,10 +164,18 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             const resultado = rechamadaEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de rechamada inválido.");
             const p = resultado.data;
-            if (!papeisFila.includes(ator.role) || p.rechamada_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da rechamada inválido.");
+            if (!papeisRechamada.includes(ator.role) || p.rechamada_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da rechamada inválido.");
             const rechamada = await aplicarRechamada(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id,
               volta_id: p.volta_id, inscricao_id: p.inscricao_id, audit_id: p.audit_id, motivo: p.motivo, rechamada_em: p.rechamada_em });
             if (!isDeepStrictEqual(rechamada, p)) throw new ErroSync(409, "A rechamada diverge da fila espelhada.");
+          } else if (evento.event_type === "INSCRICAO_WO_PIN") {
+            const resultado = woEventoSchema.safeParse(payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de W.O. inválido.");
+            const { armadas, ordem_id: _derivada, ...p } = resultado.data;
+            if (!papeisWo.includes(ator.role) || p.declarado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário do W.O. inválido.");
+            const wo = await aplicarWo(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id,
+              identificar: (indice) => { const armada = armadas[indice]; return armada && { id: armada.id, client_mutation_id: armada.client_mutation_id }; } });
+            if (!isDeepStrictEqual(wo, resultado.data)) throw new ErroSync(409, "O W.O. diverge da fila espelhada.");
           } else if (evento.event_type === "ORDEM_VOLTA_GERADA") {
             const resultado = ordemSchema.safeParse(payload);
             if (!resultado.success) throw new ErroSync(422, "Evento de ordem inválido.");

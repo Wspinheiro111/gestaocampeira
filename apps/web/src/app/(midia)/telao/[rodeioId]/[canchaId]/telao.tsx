@@ -38,7 +38,7 @@ function Classificacao({ linhas, total, volta }: { linhas: RetratoTelao["classif
     {pagina.length ? <table><thead><tr><th>Equipe</th><th>Volta</th>{acumulado && <th>Soma</th>}{homologada && <th className="telao-situacao">Situação</th>}</tr></thead>
       <tbody>{pagina.map((linha) => <tr key={linha.equipe.inscricao_id} className={linha.resultado ? `telao-${linha.resultado.toLowerCase()}` : undefined}>
         <td><span className="telao-nomes"><Integrantes equipe={linha.equipe} /></span><small>{[linha.equipe.codigo, linha.equipe.entidade].filter(Boolean).join(" · ")}</small></td>
-        <td>{linha.positivas}<small>/{linha.armadas_feitas}</small></td>{acumulado && <td>{linha.acumulado}</td>}{homologada && <td className="telao-situacao">{situacaoLinha(linha)}</td>}</tr>)}</tbody></table>
+        <td>{linha.wo ? "W.O." : <>{linha.positivas}<small>/{linha.armadas_feitas}</small></>}</td>{acumulado && <td>{linha.acumulado}</td>}{homologada && <td className="telao-situacao">{situacaoLinha(linha)}</td>}</tr>)}</tbody></table>
       : <p className="telao-sem-linhas">{vez === null && linhas.length ? "" : "Nenhuma armada publicada nesta volta."}</p>}
     <p className="telao-paginas">{paginas.length > 1 && vez !== null && `Parte ${vez + 1} de ${paginas.length}`}{total > linhas.length && ` · as ${linhas.length} primeiras de ${total} equipes`}</p>
   </section>;

@@ -19,7 +19,7 @@ Se algo mudar entre a prévia e a confirmação, o Hub recusa e pede uma nova co
 
 **Sem PIN.** A lista de operações da SPEC que exigem PIN não inclui o encerramento. A sessão de patrão ou diretor e o motivo são obrigatórios.
 
-**Dependência em aberto.** Uma volta com equipe pulada que nunca voltou não pode ser homologada, e por isso também impede o encerramento. O destino dessa equipe depende de decisão da comissão, ainda pendente.
+**Equipe pulada.** Uma volta com equipe pulada não pode ser homologada, e por isso também impede o encerramento. A comissão decide caso a caso: chama de novo ou assina o W.O. com PIN e motivo (`docs/cockpit-narrador.md`).
 
 ## Carregar outro rodeio no mesmo Hub
 

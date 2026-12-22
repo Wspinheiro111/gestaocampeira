@@ -44,6 +44,11 @@ export function criarPlacar(api: FastifyInstance, banco: Awaited<ReturnType<type
       api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", { ...dados, anterior_id: anteriorId, revisado: true });
       api.midia.avisar(canchaId, true);
     },
+    /** Decisão assinada da comissão: não espera o intervalo de conferência, que existe para o dedo errado do jurado. */
+    declararWo(canchaId: string, armadas: readonly PlacarEvento[]) {
+      for (const dados of armadas) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", dados);
+      api.midia.avisar(canchaId);
+    },
     async restaurar() {
       const linhas = await banco.select({ evento: local_event_store, julgamento: julgamentos }).from(local_event_store)
         .innerJoin(julgamentos, and(eq(julgamentos.client_mutation_id, local_event_store.client_mutation_id), eq(julgamentos.tenant_id, local_event_store.tenant_id), eq(julgamentos.rodeio_id, local_event_store.rodeio_id), eq(julgamentos.cancha_id, local_event_store.cancha_id)))

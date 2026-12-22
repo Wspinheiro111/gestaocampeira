@@ -71,6 +71,7 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     expect(primeira.status).toBe(201);
     const corpo = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: z.iso.datetime() }).parse(await primeira.json());
     expect(new Date(corpo.expira_em).getTime() - Date.now()).toBeGreaterThan(43_100_000);
+    expect((await enviar({ ...comConsentimento, client_mutation_id: v7(), termo_aceite_versao: "0" })).status).toBe(409);
     const replay = await enviar(comConsentimento);
     expect(replay.status).toBe(201);
     expect(await replay.json()).toEqual(corpo);
@@ -95,6 +96,9 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     const { client, db } = await openDatabase({ url: databaseUrl });
     try {
       expect(await db.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, id))).toHaveLength(1);
+      const [aceite] = await db.select().from(pre_inscricoes_fila).where(eq(pre_inscricoes_fila.codigo_curto, corpo.codigo_curto));
+      expect(aceite).toMatchObject({ termo_aceite_versao: "1", termo_aceite_ip: "127.0.0.1" });
+      expect(aceite?.termo_aceite_em).toBe(aceite?.created_at);
       const antigo = v7();
       const pedidoAntigo = { ...comConsentimento, client_mutation_id: antigo };
       const hashAnterior = createHash("sha256").update(JSON.stringify(["pre-fila", rodeioId, preFilaSchema.parse(pedidoAntigo)])).digest("hex");

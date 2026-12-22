@@ -43,6 +43,9 @@ import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
 import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
+import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
+import { registrarCheckout } from "./inscricoes/checkout.js";
+import { registrarWebhooks } from "./financeiro/webhooks.js";
 
 const configSchema = z.object({
   databaseUrl: z.string().min(1),
@@ -73,6 +76,9 @@ const configSchema = z.object({
     const url = new URL(valor);
     return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && valor === url.origin;
   }).optional(),
+  pagamentos: pagamentosSchema.optional(),
+  // Endereços do proxy HTTPS. Sem isso, todos os aparelhos chegam com o IP do proxy e dividem o mesmo limite de tentativas.
+  proxiesConfiaveis: z.array(z.string().trim().min(1)).default([]),
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
 });
 export type ConfiguracaoApi = z.input<typeof configSchema> & { enviarTesteImpressora?: EnviarTesteImpressora };
@@ -87,6 +93,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     logger: configuracao.log ?? false,
     logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 128 * 1024,
+    trustProxy: configuracao.proxiesConfiaveis.length ? configuracao.proxiesConfiaveis : false,
   });
   const { client, db } = await openDatabase({
     url: configuracao.databaseUrl, authToken: configuracao.databaseAuthToken,
@@ -168,7 +175,10 @@ export async function criarApi(entrada: ConfiguracaoApi) {
           .where(and(eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, params.data.id), eq(canchas.ativa, 1))).orderBy(canchas.nome);
         return reply.header("cache-control", "no-store").send({ canchas: itens });
       });
+      const pagamentos = configuracao.pagamentos ? criarPagamentos(configuracao.pagamentos) : undefined;
       registrarCadastro(api, db);
+      registrarCheckout(api, db, pagamentos);
+      registrarWebhooks(api, db, pagamentos);
       registrarPreFilaPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
       registrarEventos(api, db, configuracao.hubSyncCredentials);

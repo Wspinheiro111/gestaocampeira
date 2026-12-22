@@ -18,6 +18,8 @@ const hub = await criarHub({
   hubSyncToken: process.env.HUB_SYNC_TOKEN || undefined,
   hubDeviceId: process.env.HUB_DEVICE_ID || undefined,
   destinoTermico,
+  // O Hub só escuta na própria máquina; quem chega por ela é o Caddy, que informa o IP real do aparelho.
+  proxiesConfiaveis: ["loopback"],
   perfilTermico: {
     larguraMm: z.union([z.literal(58), z.literal(80)]).parse(Number(process.env.PRINTER_WIDTH_MM ?? "80")),
     codificacao: z.enum(["cp850", "cp860"]).parse(process.env.PRINTER_CODEPAGE ?? "cp860"),

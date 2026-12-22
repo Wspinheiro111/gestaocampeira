@@ -29,6 +29,13 @@
       "when": 1797055392526,
       "tag": "0003_preflight_impressao",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797925609549,
+      "tag": "0004_inscricao_online",
+      "breakpoints": true
     }
   ]
 }

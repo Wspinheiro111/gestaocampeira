@@ -60,6 +60,23 @@ export function calculatePaymentSplit(input: {
   };
 }
 
+/**
+ * Taxa prevista do provedor de pagamento: parte fixa mais percentual sobre o valor cobrado, arredondada para cima.
+ * Quando o competidor paga as taxas, o percentual também incide sobre elas; por isso o cálculo parte do valor que precisa sobrar.
+ */
+export function estimateGatewayFee(input: { valorCentavos: number; fixoCentavos: number; percentualBps: number; repassarTaxaCompetidor: boolean }): number {
+  const valor = BigInt(centavosSchema.parse(input.valorCentavos));
+  const fixo = BigInt(centavosSchema.parse(input.fixoCentavos));
+  validarInteiroNaoNegativo(input.percentualBps);
+  if (input.percentualBps >= Number(PONTOS_BASE)) throw new RangeError("Taxa do provedor deve ser menor que 100%.");
+  const percentual = BigInt(input.percentualBps);
+  const paraCima = (dividendo: bigint, divisor: bigint) => (dividendo + divisor - 1n) / divisor;
+  const taxa = input.repassarTaxaCompetidor
+    ? paraCima((valor + fixo) * PONTOS_BASE, PONTOS_BASE - percentual) - valor
+    : fixo + paraCima(valor * percentual, PONTOS_BASE);
+  return centavosSchema.parse(Number(taxa));
+}
+
 export function calculatePisoComplementar(pisoMinimoCentavos: number, totalSplitOnlinePagoCentavos: number): number {
   return Math.max(0, centavosSchema.parse(pisoMinimoCentavos) - centavosSchema.parse(totalSplitOnlinePagoCentavos));
 }

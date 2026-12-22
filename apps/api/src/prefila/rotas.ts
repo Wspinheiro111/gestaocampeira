@@ -1,12 +1,13 @@
 import { createHash, randomInt } from "node:crypto";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { calculateAgeOnDate, codigoCurtoSchema, membroInscricaoSchema, membrosParaRodeioSchema, preFilaSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { categorias, entidades_tradicionalistas, modalidades, mutation_receipts, pre_inscricoes_fila, rodeios, tenants } from "@gestao-campeira/db";
+import { codigoCurtoSchema, membroInscricaoSchema, preFilaSchema, TERMO_INSCRICAO, uuidV7Schema } from "@gestao-campeira/contracts";
+import { mutation_receipts, pre_inscricoes_fila, rodeios, tenants } from "@gestao-campeira/db";
 import type { openDatabase } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { conferirEquipe, ErroInscricao, exigirModalidadeAberta } from "../inscricoes/equipe.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -74,37 +75,9 @@ export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): voi
       if (rodeio.status !== "INSCRICOES_ABERTAS") {
         return { status: 409, erro: "A pré-fila online deste rodeio está fechada." } as const;
       }
-      const [modalidade] = await tx.select().from(modalidades).where(and(eq(modalidades.id, modalidade_id),
-        eq(modalidades.rodeio_id, rodeio.id), eq(modalidades.tenant_id, rodeio.tenantId)));
-      if (!modalidade) return { status: 404, erro: "Modalidade não encontrada." } as const;
-      if (modalidade.porteira_fechada_em) return { status: 409, erro: "A porteira desta modalidade está fechada." } as const;
-
-      const [categoria] = await tx.select().from(categorias).where(and(eq(categorias.modalidade_id, modalidade.id),
-        categoria_id ? eq(categorias.id, categoria_id) : undefined)).limit(1);
-      if (categoria_id && !categoria) return { status: 422, erro: "A categoria não pertence a esta modalidade." } as const;
-      if (!categoria_id && categoria) return { status: 422, erro: "Selecione uma categoria da modalidade." } as const;
-
-      const equipe = membrosParaRodeioSchema({
-        dataInicio: rodeio.inicio, tamanhoEquipe: modalidade.tamanho_equipe, exigeIdade: true,
-        exigeResponsavel: categoria?.exige_responsavel_menor === 1, permiteTurboSimplificado: false,
-      }).safeParse(membros);
-      if (!equipe.success) return { status: 422, erro: "Confira a equipe, a idade e o consentimento do responsável." } as const;
-
-      for (const membro of equipe.data) {
-        if (categoria?.genero && membro.genero !== categoria.genero) return { status: 422, erro: "Integrante fora da categoria selecionada." } as const;
-        if (categoria && membro.data_nascimento) {
-          const idade = calculateAgeOnDate(membro.data_nascimento, rodeio.inicio);
-          if ((categoria.idade_min !== null && idade < categoria.idade_min) || (categoria.idade_max !== null && idade > categoria.idade_max)) {
-            return { status: 422, erro: "Integrante fora da faixa etária da categoria." } as const;
-          }
-        }
-      }
-      const entidades = [...new Set(equipe.data.flatMap(({ entidade_padrao_id }) => entidade_padrao_id ? [entidade_padrao_id] : []))];
-      if (entidades.length) {
-        const encontradas = await tx.select({ id: entidades_tradicionalistas.id }).from(entidades_tradicionalistas)
-          .where(inArray(entidades_tradicionalistas.id, entidades));
-        if (encontradas.length !== entidades.length) return { status: 422, erro: "Entidade tradicionalista inválida." } as const;
-      }
+      if (entrada.data.termo_aceite_versao !== TERMO_INSCRICAO.versao) throw new ErroInscricao(409, "O termo de inscrição foi atualizado. Leia e aceite a versão atual.");
+      const { modalidade, categoria } = await exigirModalidadeAberta(tx, { tenant_id: rodeio.tenantId, rodeio_id: rodeio.id, modalidade_id, categoria_id: categoria_id ?? null });
+      const equipe = await conferirEquipe(tx, { membros, modalidade, categoria, dataInicio: rodeio.inicio, permiteTurboSimplificado: false });
 
       const agora = new Date();
       const expira_em = new Date(agora.getTime() + 12 * 3_600_000).toISOString();
@@ -116,7 +89,8 @@ export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): voi
         const dados = { codigo_curto, expira_em };
         await tx.insert(pre_inscricoes_fila).values({
           id: v7(), tenant_id: rodeio.tenantId, rodeio_id: rodeio.id, modalidade_id, categoria_id,
-          codigo_curto, payload_membros_json: JSON.stringify(equipe.data), expira_em, created_at: agora.toISOString(),
+          codigo_curto, payload_membros_json: JSON.stringify(equipe), expira_em, created_at: agora.toISOString(),
+          termo_aceite_versao: entrada.data.termo_aceite_versao, termo_aceite_em: agora.toISOString(), termo_aceite_ip: request.ip,
         });
         await tx.insert(mutation_receipts).values({
           client_mutation_id, tenant_id: rodeio.tenantId, request_hash: hash,
@@ -125,6 +99,9 @@ export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): voi
         return { status: 201, dados } as const;
       }
       return { status: 503, erro: "Não foi possível reservar um código. Tente novamente." } as const;
+    }).catch((erro: unknown) => {
+      if (erro instanceof ErroInscricao) return { status: erro.status, erro: erro.message } as const;
+      throw erro;
     });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.code(resultado.status).header("cache-control", "no-store").send(resultado.dados);

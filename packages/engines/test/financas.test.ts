@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculatePaymentSplit, calculatePisoComplementar, calculateRachaDistribution, validatePaymentMethodWindow } from "../src/index.js";
+import { calculatePaymentSplit, calculatePisoComplementar, calculateRachaDistribution, estimateGatewayFee, validatePaymentMethodWindow } from "../src/index.js";
 
 describe("Caixa do rodeio", () => {
   it("bloqueia cartão em D-5 à meia-noite no horário de Brasília", () => {
@@ -16,6 +16,22 @@ describe("Caixa do rodeio", () => {
     expect(calculatePaymentSplit({ ...input, repassarTaxaCompetidor: false }).valorLiquidoCtgCentavos).toBe(22841);
     expect(calculatePisoComplementar(40000, 25001)).toBe(14999);
     expect(calculatePisoComplementar(40000, 40001)).toBe(0);
+  });
+
+  it("prevê a taxa do provedor sem deixar faltar centavo no repasse", () => {
+    const cartao = { fixoCentavos: 49, percentualBps: 299 };
+    expect(estimateGatewayFee({ valorCentavos: 10_000, fixoCentavos: 199, percentualBps: 0, repassarTaxaCompetidor: true })).toBe(199);
+    expect(estimateGatewayFee({ valorCentavos: 10_000, ...cartao, repassarTaxaCompetidor: false })).toBe(348);
+    expect(estimateGatewayFee({ valorCentavos: 0, fixoCentavos: 0, percentualBps: 299, repassarTaxaCompetidor: true })).toBe(0);
+    for (let valor = 1; valor <= 60_000; valor += 37) {
+      const taxa = estimateGatewayFee({ valorCentavos: valor, ...cartao, repassarTaxaCompetidor: true });
+      const cobrado = valor + taxa, retido = 49 + (cobrado * 299) / 10_000;
+      expect(cobrado - retido).toBeGreaterThanOrEqual(valor);
+      // Um centavo a menos já não cobriria o repasse: o competidor não paga além do necessário.
+      expect(cobrado - 1 - (49 + ((cobrado - 1) * 299) / 10_000)).toBeLessThan(valor);
+    }
+    expect(() => estimateGatewayFee({ valorCentavos: 100, fixoCentavos: 0, percentualBps: 10_000, repassarTaxaCompetidor: true })).toThrow(RangeError);
+    expect(() => estimateGatewayFee({ valorCentavos: 100, fixoCentavos: 0, percentualBps: 1.5, repassarTaxaCompetidor: true })).toThrow(RangeError);
   });
 
   it("destina o resto ao primeiro finalista e conserva o pote", () => {

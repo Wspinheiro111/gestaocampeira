@@ -7,6 +7,27 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { expect, it } from "vitest";
 import { openDatabase } from "../src/client.js";
 
+// Ordem de dependência das tabelas que a demonstração preenche.
+const TABELAS = ["tenants", "usuarios", "entidades_tradicionalistas", "competidores", "rodeios", "preflight_checklists", "canchas", "modalidades", "categorias", "inscricoes", "inscricao_membros", "pre_inscricoes_fila", "patrocinadores_midia"];
+
+/** A demonstração sempre grava no esquema atual; o banco antigo recebe os mesmos dados, só nas colunas que já existiam. */
+async function copiarDemonstracao(destino: Awaited<ReturnType<typeof openDatabase>>["client"], pasta: string, migrationsFolder: string): Promise<void> {
+  const url = pathToFileURL(join(pasta, "demonstracao.db")).href;
+  const { client, db } = await openDatabase({ url });
+  try {
+    await migrate(db, { migrationsFolder });
+    execFileSync(process.execPath, ["--import", "tsx", "src/seed.ts"], { env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url } });
+    for (const tabela of TABELAS) {
+      const colunas = (await destino.execute(`PRAGMA table_info(${tabela})`)).rows.map(({ name }) => String(name));
+      const { rows } = await client.execute(`SELECT ${colunas.join(", ")} FROM ${tabela}`);
+      expect(rows.length, tabela).toBeGreaterThan(0);
+      for (const linha of rows) {
+        await destino.execute({ sql: `INSERT INTO ${tabela} (${colunas.join(", ")}) VALUES (${colunas.map(() => "?").join(", ")})`, args: colunas.map((coluna) => linha[coluna] ?? null) });
+      }
+    }
+  } finally { client.close(); }
+}
+
 it("atualiza banco anterior sem apagar volta legada e protege homologações contra substituição", async () => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-upgrade-homologacao-"));
   const antiga = join(pasta, "migrations-antigas"), meta = join(antiga, "meta");
@@ -21,7 +42,7 @@ it("atualiza banco anterior sem apagar volta legada e protege homologações con
     const { client, db } = await openDatabase({ url });
     try {
       await migrate(db, { migrationsFolder: antiga });
-      execFileSync(process.execPath, ["--import", "tsx", "src/seed.ts"], { env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url } });
+      await copiarDemonstracao(client, pasta, origem);
       const tenant = "018f7f11-0000-7000-8000-000000000001", cancha = "018f7f11-0000-7000-8000-000000000004";
       const [modalidade] = (await client.execute({ sql: "SELECT id FROM modalidades WHERE tenant_id = ? LIMIT 1", args: [tenant] })).rows;
       if (typeof modalidade?.id !== "string") throw new Error("Modalidade de teste ausente.");

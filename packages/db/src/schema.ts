@@ -229,6 +229,11 @@ export const pre_inscricoes_fila = sqliteTable("pre_inscricoes_fila", {
   payload_membros_json: text("payload_membros_json").notNull(),
   status: text("status").notNull().default("AGUARDANDO_BALCAO"),
   inscricao_gerada_id: text("inscricao_gerada_id"),
+  // Preenchida somente quando o código curto é de recompra: aponta a inscrição eliminada que volta à prova.
+  inscricao_origem_id: text("inscricao_origem_id").references((): AnySQLiteColumn => inscricoes.id),
+  termo_aceite_versao: text("termo_aceite_versao"),
+  termo_aceite_em: text("termo_aceite_em"),
+  termo_aceite_ip: text("termo_aceite_ip"),
   expira_em: text("expira_em").notNull(),
   created_at: text("created_at").notNull(),
 }, (t) => [
@@ -548,6 +553,61 @@ export const preflight_impressoes = sqliteTable("preflight_impressoes", {
 }, () => [
   check("ck_preflight_impressoes_status", sql`status IN ('EM_ENVIO', 'ENVIADO', 'PREVIA', 'INCERTO')`),
   check("ck_preflight_impressoes_mutation_id", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+]);
+
+// Pedido de cobrança ao provedor: a transação financeira nasce antes da chamada externa, que pode falhar ou ser repetida.
+export const cobrancas_online = sqliteTable("cobrancas_online", {
+  transacao_id: text("transacao_id").primaryKey().notNull().references((): AnySQLiteColumn => transacoes_financeiras.id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  inscricao_id: text("inscricao_id").notNull().references((): AnySQLiteColumn => inscricoes.id),
+  provider: text("provider").notNull(),
+  status: text("status").notNull().default("CRIANDO"),
+  pix_copia_e_cola: text("pix_copia_e_cola"),
+  url_pagamento: text("url_pagamento"),
+  vence_em: text("vence_em").notNull(),
+  tentativas: integer("tentativas").notNull().default(0),
+  reservada_ate: text("reservada_ate"),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_cobrancas_online_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
+  check("ck_cobrancas_online_status", sql`status IN ('CRIANDO', 'ABERTA', 'FALHOU', 'ENCERRADA')`),
+  index("idx_cobrancas_online_rodeio").on(t.rodeio_id, t.status),
+]);
+
+// Diário dos avisos do provedor de pagamento: cada evento entra uma única vez e nunca é alterado.
+export const webhooks_gateway = sqliteTable("webhooks_gateway", {
+  id: text("id").primaryKey().notNull(),
+  provider: text("provider").notNull(),
+  evento_id: text("evento_id").notNull(),
+  tipo: text("tipo").notNull(),
+  gateway_payment_id: text("gateway_payment_id"),
+  transacao_id: text("transacao_id").references((): AnySQLiteColumn => transacoes_financeiras.id),
+  tenant_id: text("tenant_id").references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").references((): AnySQLiteColumn => rodeios.id),
+  valor_centavos: integer("valor_centavos"),
+  liquido_centavos: integer("liquido_centavos"),
+  situacao: text("situacao").notNull(),
+  detalhe: text("detalhe").notNull(),
+  recebido_em: text("recebido_em").notNull(),
+}, (t) => [
+  check("ck_webhooks_gateway_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
+  check("ck_webhooks_gateway_situacao", sql`situacao IN ('APLICADO', 'AGUARDANDO_HUB', 'IGNORADO', 'CONFERIR', 'DESCONHECIDO')`),
+  unique("uq_webhooks_gateway_provider_evento").on(t.provider, t.evento_id),
+  index("idx_webhooks_gateway_rodeio").on(t.rodeio_id, t.situacao),
+  index("idx_webhooks_gateway_transacao").on(t.transacao_id),
+]);
+
+// Dois Hubs podem cadastrar a mesma pessoa sem se enxergar. A nuvem mantém um único cadastro por CPF e guarda de qual identificador do Hub ele veio.
+export const competidores_vinculos_hub = sqliteTable("competidores_vinculos_hub", {
+  competidor_hub_id: text("competidor_hub_id").primaryKey().notNull(),
+  competidor_id: text("competidor_id").notNull().references((): AnySQLiteColumn => competidores.id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  criado_em: text("criado_em").notNull(),
+}, (t) => [
+  check("ck_competidores_vinculos_hub_distintos", sql`competidor_hub_id <> competidor_id`),
+  index("idx_competidores_vinculos_hub_competidor").on(t.competidor_id),
 ]);
 
 export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));

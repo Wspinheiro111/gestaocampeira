@@ -196,6 +196,40 @@ export const syncBatchSchema = z.array(canchaEventEnvelopeSchema).min(1);
 export const consentimentoLgpdSchema = z.object({ responsavel_legal_nome: nomeSchema, responsavel_legal_cpf: cpfSchema, responsavel_legal_telefone: z.string().min(1).max(30).optional(), consentimento_lgpd_em: utcTimestampSchema, consentimento_lgpd_versao: z.string().trim().min(1), mascarar_nome_publico: flagSchema.default(0) }).strict();
 export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), genero: z.enum(["M", "F"]).optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
 export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), termo_aceite_versao: z.string().trim().min(1) }).strict();
+/** Texto provisório, derivado da SPEC 9.6; precisa de validação jurídica da organização. Mudou o texto, muda a versão. */
+export const TERMO_INSCRICAO = {
+  versao: "1",
+  texto: "Declaro que os dados informados são verdadeiros, que conheço o regulamento do rodeio e que estou autorizado a inscrever os integrantes da equipe. Declaro ciência de que não há reembolso da inscrição depois do início da prova.",
+} as const;
+export const metodoOnlineSchema = z.enum(["PIX", "CARTAO_CREDITO"]);
+export type MetodoOnline = z.infer<typeof metodoOnlineSchema>;
+/** O pagador só é repassado ao provedor de pagamento; o sistema não o guarda. */
+export const checkoutSchema = mutationSchema.extend({
+  modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), entidade_representada_id: uuidV7Schema.optional(),
+  membros: z.array(membroInscricaoSchema).min(1).max(10), metodo: metodoOnlineSchema.default("PIX"),
+  pagador: z.strictObject({ nome: nomeSchema, cpf: cpfSchema }),
+  termo_aceite_versao: z.string().trim().min(1).max(40), ciente_sem_reembolso: z.literal(true),
+}).strict();
+export const situacaoCobrancaSchema = z.enum(["EM_PREPARACAO", "AGUARDANDO_PAGAMENTO", "PAGA", "CANCELADA", "ESTORNADA"]);
+/** Tudo o que o portal mostra de uma cobrança: nenhum nome, documento ou contato. */
+export const cobrancaPublicaSchema = z.strictObject({
+  inscricao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade: z.string(), situacao: situacaoCobrancaSchema, metodo: metodoOnlineSchema,
+  valor_inscricao_centavos: centavosSchema, valor_total_centavos: centavosSchema, vence_em: dateCivilSchema,
+  pix_copia_e_cola: z.string().nullable(), url_pagamento: z.string().nullable(), demonstracao: z.boolean(),
+});
+export type CobrancaPublica = z.infer<typeof cobrancaPublicaSchema>;
+const precoPublicoSchema = z.strictObject({ inscricao_centavos: centavosSchema, total_pix_centavos: centavosSchema.nullable(), total_cartao_centavos: centavosSchema.nullable(), balcao_centavos: centavosSchema });
+export const rodeioPublicoSchema = z.strictObject({
+  nome: z.string(), slug: z.string(), entidade: z.string(), local_parque: z.string(), cidade: z.string(), uf: z.string(), data_inicio: dateCivilSchema, data_fim: dateCivilSchema,
+  status: statusRodeioSchema, inscricoes_abertas: z.boolean(), termo: z.strictObject({ versao: z.string(), texto: z.string() }),
+  pagamento_online: z.strictObject({ disponivel: z.boolean(), demonstracao: z.boolean(), cartao: z.boolean(), motivo_bloqueio_cartao: z.string().nullable(), dias_ate_inicio: z.number().int() }),
+  modalidades: z.array(z.strictObject({
+    id: uuidV7Schema, nome: z.string(), tipo_motor: tipoMotorSchema, tamanho_equipe: positiveCount, porteira_aberta: z.boolean(), preco: precoPublicoSchema,
+    recompra: z.strictObject({ valor_centavos: centavosSchema, maximo: positiveCount }).nullable(),
+    categorias: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), idade_min: z.number().int().nullable(), idade_max: z.number().int().nullable(), genero: z.enum(["M", "F"]).nullable(), exige_responsavel_menor: z.boolean(), preco: precoPublicoSchema })),
+  })),
+});
+export type RodeioPublico = z.infer<typeof rodeioPublicoSchema>;
 export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1).max(200), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
 const membroFilaSchema = z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, ordem: positiveCount });
 const itemFilaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo: nomeSchema, posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),

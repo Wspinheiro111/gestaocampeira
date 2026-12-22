@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculatePaymentSplit, calculatePisoComplementar, calculateRachaDistribution, estimateGatewayFee, validatePaymentMethodWindow } from "../src/index.js";
+import { calculatePaymentSplit, calculatePisoComplementar, calculatePremiacaoPercentual, calculateRachaDistribution, estimateGatewayFee, validatePaymentMethodWindow } from "../src/index.js";
 
 describe("Caixa do rodeio", () => {
   it("bloqueia cartão em D-5 à meia-noite no horário de Brasília", () => {
@@ -38,5 +38,17 @@ describe("Caixa do rodeio", () => {
     const cotas = calculateRachaDistribution(100000, ["a", "b", "c"]);
     expect(cotas.map(({ valorCentavos }) => valorCentavos)).toEqual([33334, 33333, 33333]);
     expect(cotas.reduce((soma, { valorCentavos }) => soma + valorCentavos, 0)).toBe(100000);
+  });
+
+  it("distribui o percentual do arrecadado sem criar nem perder centavo", () => {
+    const partes = new Map([[2, 30], [1, 50], [3, 20]]);
+    expect(calculatePremiacaoPercentual(100001, 50, partes)).toEqual({ poteCentavos: 50000, colocacoes: [{ colocacao: 1, valorCentavos: 25000 }, { colocacao: 2, valorCentavos: 15000 }, { colocacao: 3, valorCentavos: 10000 }] });
+    for (let arrecadado = 0; arrecadado < 5_000; arrecadado += 7) {
+      const { poteCentavos, colocacoes } = calculatePremiacaoPercentual(arrecadado, 33.33, new Map([[1, 33.34], [2, 33.33], [3, 33.33]]));
+      expect(poteCentavos).toBeLessThanOrEqual(arrecadado);
+      expect(colocacoes.reduce((soma, { valorCentavos }) => soma + valorCentavos, 0)).toBe(poteCentavos);
+    }
+    expect(() => calculatePremiacaoPercentual(1000, 50, new Map([[1, 60], [2, 30]]))).toThrow("100%");
+    expect(() => calculatePremiacaoPercentual(1000, 101, new Map([[1, 100]]))).toThrow("Percentual");
   });
 });

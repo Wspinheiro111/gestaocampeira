@@ -50,8 +50,29 @@ O acordo de racha encerra uma força (ou uma rodada de mata-mata) quando os fina
 
 O aviso em tempo real da cancha diz que a final terminou por acordo, sem valores nem nomes, porque a mesma sala atende telas do público.
 
+## Prêmios por colocação
+
+A SPEC lista a tabela de prêmios e o recibo, mas não define rota nem momento para os prêmios que não vêm de racha. As rotas abaixo são uma extensão nossa, separada da homologação do campeão: homologar o resultado não cria prêmio nenhum.
+
+| Rota | Quem | Onde | Efeito |
+|---|---|---|---|
+| `GET /canchas/:canchaId/voltas/:voltaId/premiacao` | Diretor campeiro, juiz chefe | Hub | Campeão homologado, equipes que podem ser premiadas, prêmios já assinados e o lembrete do cadastro. |
+| `POST` no mesmo caminho | Diretor campeiro, juiz chefe, com PIN | Hub | Assina colocação e valor de cada equipe, com auditoria `HOMOLOGAR_PREMIACAO`. |
+| `GET /rodeios/:id/premiacoes` | Patrão, tesoureiro, diretor, juiz chefe, secretaria | Hub e nuvem | Lista os prêmios e o que já foi pago. |
+| `GET /rodeios/:id/premiacoes/:premiacaoId/recibo` | Os mesmos | Hub e nuvem | Recibo térmico da SPEC 8.2, na bobina configurada. Pode ser reimpresso. |
+| `POST /rodeios/:id/premiacoes/:premiacaoId/pagar` | Secretaria, tesoureiro, com turno aberto | Hub | Registra a saída no caixa (`PREMIO_PAGO`), em dinheiro ou Pix. |
+
+**Quem ocupa cada lugar.** O primeiro lugar é sempre da equipe que a comissão homologou como campeã; o sistema recusa outra. Do segundo em diante, a comissão digita. A SPEC não diz como ordenar quem caiu na mesma rodada, então o sistema não sugere ordem e aceita duas equipes na mesma colocação. Depois de um racha, só da segunda colocação em diante, para quem não entrou no acordo.
+
+**Valores.** O cadastro da modalidade aparece como lembrete. No prêmio por percentual, a base é o valor líquido das inscrições pagas da modalidade naquele momento, e as sobras de centavos ficam com o primeiro lugar. Com mais de uma força, o cadastro não diz como dividir o pote entre elas; a resposta informa a quantidade de forças para a tela alertar. Valor zero serve para quem recebe só troféu.
+
+**Assinado não muda.** Uma equipe tem no máximo um prêmio, e o banco recusa alterar valor, colocação ou assinante. A comissão pode completar depois as colocações que faltaram. Um valor assinado errado ainda não tem correção no sistema: a rotina de retificação precisa ser definida com a entidade.
+
+**Pagamento.** O caixa paga exatamente o valor assinado, uma única vez, e a saída entra no turno de quem pagou. O sistema não move dinheiro: o Pix ou a entrega em espécie é feita pela secretaria. O recibo leva o código da inscrição, sem CPF nem nomes dos competidores.
+
 ## Evidência automatizada
 
+- `apps/api/test/premiacao.test.ts`: nuvem e Hub reais. PIN ausente, curto, errado e de outro perfil; disputa sem campeão; colocação incompatível com o campeão; equipe de fora; assinatura e pagamento simultâneos; repetição; troféu sem valor; turno de caixa ausente; percentual do arrecadado; empate de colocação; prêmio depois do racha; eventos adulterados; igualdade entre os dois bancos.
 - `apps/api/test/finais.test.ts`: nuvem e Hub reais. Duelo da primeira volta ao campeão; ninguém passa; equipe única no duelo e na força, com outra força em andamento; recompra; decisão ausente, trocada ou inválida; evento adulterado; igualdade entre os dois bancos.
 - `apps/api/test/racha.test.ts`: nuvem e Hub reais. PIN ausente, curto, errado e de outro perfil (403); divisão exata; repetição e envio simultâneo; rodada pendente, sorteada, no meio e completa; mata-mata; campeão definido; regra que proíbe; evento adulterado; igualdade entre os dois bancos.
 - `validation/sqlite_check.py`: proteções do banco para acordo e premiação.

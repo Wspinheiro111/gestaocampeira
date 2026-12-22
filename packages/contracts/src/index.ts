@@ -176,7 +176,7 @@ export type PorteiraEvento = z.infer<typeof porteiraEventoSchema>;
 
 export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
@@ -365,6 +365,34 @@ export const previaRachaSchema = z.strictObject({
 export type PreviaRacha = z.infer<typeof previaRachaSchema>;
 /** SPEC 9.6: acompanha toda prévia de homologação ou de acordo. */
 export const AVISO_HOMOLOGACAO = "Os cálculos abaixo são sugestão técnica. A homologação esportiva é soberana da Comissão Julgadora.";
+const colocacaoSchema = z.number().int().min(1).max(100);
+const colocacaoPremiadaSchema = z.strictObject({ inscricao_id: uuidV7Schema, colocacao: colocacaoSchema, valor_centavos: centavosSchema });
+/** Prêmios por colocação. A comissão digita colocação e valor de cada equipe; valor zero serve para quem recebe só troféu. */
+export const homologarPremiacaoSchema = homologacaoPinSchema.extend({
+  motivo: motivoCadastroSchema, device_id: z.string().trim().min(1).max(200),
+  colocacoes: z.array(colocacaoPremiadaSchema).min(1).max(100).refine((itens) => new Set(itens.map(({ inscricao_id }) => inscricao_id)).size === itens.length, "Informe cada equipe uma única vez."),
+}).strict();
+export const resultadoPremiacaoSchema = z.strictObject({
+  volta_id: uuidV7Schema, forca: nomeSchema.nullable(), homologada_em: utcTimestampSchema,
+  premiacoes: z.array(colocacaoPremiadaSchema.extend({ id: uuidV7Schema, recibo_codigo: z.string().min(1) })).min(1),
+});
+export const previaPremiacaoSchema = z.strictObject({
+  volta_id: uuidV7Schema, modalidade_nome: nomeSchema, forca: nomeSchema.nullable(), aviso: z.string().min(1), homologada_em: utcTimestampSchema,
+  /** Nulo quando a disputa terminou em acordo de racha: o primeiro lugar já foi dividido. */
+  campeao_inscricao_id: uuidV7Schema.nullable(),
+  equipes: z.array(z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string().min(1), integrantes: z.array(nomeSchema).min(1), premiacao: z.strictObject({ colocacao: colocacaoSchema, valor_centavos: centavosSchema, acordo_racha: z.boolean() }).nullable() })).min(1),
+  /** Lembrete do cadastro da modalidade. Com mais de uma força, o cadastro não diz como dividir o pote entre elas. */
+  referencia: z.strictObject({ tipo: z.enum(["VALOR_FIXO", "PERCENTUAL_ARRECADADO"]), quantidade_forcas: z.number().int().nonnegative(), arrecadado_liquido_centavos: centavosSchema.nullable(), pote_centavos: centavosSchema.nullable(), colocacoes: z.array(z.strictObject({ colocacao: colocacaoSchema, valor_centavos: centavosSchema })) }).nullable(),
+});
+export type PreviaPremiacao = z.infer<typeof previaPremiacaoSchema>;
+export const metodoPremioSchema = z.enum(["DINHEIRO", "PIX"]);
+export const pagarPremioSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), sessao_caixa_id: uuidV7Schema, metodo: metodoPremioSchema });
+export const resultadoPagamentoPremioSchema = z.strictObject({ premiacao_id: uuidV7Schema, transacao_id: uuidV7Schema, recibo_codigo: z.string().min(1), valor_centavos: z.number().int().positive().safe(), pago_em: utcTimestampSchema });
+export const premiacaoListadaSchema = z.strictObject({
+  id: uuidV7Schema, recibo_codigo: z.string().min(1), modalidade_id: uuidV7Schema, modalidade_nome: nomeSchema, forca: nomeSchema.nullable(), colocacao: colocacaoSchema, acordo_racha: z.boolean(), valor_centavos: centavosSchema,
+  inscricao_id: uuidV7Schema, codigo_formacao: z.string().min(1), integrantes: z.array(nomeSchema).min(1), homologada_por: nomeSchema, homologada_em: utcTimestampSchema, pago_em: utcTimestampSchema.nullable(),
+});
+export type PremiacaoListada = z.infer<typeof premiacaoListadaSchema>;
 /** Como o Hub enxerga uma armada enviada por um aparelho; permite retomar decisões cuja resposta se perdeu. */
 export const situacaoArmadaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, situacao: z.enum(["REGISTRADA", "CONFLITO_PENDENTE", "DESCONSIDERADA", "DESCONHECIDA"]), resultado_ativo: resultadoBinarioSchema.nullable() });
 export type SituacaoArmada = z.infer<typeof situacaoArmadaSchema>;

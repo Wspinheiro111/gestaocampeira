@@ -26,6 +26,7 @@ import { registrarRecusadas } from "./cancha/recusadas.js";
 import { registrarPrevia } from "./cancha/previa.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
 import { registrarAcordoRacha } from "./cancha/racha.js";
+import { registrarPremiacao } from "./cancha/premiacao.js";
 import { registrarContingencia } from "./contingencia/rotas.js";
 import { registrarDiagnosticoBanco } from "./preflight/banco.js";
 import { registrarEnsaio } from "./preflight/ensaio.js";
@@ -50,6 +51,7 @@ import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
+import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
 
 const configSchema = z.object({
@@ -134,6 +136,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarConsultaPreFila(api, db);
     registrarConsultaModalidades(api, db);
     registrarPorteira(api, db, configuracao.servico);
+    registrarPremios(api, db, configuracao.perfilTermico);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
@@ -151,6 +154,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarPrevia(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);
       registrarAcordoRacha(api, db, configuracao.jwtSecret);
+      registrarPremiacao(api, db, configuracao.jwtSecret);
+      registrarPagamentoPremio(api, db);
       registrarContingencia(api, db);
       const diretorioBanco = await diretorioRealDoBanco(databaseUrl(configuracao.databaseUrl));
       registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);

@@ -94,3 +94,22 @@ export function calculateRachaDistribution<T extends string>(poteCentavos: numbe
     valorCentavos: Number(parcela + (indice === 0 ? resto : 0n)),
   }));
 }
+
+const MILIONESIMOS = 1_000_000;
+
+/**
+ * Valores de referência para o prêmio por percentual do arrecadado. As sobras de centavos vão para o primeiro lugar,
+ * de modo que a soma das colocações é sempre igual ao pote.
+ */
+export function calculatePremiacaoPercentual(arrecadadoCentavos: number, percentualPote: number, distribuicao: ReadonlyMap<number, number>) {
+  const fracao = (valor: bigint, percentual: number): bigint => {
+    if (!Number.isFinite(percentual) || percentual < 0 || percentual > 100) throw new RangeError("Percentual do prêmio inválido.");
+    return valor * BigInt(Math.round(percentual * MILIONESIMOS)) / BigInt(100 * MILIONESIMOS);
+  };
+  const colocacoes = [...distribuicao.entries()].sort(([a], [b]) => a - b);
+  if (colocacoes.length === 0 || Math.abs(colocacoes.reduce((soma, [, percentual]) => soma + percentual, 0) - 100) > 1e-8) throw new RangeError("A distribuição do prêmio deve somar 100%.");
+  const pote = fracao(BigInt(centavosSchema.parse(arrecadadoCentavos)), percentualPote);
+  const valores = colocacoes.map(([colocacao, percentual]) => ({ colocacao, valor: fracao(pote, percentual) }));
+  const sobra = pote - valores.reduce((soma, { valor }) => soma + valor, 0n);
+  return { poteCentavos: Number(pote), colocacoes: valores.map(({ colocacao, valor }, indice) => ({ colocacao, valorCentavos: Number(indice === 0 ? valor + sobra : valor) })) };
+}

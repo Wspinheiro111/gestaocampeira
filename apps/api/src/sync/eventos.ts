@@ -17,6 +17,8 @@ import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
 import { aplicarRevisao, revisaoEventoSchema } from "../cancha/revisar.js";
 import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar.js";
 import { aplicarAcordoRacha, PAPEIS_RACHA, rachaEventoSchema } from "../cancha/racha.js";
+import { aplicarPremiacao, PAPEIS_PREMIACAO, premiacaoEventoSchema } from "../cancha/premiacao.js";
+import { aplicarPagamentoPremio, ErroPremio, PAPEIS_CAIXA, pagamentoPremioEventoSchema } from "../financeiro/premios.js";
 import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
@@ -33,12 +35,15 @@ const loteSchema = z.array(eventoSchema).min(1).max(100);
 const papeisFila: readonly string[] = PAPEIS_FILA;
 const papeisCadastro: readonly string[] = PAPEIS_CADASTRO;
 const papeisRacha: readonly string[] = PAPEIS_RACHA;
+const papeisPremiacao: readonly string[] = PAPEIS_PREMIACAO;
+const papeisCaixa: readonly string[] = PAPEIS_CAIXA;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
 const caixaSchema = z.discriminatedUnion("acao", [
   z.strictObject({ acao: z.literal("ABRIR_TURNO"), sessao_id: uuidV7Schema, saldo_inicial_centavos: centavosSchema }),
   z.strictObject({ acao: z.literal("FECHAR_TURNO"), sessao_id: uuidV7Schema, saldo_declarado_centavos: centavosSchema }),
+  pagamentoPremioEventoSchema,
 ]);
 class ErroSync extends Error { constructor(readonly status: 409 | 422, texto: string) { super(texto); } }
 
@@ -91,6 +96,11 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de acordo de racha inválido.");
             if (!papeisRacha.includes(ator.role) || resultado.data.homologada_em !== evento.occurred_at) throw new ErroSync(409, "Acordo de racha fora do escopo do evento.");
             await aplicarAcordoRacha(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
+          } else if (evento.event_type === "PREMIACAO_HOMOLOGADA_PIN") {
+            const resultado = premiacaoEventoSchema.safeParse(payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de premiação inválido.");
+            if (!papeisPremiacao.includes(ator.role) || resultado.data.homologada_em !== evento.occurred_at) throw new ErroSync(409, "Premiação fora do escopo do evento.");
+            await aplicarPremiacao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
           } else if (evento.event_type === "JULGAMENTO_REVISADO") {
             const resultado = revisaoEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de revisão inválido.");
@@ -184,12 +194,15 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
           } else if (evento.event_type === "CAIXA_MOVIMENTO_REGISTRADO") {
             const caixa = caixaSchema.safeParse(payload);
             if (!caixa.success) throw new ErroSync(422, "Evento de caixa inválido.");
-            if (!["SECRETARIA", "TESOUREIRO"].includes(ator.role)) throw new ErroSync(409, "Ator sem atribuição para o caixa.");
+            if (!papeisCaixa.includes(ator.role)) throw new ErroSync(409, "Ator sem atribuição para o caixa.");
             if (caixa.data.acao === "ABRIR_TURNO") {
               await tx.insert(sessoes_caixa).values({
                 id: caixa.data.sessao_id, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id,
                 operador_id: evento.actor_user_id, saldo_inicial_centavos: caixa.data.saldo_inicial_centavos, aberto_em: evento.occurred_at,
               });
+            } else if (caixa.data.acao === "PAGAR_PREMIO") {
+              const pagamento = await aplicarPagamentoPremio(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, client_mutation_id: evento.client_mutation_id, pago_em: evento.occurred_at }, caixa.data);
+              if (pagamento.valor_centavos !== caixa.data.valor_centavos) throw new ErroSync(409, "O valor pago diverge do prêmio assinado.");
             } else {
               const [turno] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, caixa.data.sessao_id),
                 eq(sessoes_caixa.tenant_id, evento.tenant_id), eq(sessoes_caixa.rodeio_id, evento.rodeio_id), isNull(sessoes_caixa.fechado_em)));
@@ -235,7 +248,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
       return reply.header("cache-control", "no-store").send({ recebidos });
     } catch (erro) {
       if (erro instanceof ErroSync) return reply.code(erro.status).send({ erro: erro.message });
-      if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof ErroApuracao || erro instanceof ErroPremio) return reply.code(409).send({ erro: erro.message });
       if (erro instanceof ErroOrdem || erro instanceof ErroCadastro) return reply.code(409).send({ erro: erro.message });
       if (erro instanceof ErroInscricao) return reply.code(erro.status === 422 ? 422 : 409).send({ erro: erro.message });
       throw erro;

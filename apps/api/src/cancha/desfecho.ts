@@ -10,6 +10,13 @@ type Previa = Extract<Awaited<ReturnType<typeof calcularPrevia>>, { dados: unkno
 /** `decisoes` lista o que a comissão pode escolher. Vazia, a homologação segue sem escolha. */
 export type Desfecho = { situacao: "SEGUE" | "EQUIPE_UNICA" | "NINGUEM_PASSOU"; inscricoes: string[]; decisoes: DecisaoComissao[] };
 
+/** Inscrições que já deram lugar a uma recompra paga: quem segue na disputa é a inscrição nova. */
+export async function trocadasPorRecompra(tx: Transacao, modalidadeId: string, tenantId: string): Promise<Set<string | null>> {
+  const recompras = await tx.select({ origem: inscricoes.inscricao_origem_id }).from(inscricoes)
+    .where(and(eq(inscricoes.modalidade_id, modalidadeId), eq(inscricoes.tenant_id, tenantId), eq(inscricoes.status_pagamento, "PAGO"), isNotNull(inscricoes.inscricao_origem_id)));
+  return new Set(recompras.map(({ origem }) => origem));
+}
+
 /**
  * O que a volta deixou na disputa quando a apuração comum de finais não responde: voltas de eliminação direta e final com uma equipe só.
  * Onde a SPEC não diz o que fazer, o sistema para e devolve as opções; quem decide assina com PIN.
@@ -21,10 +28,7 @@ export async function calcularDesfecho(tx: Transacao, volta: typeof voltas_bater
     const passaram = previa.resultados.filter((item) => item.classificacao_sugerida === "CLASSIFICA").map((item) => item.inscricao_id);
     if (passaram.length > 1) return { situacao: "SEGUE", inscricoes: passaram, decisoes: [] };
     if (passaram.length === 1) return { situacao: "EQUIPE_UNICA", inscricoes: passaram, decisoes: volta.numero_volta < regras.voltas_classificatorias ? ["DECLARAR_CAMPEA", "SEGUIR_DISPUTA"] : ["DECLARAR_CAMPEA"] };
-    // Quem já pagou recompra volta pela inscrição nova; a antiga continua fora.
-    const recompras = await tx.select({ origem: inscricoes.inscricao_origem_id }).from(inscricoes)
-      .where(and(eq(inscricoes.modalidade_id, volta.modalidade_id), eq(inscricoes.tenant_id, volta.tenant_id), eq(inscricoes.status_pagamento, "PAGO"), isNotNull(inscricoes.inscricao_origem_id)));
-    const trocadas = new Set(recompras.map(({ origem }) => origem));
+    const trocadas = await trocadasPorRecompra(tx, volta.modalidade_id, volta.tenant_id);
     return { situacao: "NINGUEM_PASSOU", inscricoes: previa.resultados.map((item) => item.inscricao_id).filter((id) => !trocadas.has(id)), decisoes: ["MANTER_TODAS"] };
   }
   const origem = await origemDaRodada(tx, volta, regras, rodeioId);

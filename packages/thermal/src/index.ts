@@ -63,8 +63,11 @@ export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRod
 
 export function imprimirPremiacao(perfil: PerfilBobina, premio: IdentidadeRodeio & {
   codigo: string;
+  /** Código da equipe premiada. O recibo não leva dados pessoais. */
+  inscricao: string;
   modalidade: string;
-  forca: string;
+  /** Nulo na eliminação direta, que não tem forças. */
+  forca: string | null;
   colocacao: number | "RACHA";
   valorCentavos: number;
   diretor: string;
@@ -78,7 +81,8 @@ export function imprimirPremiacao(perfil: PerfilBobina, premio: IdentidadeRodeio
   return renderizarDocumento(perfil, [
     ...cabecalho(premio, "RECIBO DE PREMIAÇÃO"),
     texto(`Recibo: ${premio.codigo}`),
-    texto(`${premio.modalidade} · Força ${premio.forca}`),
+    texto(`Inscrição: ${premio.inscricao}`),
+    texto(premio.forca === null ? premio.modalidade : `${premio.modalidade} · Força ${premio.forca}`),
     texto(premio.colocacao === "RACHA" ? "ACORDO DE RACHA" : `Colocação: ${premio.colocacao}`),
     texto(formatarReais(valor)),
     texto(extenso(decimalExato, { mode: "currency", currency: { code: "BRL" } })),

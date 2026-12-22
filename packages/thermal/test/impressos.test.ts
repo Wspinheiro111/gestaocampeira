@@ -41,12 +41,20 @@ describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
 
   it("gera recibo de racha com assinatura, data e valor por extenso", () => {
     const impressao = imprimirPremiacao(perfil, {
-      ...rodeio, codigo: "PR-0042", modalidade: "Laço Dupla", forca: "A", colocacao: "RACHA",
+      ...rodeio, codigo: "PR-0042", inscricao: "SEC-0007", modalidade: "Laço Dupla", forca: "A", colocacao: "RACHA",
       valorCentavos: 12345, diretor: "Diretor Campeiro", homologadoEm: data,
     });
-    for (const parte of ["ACORDO DE RACHA", "PR-0042", "R$ 123,45", "cento e vinte", "centavos", "Diretor Campeiro", "12:00:00", "Assinatura do premiado"]) {
+    for (const parte of ["ACORDO DE RACHA", "PR-0042", "SEC-0007", "R$ 123,45", "cento e vinte", "centavos", "Diretor Campeiro", "12:00:00", "Assinatura do premiado"]) {
       expect(contem(impressao, parte)).toBe(true);
     }
+  });
+
+  it("omite a força no recibo do duelo e mostra a colocação", () => {
+    const impressao = imprimirPremiacao(perfil, {
+      ...rodeio, codigo: "PR-0043", inscricao: "ON-0001", modalidade: "Duelo Individual", forca: null, colocacao: 2, valorCentavos: 100000, diretor: "Diretor Campeiro", homologadoEm: data,
+    });
+    for (const parte of ["Duelo Individual", "ON-0001", "R$ 1.000,00", "mil reais"]) expect(contem(impressao, parte)).toBe(true);
+    expect(contem(impressao, "ACORDO DE RACHA")).toBe(false);
   });
 
   it("compara declarado e esperado e inclui a referência do pré-voo", () => {

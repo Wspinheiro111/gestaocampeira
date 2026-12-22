@@ -39,7 +39,7 @@ try {
   const pagina = await contexto.newPage(); const errosPagina = [];
   pagina.on("pageerror", erro => errosPagina.push(erro.message));
   await pagina.goto(`${origemWeb}/jurado/${cancha}?rodeio=${rodeio}`);
-  await pagina.getByRole("link", { name: "Abrir terminal do jurado em desenvolvimento" }).click();
+  await pagina.getByRole("link", { name: "Abrir terminal do jurado" }).click();
   await pagina.evaluate(async ({ base, rodeioId, canchaId, modalidadeId, idOrdem, idChamada }) => {
     async function post(caminho, dados, token) {
       const r = await fetch(`${base}/api/v1${caminho}`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(dados) });

@@ -112,3 +112,33 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:painel
       - name: Validar painel de antes do rodeio, do cadastro à página pública
         run: pnpm --filter @gestao-campeira/web test:e2e:cadastro
+  fluxos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar duas canchas ao mesmo tempo, com queda de rede e telas públicas
+        run: pnpm --filter @gestao-campeira/web test:e2e:simultanea
+  caos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Simular 300 inscrições, 1.200 armadas e 10 quedas de internet com sorteio novo
+        run: pnpm test:chaos

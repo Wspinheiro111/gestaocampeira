@@ -62,7 +62,7 @@ try {
   await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemWeb, NEXT_PUBLIC_CLOUD_API_URL: origemApi }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   impressora.listen(0, "127.0.0.1"); await once(impressora, "listening");
   nuvem = iniciar(["--filter", "@gestao-campeira/api", "start"], { DATABASE_URL: urlNuvem, PORT: String(portaNuvem), WEB_ORIGIN: origemWeb, JWT_SECRET: segredo, HUB_SYNC_CREDENTIALS: JSON.stringify([{ tenantId: tenant, token: credencial }]) });
-  hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { HUB_DATABASE_URL: urlHub, HUB_PORT: String(portaHub), WEB_ORIGIN: origemWeb, JWT_SECRET: segredo, CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, PRINTER_MODE: "TCP", PRINTER_TCP_HOST: "127.0.0.1", PRINTER_TCP_PORT: String(impressora.address().port) });
+  hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { HUB_DATABASE_URL: urlHub, HUB_PORT: String(portaHub), WEB_ORIGIN: origemWeb, JWT_SECRET: segredo, CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, PUBLIC_PORTAL_URL: "https://portal.exemplo.test", PRINTER_MODE: "TCP", PRINTER_TCP_HOST: "127.0.0.1", PRINTER_TCP_PORT: String(impressora.address().port) });
   web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
   await Promise.all([aguardar(`http://127.0.0.1:${portaNuvem}/`, nuvem.processo), aguardar(`http://127.0.0.1:${portaHub}/`, hub.processo), aguardar(`http://127.0.0.1:${portaWeb}/`, web.processo)]);
   proxies.push(await proxyTls(certificado, portaPublica, url => /^\/(api|socket\.io)\//u.test(url) ? portaHub : portaWeb), await proxyTls(certificado, portaApi, () => portaNuvem));
@@ -84,6 +84,16 @@ try {
   await esperarSituacao("Banco de dados", "Pendente"); await capturar("1-sem-testes");
   assert.equal(await botao("Liberar rodeio para operação").isDisabled(), true);
   assert.equal(await botao("Gerar arquivos de contingência").isDisabled(), true);
+  // A trava é do serviço, não do botão: sem pré-voo, nem o patrão libera ou inicia o rodeio por fora da tela.
+  const pedirDireto = async (caminho, dados, token) => {
+    const resposta = await fetch(`http://127.0.0.1:${portaNuvem}/api/v1${caminho}`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(dados) });
+    return { status: resposta.status, corpo: await resposta.json() };
+  };
+  const { corpo: { token: doPatrao } } = await pedirDireto("/auth/login", { email: "patrao@sentinela.com.br", senha: "campeira123" });
+  const inicioNegado = await pedirDireto(`/rodeios/${rodeio}/iniciar-operacao`, { client_mutation_id: v7() }, doPatrao);
+  assert.deepEqual(inicioNegado, { status: 409, corpo: { erro: "O pré-voo precisa ser aprovado antes do início." } });
+  assert.equal((await pedirDireto(`/rodeios/${rodeio}/preflight`, { client_mutation_id: v7() }, doPatrao)).status, 409);
+  assert.deepEqual(consultar("select status, preflight_aprovado_em from rodeios where id = ?", rodeio), [{ status: "INSCRICOES_ABERTAS", preflight_aprovado_em: null }]);
   const testarBanco = async () => { await botao("Testar banco e ensaio").click(); await painel.getByText("Banco e ensaio conferidos e registrados na nuvem.", { exact: false }).waitFor(); await esperarSituacao("Ensaio de cinco armadas", "Registrado"); };
   await testarBanco();
 

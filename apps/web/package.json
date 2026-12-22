@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "node test/e2e/todos.mjs",
     "test:e2e:jurado": "node test/e2e/jurado-offline.mjs && node test/e2e/jurado-continuidade.mjs",
     "test:e2e:narrador": "node test/e2e/narrador-cockpit.mjs",
     "test:e2e:secretaria": "node test/e2e/secretaria-balcao.mjs",
@@ -17,7 +18,8 @@
     "test:e2e:portal": "node test/e2e/portal.mjs",
     "test:e2e:prefila": "node test/e2e/pre-fila.mjs",
     "test:e2e:painel": "node test/e2e/painel.mjs",
-    "test:e2e:cadastro": "node test/e2e/cadastro.mjs"
+    "test:e2e:cadastro": "node test/e2e/cadastro.mjs",
+    "test:e2e:simultanea": "node test/e2e/operacao-simultanea.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",

@@ -13,7 +13,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "vitest run --exclude test/chaos-parity.test.ts",
+    "test:chaos": "vitest run test/chaos-parity.test.ts",
     "start": "tsx src/index.ts"
   },
   "dependencies": {

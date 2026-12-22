@@ -10,6 +10,8 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:chaos": "pnpm --filter @gestao-campeira/hub-lan test:chaos",
+    "test:e2e": "pnpm --filter @gestao-campeira/web test:e2e",
     "db:migrate": "pnpm --filter @gestao-campeira/db db:migrate",
     "db:seed": "pnpm --filter @gestao-campeira/db db:seed"
   },

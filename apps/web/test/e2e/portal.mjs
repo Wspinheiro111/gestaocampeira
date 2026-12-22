@@ -85,6 +85,10 @@ try {
   await esperar(() => cartao.isDisabled(), "cartão bloqueado na tela"); assert.equal(await pagina.getByRole("radio", { name: /^Pix/ }).isChecked(), true); await capturar(pagina, "8-trava-cartao");
   await botao(/Gerar Pix/).click(); await pagina.getByRole("heading", { name: "Falta pagar" }).waitFor();
   assert.equal(total("inscricoes i join inscricao_membros m on m.inscricao_id = i.id join competidores c on c.id = m.competidor_id where c.cpf = ? and i.modalidade_id = ?", DAVI, INDIVIDUAL), 1);
+  // O Pix feito dentro da trava é aprovado normalmente, e o dinheiro entra na hora, com o termo aceito guardado.
+  const inscricaoPerto = new URL(pagina.url()).searchParams.get("inscricao"); await ambiente.avisarPagamento(inscricaoPerto); await pagina.getByRole("heading", { name: "Equipe inscrita" }).waitFor();
+  const [pagaPerto] = consultar("nuvem", "select i.status_pagamento as situacao, i.termo_aceite_em as aceite, i.termo_aceite_ip as ip, t.metodo, t.status from inscricoes i join transacoes_financeiras t on t.inscricao_id = i.id where i.id = ?", inscricaoPerto);
+  assert.deepEqual([pagaPerto.situacao, pagaPerto.metodo, pagaPerto.status, Boolean(pagaPerto.aceite && pagaPerto.ip)], ["PAGO", "PIX", "PAGO", true]);
   alterar("nuvem", db => db.prepare("update rodeios set data_inicio = ? where id = ?").run(inicioOriginal, RODEIO));
 
   // Rodeio correndo: a página abre no placar e mostra o que o Hub do parque enviou.

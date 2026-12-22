@@ -83,6 +83,31 @@ try {
     assert.deepEqual(lido.membros.map(({ cpf }) => cpf), cpfs);
   }
 
+  // O resgate de verdade: a secretária digita o código no modo turbo, escolhe a forma de pagamento e aperta F2, no ritmo de quem não é datilógrafo.
+  const balcao = await (await ambiente.novoAparelho({ viewport: { width: 1366, height: 768 } })).newPage(), { keyboard: teclado } = balcao, RITMO_MS = 250, META_MS = 20_000;
+  await balcao.goto(`${origemWeb}/secretaria?rodeio=${RODEIO}`); await balcao.getByLabel("PIN da secretaria").fill(PINS.SECRETARIA); await teclado.press("Enter");
+  await balcao.getByLabel("Dinheiro na gaveta para troco").fill("100"); await teclado.press("Enter");
+  const campoCodigo = balcao.getByLabel("Código Pré-Fila (4 dígitos)"), recebidas = balcao.getByRole("region", { name: "Últimas recebidas" }), equipe = balcao.getByRole("region", { name: "Equipe" }), tempos = [];
+  for (const [indice, { codigo, nomes, forma, valor, prova: idProva }] of [{ codigo: daDupla, nomes: ["Ana Prates Teste", "Bento Dorneles Teste"], forma: "1", valor: 26_000, prova: DUPLA }, { codigo: daCrianca, nomes: ["Clara Prates Teste"], forma: "2", valor: 4_000, prova: VACA }].entries()) {
+    const sec = `SEC-${String(indice + 1).padStart(4, "0")}`;
+    await balcao.waitForFunction(item => document.activeElement === item, await campoCodigo.elementHandle()); const inicio = Date.now();
+    await teclado.type(codigo.toLowerCase(), { delay: RITMO_MS }); await teclado.press("Enter");
+    for (const nome of nomes) await equipe.getByText(nome, { exact: false }).first().waitFor();
+    await balcao.waitForTimeout(RITMO_MS); await teclado.press(forma); await balcao.waitForTimeout(RITMO_MS); await teclado.press("F2");
+    await recebidas.getByText(sec, { exact: true }).waitFor(); const ms = Date.now() - inicio; tempos.push(ms);
+    assert.ok(ms < META_MS, `o resgate de ${codigo} levou ${ms} ms, acima da meta de ${META_MS} ms`); await capturar(balcao, `9-resgate-${sec}`);
+    // O que o balcão recebeu chega à nuvem sozinho, com o dinheiro e a autorização do responsável.
+    const [gravada] = await ambiente.esperar(() => { const linhas = consultar("nuvem", "select i.id, i.modalidade_id as prova, i.status_pagamento as situacao, i.valor_pago_centavos as valor, p.status as codigo from inscricoes i join pre_inscricoes_fila p on p.inscricao_gerada_id = i.id where p.codigo_curto = ? and i.codigo_formacao = ?", codigo, sec); return linhas.length ? linhas : null; }, `${sec} na nuvem`);
+    assert.deepEqual([gravada.prova, gravada.situacao, gravada.valor, gravada.codigo], [idProva, "PAGO", valor, "RESGATADA"]);
+  }
+  for (const banco of ["hub", "nuvem"]) {
+    const [clara] = consultar(banco, "select nome, responsavel_legal_cpf as responsavel, consentimento_lgpd_em as em, consentimento_lgpd_versao as versao, mascarar_nome_publico as mascarar from competidores where cpf = ?", CLARA);
+    assert.deepEqual([clara.nome, clara.responsavel, clara.mascarar, Boolean(clara.em && clara.versao)], ["Clara Prates Teste", ROSA, 1, true], banco);
+  }
+  // Código já usado não vira outra inscrição.
+  await teclado.type(daDupla, { delay: 50 }); await teclado.press("Enter"); await balcao.getByRole("alert").getByText("Código de pré-fila indisponível.", { exact: true }).waitFor(); await teclado.press("1"); await teclado.press("F2"); await balcao.getByRole("listitem").getByText("Código de pré-fila indisponível.", { exact: true }).waitFor(); await capturar(balcao, "9-codigo-usado");
+  assert.equal(consultar("hub", "select count(*) as total from inscricoes where codigo_formacao like 'SEC-%'")[0].total, 2);
+
   // Endereço errado, endereço com marcação e rodeio encerrado.
   const outro = await (await ambiente.novoAparelho()).newPage();
   await outro.goto(`${origemWeb}/r/nao-existe/pre-fila`); await outro.getByRole("heading", { name: "Rodeio não encontrado" }).waitFor();
@@ -90,5 +115,5 @@ try {
   alterar("nuvem", db => db.prepare("update rodeios set status = 'ENCERRADO' where id = ?").run(RODEIO)); await outro.goto(endereco); await outro.getByRole("heading", { name: "Pré-fila fechada" }).waitFor();
 
   assert.deepEqual(avisosDoNavegador, []); assert.deepEqual(ambiente.errosPagina, []);
-  console.log("Pré-fila aprovada: menos de 50 KB, dupla, criança com responsável, um código só com resposta perdida, nuvem fora do ar, porteira fechada e leitura no balcão pelo Hub.");
+  console.log(`Pré-fila aprovada: menos de 50 KB, dupla, criança com responsável, um código só com resposta perdida, nuvem fora do ar, porteira fechada e resgate no modo turbo em ${tempos.map(ms => `${(ms / 1000).toFixed(1)} s`).join(" e ")}.`);
 } catch (erro) { await ambiente.falhou(); throw erro; } finally { await ambiente.fechar(); }

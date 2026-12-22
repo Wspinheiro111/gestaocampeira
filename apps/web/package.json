@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e:jurado": "node test/e2e/jurado-offline.mjs && node test/e2e/jurado-continuidade.mjs",
-    "test:e2e:narrador": "node test/e2e/narrador-cockpit.mjs"
+    "test:e2e:narrador": "node test/e2e/narrador-cockpit.mjs",
+    "test:e2e:prevoo": "node test/e2e/pre-voo.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",

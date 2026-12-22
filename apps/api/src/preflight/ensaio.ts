@@ -15,18 +15,19 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { conferirToken } from "../sync/snapshot.js";
 
 // Confere um retrato conhecido do ensaio; não equivale ao teste do download no navegador.
-export async function conferirContingenciaEnsaio(bytes: Uint8Array): Promise<void> {
+export async function conferirContingenciaEnsaio(bytes: Uint8Array, identificacao?: string): Promise<void> {
   const arquivos = unzipSync(bytes);
   const pdf = arquivos["contingencia.pdf"], csv = arquivos["contingencia.csv"];
   if (!pdf || !csv || Object.keys(arquivos).length !== 2 || (await PDFDocument.load(pdf)).getPageCount() < 1) throw new Error("Arquivos de contingência do ensaio inválidos.");
   const linhasCsv = strFromU8(csv).split("\r\n").filter(Boolean);
   if (linhasCsv.length !== 6 || linhasCsv.slice(1).some((linha) => !linha.includes('"ENSAIO-1"'))
+    || (identificacao !== undefined && linhasCsv.slice(1).some((linha) => !linha.includes(`"${identificacao}"`)))
     || linhasCsv.filter((linha) => linha.includes('"Positiva"')).length !== 3
     || linhasCsv.filter((linha) => linha.includes('"Negativa"')).length !== 2) throw new Error("O CSV não corresponde às armadas do ensaio.");
 }
 
-// Usa uma instância isolada da API e as migrations reais. Não copia dados operacionais.
-export async function executarEnsaio(diretorio: string): Promise<void> {
+// Usa uma instância isolada da API e as migrations reais. Não copia dados operacionais. Devolve o ZIP exportado com a volta em andamento.
+export async function executarEnsaio(diretorio: string, identificacao = "Rodeio de ensaio isolado"): Promise<Uint8Array> {
   const pasta = await mkdtemp(join(diretorio, ".gestaocampeira-ensaio-"));
   try {
     const databaseUrl = pathToFileURL(join(pasta, "ensaio.db")).href;
@@ -39,7 +40,7 @@ export async function executarEnsaio(diretorio: string): Promise<void> {
       await db.transaction(async (tx) => {
         await tx.insert(tenants).values({ id: tenant, nome_entidade: "Entidade de ensaio", slug: `ensaio-${tenant}`, cidade: "Ensaio", uf: "RS", created_at: agora, updated_at: agora });
         await tx.insert(usuarios).values([{ id: diretor, tenant_id: tenant, nome: "Direção de ensaio", role: "DIRETOR_CAMPEIRO", pin_cancha_hash: await hash(pin, 12), created_at: agora }, { id: juiz, tenant_id: tenant, nome: "Jurado de ensaio", role: "JUIZ", created_at: agora }]);
-        await tx.insert(rodeios).values({ id: rodeio, tenant_id: tenant, nome: "Rodeio de ensaio isolado", slug: `ensaio-${rodeio}`, local_parque: "Ensaio", cidade: "Ensaio", uf: "RS", data_inicio: dia, data_fim: dia, status: "EM_ANDAMENTO", created_at: agora, updated_at: agora });
+        await tx.insert(rodeios).values({ id: rodeio, tenant_id: tenant, nome: identificacao, slug: `ensaio-${rodeio}`, local_parque: "Ensaio", cidade: "Ensaio", uf: "RS", data_inicio: dia, data_fim: dia, status: "EM_ANDAMENTO", created_at: agora, updated_at: agora });
         await tx.insert(canchas).values({ id: cancha, tenant_id: tenant, rodeio_id: rodeio, nome: "Cancha de ensaio", codigo: "E1", created_at: agora });
         await tx.insert(modalidades).values({ id: modalidade, tenant_id: tenant, rodeio_id: rodeio, cancha_padrao_id: cancha, nome: "Laço de ensaio", tipo_motor: "TIRO_DE_LACO", tamanho_equipe: 1, intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify({ modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: 5, voltas_classificatorias: 2, forcas: [{ nome: "A", min_armadas: 0, max_armadas: 10 }], desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: false, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { "1": 1 } } }), created_at: agora, updated_at: agora });
         await tx.insert(competidores).values({ id: competidor, cpf: "00000000000", nome: "Competidor de ensaio", created_at: agora, updated_at: agora });
@@ -62,7 +63,7 @@ export async function executarEnsaio(diretorio: string): Promise<void> {
         for (let tentativa = 1; tentativa <= 5; tentativa++) await post(`canchas/${cancha}/julgamentos`, tokenJuiz, { client_mutation_id: v7(), volta_id: sorteio.volta_id, inscricao_id: inscricao, competidor_id: competidor, numero_tentativa: tentativa, resultado_binario: tentativa % 2 ? "POSITIVA" : "NEGATIVA", device_id: "ensaio", occurred_at: new Date().toISOString() }, 201);
         const exportacao = await api.inject({ method: "GET", url: `/api/v1/canchas/${cancha}/contingencia/export?formato=zip`, headers: { authorization: `Bearer ${tokenDiretor}` } });
         if (exportacao.statusCode !== 200 || !exportacao.headers["content-type"]?.startsWith("application/zip")) throw new Error("Exportação de contingência do ensaio indisponível.");
-        await conferirContingenciaEnsaio(exportacao.rawPayload);
+        await conferirContingenciaEnsaio(exportacao.rawPayload, identificacao);
         const resposta = await api.inject({ method: "GET", url: `/api/v1/canchas/${cancha}/voltas/${sorteio.volta_id}/previa-homologacao`, headers: { authorization: `Bearer ${tokenDiretor}` } });
         if (resposta.statusCode !== 200) throw new Error("Prévia do ensaio indisponível.");
         const previa = z.object({ pronta_para_conferencia: z.literal(true), versao: z.string(), resultados: z.array(z.object({ inscricao_id: z.literal(inscricao), positivas: z.literal(3), concluida: z.literal(true) })).length(1) }).parse(resposta.json());
@@ -76,6 +77,7 @@ export async function executarEnsaio(diretorio: string): Promise<void> {
         if (volta?.status !== "HOMOLOGADA" || registros.length !== 5 || fila?.status !== "CONCLUIDO"
           || evidencias.length !== 1 || auditorias.length !== 1 || eventos.filter((item) => item.event_type === "JULGAMENTO_REGISTRADO").length !== 5
           || eventos.filter((item) => item.event_type === "VOLTA_HOMOLOGADA_PIN").length !== 1) throw new Error("Fechamento de ensaio inconsistente.");
+        return exportacao.rawPayload;
       } finally { await api.close(); }
     } finally { client.close(); }
   } finally { await rm(pasta, { recursive: true, force: true }); }

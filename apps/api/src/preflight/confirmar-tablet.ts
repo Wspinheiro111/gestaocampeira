@@ -14,7 +14,7 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, prova: provaTabletSchema,
   codigo_exibido: z.string().trim().toUpperCase().regex(/^TC-[0-9A-F]{16}$/) });
 const recuperacaoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, prova: provaTabletSchema });
-const respostaSchema = z.strictObject({ rodeio_id: uuidV7Schema, conexao_jurado_confirmada: z.literal(true), tela_jurado_verificada: z.literal(false), aprova_preflight: z.literal(false) });
+const respostaSchema = z.strictObject({ rodeio_id: uuidV7Schema, conexao_jurado_confirmada: z.literal(true), tela_jurado_verificada: z.boolean(), contexto_seguro_confirmado: z.boolean().default(false), aprova_preflight: z.literal(false) });
 const tecnicaSchema = z.object({ versao: z.literal(1), hub_device_id: uuidV7Schema, client_mutation_id: uuidV7Schema, assinatura: z.string().regex(/^[0-9a-f]{64}$/) });
 
 export function registrarConfirmacaoTablet(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
@@ -92,15 +92,16 @@ export function registrarConfirmacaoTablet(api: FastifyInstance, banco: Banco, c
         const [reciboProva] = await tx.select({ id: mutation_receipts.client_mutation_id }).from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, c.client_mutation_id));
         if (reciboProva) return { status: 409, erro: "O identificador da prova já foi utilizado." } as const;
         const agora = new Date(agoraMs).toISOString();
-        // A conexão existe, mas ainda não há tela /jurado para comprovar o check completo da SPEC.
-        const [atualizado] = await tx.update(preflight_checklists).set({ check_tablet_jurado_ok: 0, executado_por: sessao.actorId, executado_em: agora,
+        // O código só existe na tela /jurado aberta no aparelho. O item de HTTPS segue o último aparelho testado: um tablet sem uso offline volta a deixá-lo pendente.
+        const contextoSeguro = Object.values(c.ambiente).every(Boolean);
+        const [atualizado] = await tx.update(preflight_checklists).set({ check_tablet_jurado_ok: 1, check_https_lan_ok: contextoSeguro ? 1 : 0, executado_por: sessao.actorId, executado_em: agora,
           detalhes_diagnostico_json: JSON.stringify({ ...detalhes, prova_tablet: { prova, confirmada_por: sessao.actorId, confirmada_em: agora, client_mutation_id } }) })
           .where(and(eq(preflight_checklists.id, checklist.id), eq(preflight_checklists.tenant_id, sessao.tenantId), eq(preflight_checklists.aprovado, 0))).returning({ id: preflight_checklists.id });
         if (!atualizado) return { status: 409, erro: "O pré-voo mudou; confira novamente." } as const;
         await tx.insert(audit_logs).values({ id: v7(), tenant_id: sessao.tenantId, rodeio_id: rodeio.id, entidade_alvo: "preflight_checklists", registro_id: checklist.id,
           acao: "CONFIRMAR_CONEXAO_JURADO_PREFLIGHT", usuario_id: sessao.actorId, pin_verificado: 0, motivo: "Confirmação visual do dispositivo de jurado conectado.",
-          valor_novo_json: JSON.stringify({ client_mutation_id, juiz_id: c.usuario_id, cancha_id: c.cancha_id, device_id: c.device_id, codigo_hash: c.codigo_hash, ping_em: c.ping_em }), device_id: c.device_id, created_at: agora });
-        const dados = { rodeio_id: rodeio.id, conexao_jurado_confirmada: true as const, tela_jurado_verificada: false as const, aprova_preflight: false as const };
+          valor_novo_json: JSON.stringify({ client_mutation_id, juiz_id: c.usuario_id, cancha_id: c.cancha_id, device_id: c.device_id, codigo_hash: c.codigo_hash, ambiente: c.ambiente, ping_em: c.ping_em }), device_id: c.device_id, created_at: agora });
+        const dados = { rodeio_id: rodeio.id, conexao_jurado_confirmada: true as const, tela_jurado_verificada: true, contexto_seguro_confirmado: contextoSeguro, aprova_preflight: false as const };
         await tx.insert(mutation_receipts).values({ client_mutation_id: c.client_mutation_id, tenant_id: sessao.tenantId,
           request_hash: createHash("sha256").update(JSON.stringify(["prova-tablet-v1", prova])).digest("hex"), result_json: JSON.stringify({ tipo: "PROVA_TABLET", prova }), created_at: agora });
         await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });

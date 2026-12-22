@@ -38,6 +38,8 @@ import { registrarSessaoJurado } from "./preflight/sessao-jurado.js";
 import { registrarTabletHub } from "./preflight/tablet.js";
 import { registrarConfirmacaoTablet } from "./preflight/confirmar-tablet.js";
 import { diretorioRealDoBanco } from "./preflight/persistencia.js";
+import { registrarConfirmacaoContingencia, registrarTesteContingencia } from "./preflight/contingencia.js";
+import { registrarLiberacao } from "./preflight/liberar.js";
 import { registrarAutorizacaoColeta, registrarColetaOperador } from "./preflight/autorizacao-coleta.js";
 import { registrarAutorizacaoImpressora, registrarImpressaoOperador } from "./preflight/autorizacao-impressora.js";
 import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "./preflight/autorizacao-tablet.js";
@@ -173,8 +175,9 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
       registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarTesteImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
-      registrarTabletHub(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarTabletHub(api, configuracao.webOrigin, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarTesteContingencia(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
@@ -217,6 +220,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
       registrarSessaoJurado(api, db, configuracao.hubSyncCredentials);
       registrarConfirmacaoTablet(api, db, configuracao.hubSyncCredentials);
+      registrarConfirmacaoContingencia(api, db, configuracao.hubSyncCredentials);
+      registrarLiberacao(api, db, configuracao.hubSyncCredentials);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
       registrarAutorizacaoColeta(api, db, configuracao.hubSyncCredentials);
       registrarAutorizacaoImpressora(api, db, configuracao.hubSyncCredentials);

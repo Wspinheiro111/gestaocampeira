@@ -122,6 +122,9 @@ importers:
       '@types/node':
         specifier: 22.15.30
         version: 22.15.30
+      socket.io-client:
+        specifier: 4.8.4
+        version: 4.8.4
       typescript:
         specifier: 5.8.3
         version: 5.8.3

@@ -130,7 +130,7 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     const resposta = await confirmar(pedido);
     expect(resposta.status).toBe(200);
     const dados = await resposta.json();
-    expect(dados).toEqual({ rodeio_id: rodeio, conexao_jurado_confirmada: true, tela_jurado_verificada: false, aprova_preflight: false });
+    expect(dados).toEqual({ rodeio_id: rodeio, conexao_jurado_confirmada: true, tela_jurado_verificada: true, contexto_seguro_confirmado: false, aprova_preflight: false });
     expect(await (await confirmar(pedido)).json()).toEqual(dados);
     const reciboRecuperado = await recuperar(consulta);
     expect(reciboRecuperado.status).toBe(200);
@@ -155,7 +155,7 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     try {
       const [checklist] = await banco.select().from(preflight_checklists).where(eq(preflight_checklists.rodeio_id, rodeio));
       if (!checklist) throw new Error("Checklist ausente.");
-      expect(checklist).toMatchObject({ check_banco_wal_ok: 1, check_ensaio_5_armadas_ok: 1, check_tablet_jurado_ok: 0, check_https_lan_ok: 0, check_contingencia_pdf_ok: 0, aprovado: 0 });
+      expect(checklist).toMatchObject({ check_banco_wal_ok: 1, check_ensaio_5_armadas_ok: 1, check_tablet_jurado_ok: 1, check_https_lan_ok: 0, check_contingencia_pdf_ok: 0, aprovado: 0 });
       expect(checklist.detalhes_diagnostico_json).not.toContain(ping.codigo);
       const auditoria = await banco.select().from(audit_logs).where(eq(audit_logs.registro_id, checklist.id));
       expect(auditoria).toMatchObject([{ acao: "CONFIRMAR_CONEXAO_JURADO_PREFLIGHT", usuario_id: diretor, device_id: device }]);

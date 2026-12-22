@@ -34,7 +34,7 @@ export const versaoDaLinha = (linha: object) => createHash("sha256").update(json
 /** O rodeio acontece no Rio Grande do Sul: o dia vira à meia-noite de Brasília, e não à do servidor. */
 export const hojeEmBrasilia = (agora: string) => new Date(Date.parse(agora) - 3 * 3_600_000).toISOString().slice(0, 10);
 
-type Entidade = "canchas" | "modalidades" | "rodeios" | "patrocinadores_midia" | "usuarios" | "tenants";
+type Entidade = "canchas" | "modalidades" | "rodeios" | "patrocinadores_midia" | "usuarios" | "tenants" | "entidades_tradicionalistas";
 export async function auditar({ tx, tenantId, rodeioId, actorId, agora }: Contexto, registro: { entidade: Entidade; id: string; acao: string; motivo: string; anterior: unknown; novo: unknown }): Promise<void> {
   await tx.insert(audit_logs).values({
     id: v7(), tenant_id: tenantId, rodeio_id: rodeioId, entidade_alvo: registro.entidade, registro_id: registro.id, acao: registro.acao, usuario_id: actorId, pin_verificado: 0,

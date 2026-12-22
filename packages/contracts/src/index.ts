@@ -276,6 +276,11 @@ export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema
 export const entidadeOpcaoSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), cidade_uf: z.string() });
 export type EntidadeOpcao = z.infer<typeof entidadeOpcaoSchema>;
 export const buscaEntidadesSchema = z.strictObject({ entidades: z.array(entidadeOpcaoSchema).max(10) });
+export const tipoEntidadeSchema = z.enum(["CTG", "PIQUETE", "CABANA", "DTG", "PTG"]);
+/** O diretório é de todas as organizações: daqui só se inclui, nunca se altera nem se apaga o que outra já usa. */
+export const criarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: z.strictObject({
+  nome: textoCadastro(120), tipo: tipoEntidadeSchema, cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
+}) });
 /** Texto provisório, derivado da SPEC 9.6; precisa de validação jurídica da organização. Mudou o texto, muda a versão. */
 export const TERMO_INSCRICAO = {
   versao: "1",
@@ -823,7 +828,7 @@ export const ACOES_AUDITORIA = {
   CONVERTER_CREDITOS: ["DINHEIRO", "Inscrições convertidas em crédito"], CONFERIR_AVISO_PAGAMENTO: ["DINHEIRO", "Aviso do provedor conferido"], ENVIAR_FECHAMENTO_ERP: ["DINHEIRO", "Fechamento enviado à contabilidade"],
   CRIAR_RODEIO: ["CADASTRO", "Rodeio criado"], EDITAR_RODEIO: ["CADASTRO", "Rodeio alterado"], CRIAR_CANCHA: ["CADASTRO", "Cancha criada"], EDITAR_CANCHA: ["CADASTRO", "Cancha alterada"], CRIAR_MODALIDADE: ["CADASTRO", "Prova criada"], EDITAR_MODALIDADE: ["CADASTRO", "Prova alterada"], EXCLUIR_MODALIDADE: ["CADASTRO", "Prova excluída"],
   CRIAR_PATROCINADOR: ["CADASTRO", "Patrocinador criado"], EDITAR_PATROCINADOR: ["CADASTRO", "Patrocinador alterado"], CRIAR_USUARIO: ["CADASTRO", "Pessoa incluída na equipe"], EDITAR_USUARIO: ["CADASTRO", "Pessoa da equipe alterada"],
-  DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"],
+  DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"], CRIAR_ENTIDADE: ["CADASTRO", "Entidade tradicionalista incluída"],
   CONFERIR_CADASTRO: ["CADASTRO", "Cadastro conferido no balcão"], CADASTRO_DIVERGENTE: ["CADASTRO", "Cadastro diferente entre nuvem e Hub"],
   ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"],
   LIBERAR_PREFLIGHT: ["OPERACAO", "Pré-voo liberado"], REABRIR_PREFLIGHT: ["OPERACAO", "Pré-voo reaberto"], CONFIRMAR_IMPRESSORA_PREFLIGHT: ["OPERACAO", "Impressora conferida no pré-voo"], CONFIRMAR_CONTINGENCIA_PREFLIGHT: ["OPERACAO", "Contingência conferida no pré-voo"], CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: ["OPERACAO", "Aparelho do jurado conferido no pré-voo"],

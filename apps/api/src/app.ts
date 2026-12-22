@@ -60,7 +60,7 @@ import { registrarRecompraPublica } from "./prefila/recompra.js";
 import { criarErp, erpSchema } from "./adapters/erp.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
-import { registrarBuscaEntidades } from "./inscricoes/entidades.js";
+import { registrarBuscaEntidades, registrarCadastroEntidades } from "./inscricoes/entidades.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
 import { registrarConsultaBalcao } from "./inscricoes/consulta-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
@@ -208,7 +208,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {
-        const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"]);
+        const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "TESOUREIRO", "SECRETARIA"]);
         const itens = await db.select({ id: rodeios.id, nome: rodeios.nome, status: rodeios.status, data_inicio: rodeios.data_inicio })
           .from(rodeios).where(eq(rodeios.tenant_id, sessao.tenantId)).orderBy(rodeios.data_inicio, rodeios.nome);
         return reply.header("cache-control", "no-store").send({ rodeios: itens });
@@ -235,6 +235,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarEquipe(api, db, configuracao.jwtSecret);
       registrarCheckout(api, db, pagamentos);
       registrarBuscaEntidades(api, db);
+      registrarCadastroEntidades(api, db);
       registrarWebhooks(api, db, pagamentos);
       registrarFechamentoNuvem(api, db, erp);
       registrarPreFilaPublica(api, db);

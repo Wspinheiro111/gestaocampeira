@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { ACOES_AUDITORIA, auditoriaRodeioSchema, grupoAuditoriaSchema, papelEquipeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { GrupoAuditoria, RegistroAuditoria } from "@gestao-campeira/contracts";
-import { audit_logs, canchas, inscricoes, julgamentos, modalidades, ordem_chamada, patrocinadores_midia, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, entidades_tradicionalistas, inscricoes, julgamentos, modalidades, ordem_chamada, patrocinadores_midia, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import type { Banco, Transacao } from "./mutacao.js";
 
@@ -65,6 +65,7 @@ async function nomearAlvos(tx: Transacao, tenantId: string, registros: readonly 
   guardar(await tx.select({ id: canchas.id, nome: canchas.nome }).from(canchas).where(and(eq(canchas.tenant_id, tenantId), inArray(canchas.id, ids("canchas")))));
   guardar(await tx.select({ id: usuarios.id, nome: usuarios.nome }).from(usuarios).where(and(eq(usuarios.tenant_id, tenantId), inArray(usuarios.id, ids("usuarios")))));
   guardar(await tx.select({ id: patrocinadores_midia.id, nome: patrocinadores_midia.nome_empresa }).from(patrocinadores_midia).where(and(eq(patrocinadores_midia.tenant_id, tenantId), inArray(patrocinadores_midia.id, ids("patrocinadores_midia")))));
+  guardar(await tx.select({ id: entidades_tradicionalistas.id, nome: entidades_tradicionalistas.nome }).from(entidades_tradicionalistas).where(inArray(entidades_tradicionalistas.id, ids("entidades_tradicionalistas"))));
   guardar(await tx.select({ id: inscricoes.id, nome: inscricoes.codigo_formacao }).from(inscricoes).where(and(eq(inscricoes.tenant_id, tenantId), inArray(inscricoes.id, ids("inscricoes")))));
   guardar(await tx.select({ id: ordem_chamada.id, nome: inscricoes.codigo_formacao }).from(ordem_chamada).innerJoin(inscricoes, eq(inscricoes.id, ordem_chamada.inscricao_id)).where(and(eq(inscricoes.tenant_id, tenantId), inArray(ordem_chamada.id, ids("ordem_chamada")))));
   for (const linha of await tx.select({ id: voltas_baterias.id, numero: voltas_baterias.numero_volta, forca: voltas_baterias.forca, modalidade: modalidades.nome }).from(voltas_baterias)

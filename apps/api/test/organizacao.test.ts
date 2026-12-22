@@ -1,7 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { configuracaoRodeioSchema, equipeRodeioSchema, patrocinadorRodeioSchema, rodeioConfiguradoSchema } from "@gestao-campeira/contracts";
 import type { MembroEquipe, RodeioConfigurado } from "@gestao-campeira/contracts";
-import { audit_logs, competidores, inscricao_membros, inscricoes, mutation_receipts, openDatabase, patrocinadores_midia, rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import { audit_logs, competidores, inscricao_membros, inscricoes, entidades_tradicionalistas, mutation_receipts, openDatabase, patrocinadores_midia, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { criarErp, enderecoErpValido } from "../src/adapters/erp.js";
@@ -233,4 +233,36 @@ it("cadastra o ERP só na internet e não envia para a rede interna", async () =
   expect(await resolver("192.168.0.10")).toBe("O servidor aponta para a rede interna.");
   expect(await resolver("8.8.4.4")).toHaveLength(2);
   await expect(criarErp({ segredo: "s".repeat(32) }).enviar("https://10.0.0.5/x", { id: v7(), enviado_em: new Date().toISOString(), conteudo: {} })).rejects.toThrow("não é válido");
+});
+
+it("inclui entidade no diretório uma vez só, aparece na busca pública e não muda depois do início", async () => {
+  const caminho = `rodeios/${rodeioId}/entidades`, entidade = { nome: "CTG Querência Nova", tipo: "CTG", cidade: "Ijuí", uf: "RS" };
+  const buscar = async () => (await api.inject({ method: "GET", url: `/api/v1/publico/entidades?${new URLSearchParams({ busca: "querencia nova" })}` })).json().entidades;
+  expect(await buscar()).toEqual([]);
+  expect((await post(caminho, { entidade }, secretaria)).statusCode).toBe(403);
+  expect((await post(caminho, { entidade }, intruso)).statusCode).toBe(404);
+  expect(mensagens(await post(caminho, { entidade: { ...entidade, tipo: "CLUBE", cidade: " " } }))).toEqual(["entidade.tipo", "entidade.cidade"]);
+  const client_mutation_id = v7(), criada = await post(caminho, { client_mutation_id, entidade }, diretor);
+  expect(criada.statusCode, criada.body).toBe(201);
+  expect((await post(caminho, { client_mutation_id, entidade }, diretor)).json()).toEqual(criada.json());
+  expect(await buscar()).toEqual([criada.json().entidade]);
+  const repetida = await post(caminho, { entidade: { ...entidade, nome: "ctg  querencia NOVA", cidade: "ijui" } });
+  expect([repetida.statusCode, mensagens(repetida)]).toEqual([422, ["entidade.nome"]]);
+  // Entidade de mesmo nome em outra cidade é outra entidade.
+  expect((await post(caminho, { entidade: { ...entidade, cidade: "Panambi" } })).statusCode).toBe(201);
+  expect(await banco.db.select().from(entidades_tradicionalistas).where(eq(entidades_tradicionalistas.nome, entidade.nome))).toHaveLength(2);
+  const { registros } = (await get(`rodeios/${rodeioId}/auditoria?grupo=CADASTRO`)).json();
+  expect(registros[0]).toMatchObject({ acao: "CRIAR_ENTIDADE", titulo: "Entidade tradicionalista incluída", alvo: "CTG Querência Nova" });
+  await banco.db.update(rodeios).set({ status: "EM_ANDAMENTO" }).where(eq(rodeios.id, rodeioId));
+  expect((await post(caminho, { entidade: { ...entidade, cidade: "Santa Rosa" } })).statusCode).toBe(409);
+});
+
+it("deixa a tesouraria escolher o rodeio para abrir o fechamento, sem abrir o cadastro", async () => {
+  const tesoureiro = v7();
+  await banco.db.insert(usuarios).values({ id: tesoureiro, tenant_id: tenantId, nome: "Tesouraria", email: "tesouraria@sentinela.com.br", role: "TESOUREIRO", created_at: new Date().toISOString() });
+  const token = api.jwt.sign({ sub: tesoureiro, tenant_id: tenantId });
+  const lista = await get("rodeios", token);
+  expect(lista.statusCode, lista.body).toBe(200);
+  expect(lista.json().rodeios.map(({ id }: { id: string }) => id)).toContain(rodeioId);
+  expect((await get(`rodeios/${rodeioId}/configuracao`, token)).statusCode).toBe(403);
 });

@@ -5,11 +5,12 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { CampoCadastro, DecisaoCadastro, PreviaBalcao } from "@gestao-campeira/contracts";
-import { competidores, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila, tenants } from "@gestao-campeira/db";
-import { imprimirInscricao } from "@gestao-campeira/thermal";
+import { competidores, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
+import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import { documentoDaInscricao } from "../impressoes/documentos.js";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { avisarBrete } from "../realtime/brete.js";
 import { aplicarInscricaoBalcao, conferirElegibilidade, creditosDaEquipe, integrantesDe, planejarInscricao, tipoEventoBalcao } from "./balcao.js";
@@ -104,16 +105,9 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
           credito: entrada.creditos ? { ids: entrada.creditos, saldo_id: v7(), transacao_id: v7(), transacao_mutation_id: v7() } : null,
           transacao_id: v7(), transacao_mutation_id: v7(), ordem_id: v7(), descanso_reduzido_audit_id: entrada.aceitar_descanso_reduzido ? v7() : null, registrado_em: agora };
         for (const cadastro of resolvidos) await gravarCadastro(tx, cadastro);
-        const { derivados, plano } = await aplicarInscricaoBalcao(tx, { ...escopo, actor_id: sessao.actorId, device_id, client_mutation_id }, comando, cadastros);
+        const { derivados } = await aplicarInscricaoBalcao(tx, { ...escopo, actor_id: sessao.actorId, device_id, client_mutation_id }, comando, cadastros);
 
-        const [entidade] = await tx.select({ nome: tenants.nome_entidade }).from(tenants).where(eq(tenants.id, sessao.tenantId));
-        if (!entidade) throw new Error("Entidade indisponível para o comprovante.");
-        const comprovante = imprimirInscricao(perfil, {
-          entidade: entidade.nome, evento: plano.rodeio.nome, codigo: derivados.codigo_formacao, modalidade: plano.modalidade.nome, integrantes: cadastros.map(({ competidor }) => competidor.nome),
-          posicao: derivados.encaixe?.posicao ?? null, valorCentavos: derivados.valor_centavos, pagamento: comando.metodo === null ? "CRÉDITO" : comando.metodo === "DINHEIRO" ? "DINHEIRO" : comando.metodo === "PIX" ? "PIX" : "CARTÃO",
-          creditoCentavos: derivados.credito?.usado_centavos ?? 0, saldoCreditoCentavos: derivados.credito?.saldo_centavos ?? 0,
-          origemPortal: portalUrl, slug: plano.rodeio.slug, turbo: true, recompra: plano.raiz !== null,
-        });
+        const comprovante = renderizarDocumento(perfil, await documentoDaInscricao(tx, escopo, comando.inscricao_id, portalUrl));
         const dados = { inscricao_id: comando.inscricao_id, codigo_formacao: derivados.codigo_formacao, posicao: derivados.encaixe?.posicao ?? null, comprovante_base64: Buffer.from(comprovante).toString("base64") };
         const canchaId = derivados.encaixe?.cancha_id ?? null;
         await tx.insert(local_event_store).values({ ...escopo, cancha_id: canchaId, actor_user_id: sessao.actorId, device_id, client_mutation_id, event_type: tipoEventoBalcao(comando),

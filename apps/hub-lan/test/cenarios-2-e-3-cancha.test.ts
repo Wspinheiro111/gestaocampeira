@@ -1,94 +1,27 @@
-import { execFileSync, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq, inArray } from "drizzle-orm";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
-import { criarApi } from "@gestao-campeira/api";
 import { estadoJuradoSchema } from "@gestao-campeira/contracts";
-import { inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { inscricao_membros, inscricoes, julgamentos, modalidades, ordem_chamada, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { C1, INDIVIDUAL, QUARTETO, subirHub, VACA, VP } from "./apoio-hub.js";
 
-const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000002";
-const C1 = "018f7f11-0000-7000-8000-000000000004", VP = "018f7f11-0000-7000-8000-000000000005";
-const QUARTETO = "018f7f11-0000-7000-8000-000000000016", VACA = "018f7f11-0000-7000-8000-000000000017", INDIVIDUAL = "018f7f11-0000-7000-8000-000000000018";
 const PINS = { diretor: "222222", juizC1: "444444", juizVP: "444445", narrador: "555555", telao: "666666" } as const;
-const segredo = "segredo-exclusivo-dos-cenarios-dois-e-tres-32-bytes", credencial = "credencial-exclusiva-dos-cenarios-dois-e-tres";
-const pastaHub = fileURLToPath(new URL("../", import.meta.url)), pastaBanco = fileURLToPath(new URL("../../../packages/db/", import.meta.url));
 const respostaJulgamento = z.object({ julgamento_id: z.string(), conflito: z.boolean(), proxima_inscricao_id: z.string().nullable() });
-
-type Limpeza = () => Promise<unknown>;
-let limpezas: Limpeza[] = [];
 let ambiente: Awaited<ReturnType<typeof montar>>;
 
-/** Nuvem real e o processo real do Hub (`src/index.ts`), com o rodeio de demonstração copiado da nuvem para ele. */
 async function montar() {
-  const pasta = await mkdtemp(join(tmpdir(), "camp-cenarios-2-3-"));
-  limpezas.push(() => rm(pasta, { recursive: true, force: true }));
-  const urlNuvem = pathToFileURL(join(pasta, "nuvem.db")).href, urlHub = pathToFileURL(join(pasta, "hub.db")).href, device = v7();
-  const rodar = (tarefa: string, url: string) => execFileSync(process.execPath, ["--import", "tsx", `src/${tarefa}.ts`], { cwd: pastaBanco, env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url } });
-  rodar("migrate", urlNuvem); rodar("seed", urlNuvem); rodar("migrate", urlHub);
-  const nuvem = await openDatabase({ url: urlNuvem });
-  limpezas.push(async () => { nuvem.client.close(); });
   const usadas = [QUARTETO, VACA, INDIVIDUAL];
-  await nuvem.db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(inArray(inscricoes.modalidade_id, usadas));
-  await nuvem.db.update(modalidades).set({ intervalo_minimo_descanso: 0 }).where(inArray(modalidades.id, usadas));
-  // A conta da secretaria vira o telão: papel sem acesso à sala interna da cancha.
-  await nuvem.db.update(usuarios).set({ role: "MIDIA" }).where(eq(usuarios.email, "secretaria@sentinela.com.br"));
-  const cloud = await criarApi({ databaseUrl: urlNuvem, jwtSecret: segredo, webOrigin: "http://localhost:3000", hubSyncCredentials: [{ tenantId: tenant, token: credencial }] });
-  limpezas.push(() => cloud.close());
-  const urlApi = await cloud.listen({ host: "127.0.0.1", port: 0 });
-  const login = await cloud.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "patrao@sentinela.com.br", senha: "campeira123" } });
-  const inicio = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${rodeio}/iniciar-operacao`, headers: { authorization: `Bearer ${login.json().token}` }, payload: { client_mutation_id: v7() } });
-  expect(inicio.statusCode, inicio.body).toBe(200);
-
-  const porta = await portaLivre(), base = `http://127.0.0.1:${porta}`;
-  let processo: ChildProcess | undefined, saida = "";
-  async function ligar(): Promise<number> {
-    const novo = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], { cwd: pastaHub, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_ENV: "test", HUB_PORT: String(porta), HUB_DATABASE_URL: urlHub, JWT_SECRET: segredo,
-      WEB_ORIGIN: "http://localhost:3000", CLOUD_API_URL: urlApi, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, SYNC_PUSH_INTERVAL_MS: "250", PRINTER_MODE: "PREVIEW_ONLY" } });
-    processo = novo;
-    for (const fluxo of [novo.stdout, novo.stderr]) fluxo?.on("data", (dados: Buffer) => { saida = (saida + dados.toString()).slice(-8000); });
-    await vi.waitFor(async () => {
-      if (novo.exitCode !== null || novo.signalCode !== null) throw new Error(`O Hub encerrou ao iniciar: ${saida}`);
-      expect((await fetch(`${base}/api/v1/canchas/${C1}/estado-jurado`)).status).toBe(401);
-    }, { timeout: 30_000, interval: 100 });
-    if (!novo.pid) throw new Error("Processo do Hub sem identificador.");
-    return novo.pid;
-  }
-  /** SIGKILL equivale à queda de energia: nada do encerramento ordenado roda. */
-  async function derrubar(sinal: "SIGKILL" | "SIGTERM"): Promise<void> {
-    const atual = processo;
-    if (!atual || atual.exitCode !== null || atual.signalCode !== null) return;
-    const fim = once(atual, "exit");
-    atual.kill(sinal);
-    await fim;
-    await expect(fetch(base)).rejects.toThrow();
-  }
-  limpezas.push(() => derrubar("SIGKILL"));
-  const pid = await ligar();
-  const carga = await fetch(`${base}/api/v1/sync/bootstrap/${rodeio}`, { method: "POST", headers: { authorization: `Bearer ${credencial}`, "content-type": "application/json" }, body: JSON.stringify({ client_mutation_id: v7() }) });
-  expect(carga.status, await carga.clone().text()).toBe(200);
-
-  async function entrar(pin: string): Promise<string> {
-    const resposta = await fetch(`${base}/api/v1/auth/login-pin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rodeio_id: rodeio, pin }) });
-    expect(resposta.status, await resposta.clone().text()).toBe(200);
-    return z.object({ token: z.string() }).parse(await resposta.json()).token;
-  }
-  const tokens = { diretor: await entrar(PINS.diretor), juizC1: await entrar(PINS.juizC1), juizVP: await entrar(PINS.juizVP), narrador: await entrar(PINS.narrador), telao: await entrar(PINS.telao) };
-  type Conta = keyof typeof tokens;
-  async function chamar(conta: Conta, metodo: "GET" | "POST", caminho: string, corpo?: object) {
-    const resposta = await fetch(`${base}/api/v1/${caminho}`, { method: metodo, headers: { authorization: `Bearer ${tokens[conta]}`, ...(corpo ? { "content-type": "application/json" } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
-    const dados: unknown = await resposta.json();
-    return { status: resposta.status, dados };
-  }
+  const hub = await subirHub({ contas: PINS, preparar: async (db) => {
+    await db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(inArray(inscricoes.modalidade_id, usadas));
+    await db.update(modalidades).set({ intervalo_minimo_descanso: 0 }).where(inArray(modalidades.id, usadas));
+    // A conta da secretaria vira o telão: papel sem acesso à sala interna da cancha.
+    await db.update(usuarios).set({ role: "MIDIA" }).where(eq(usuarios.email, "secretaria@sentinela.com.br"));
+  } });
+  const { chamar } = hub;
+  type Conta = keyof typeof PINS;
   async function abrirVolta(modalidade: string, cancha: string): Promise<string> {
     const ordem = await chamar("diretor", "POST", `modalidades/${modalidade}/voltas/gerar-ordem`, { client_mutation_id: v7(), cancha_id: cancha, device_id: "diretor" });
     expect(ordem.status, JSON.stringify(ordem.dados)).toBe(201);
@@ -103,34 +36,19 @@ async function montar() {
     return { estado, brete: estado.fila.find((item) => item.status === "NA_BRETE") };
   };
   const julgar = (conta: Conta, cancha: string, corpo: object) => chamar(conta, "POST", `canchas/${cancha}/julgamentos`, { client_mutation_id: v7(), device_id: `tablet-${conta}`, occurred_at: new Date().toISOString(), ...corpo });
-  /** Lê o banco do Hub por uma conexão própria, sem passar pela API testada. */
-  async function noBancoDoHub<T>(ler: (db: typeof nuvem.db) => Promise<T>): Promise<T> {
-    const banco = await openDatabase({ url: urlHub });
-    try { return await ler(banco.db); } finally { banco.client.close(); }
-  }
-  return { base, pid, ligar, derrubar, tokens, chamar, abrirVolta, verCancha, julgar, noBancoDoHub, nuvem };
-}
-async function portaLivre(): Promise<number> {
-  const servidor = createServer();
-  servidor.listen(0, "127.0.0.1");
-  await once(servidor, "listening");
-  const endereco = servidor.address();
-  if (!endereco || typeof endereco === "string") throw new Error("Porta de teste indisponível.");
-  servidor.close();
-  await once(servidor, "close");
-  return endereco.port;
+  return { ...hub, abrirVolta, verCancha, julgar };
 }
 
 beforeEach(async () => { ambiente = await montar(); }, 90_000);
-afterEach(async () => { for (const limpar of limpezas.splice(0).reverse()) await limpar(); limpezas = []; }, 30_000);
+afterEach(async () => { await ambiente.encerrar(); }, 30_000);
 
 it("cenário 2: lançamentos simultâneos nas duas canchas não vazam eventos entre as telas", async () => {
-  const { base, tokens, abrirVolta, verCancha, julgar, noBancoDoHub } = ambiente;
+  const { base, token, aoEncerrar, abrirVolta, verCancha, julgar, noBancoDoHub } = ambiente;
   type Recebido = { evento: string; texto: string };
   type Tela = { nome: string; cancha: string; interna: boolean; socket: Socket; recebidos: Recebido[] };
-  const abrirTela = async (nome: string, cancha: string, token: string, interna: boolean): Promise<Tela> => {
-    const socket = io(base, { auth: { token }, transports: ["websocket"], reconnection: false });
-    limpezas.push(async () => { socket.disconnect(); });
+  const abrirTela = async (nome: string, cancha: string, credencial: string, interna: boolean): Promise<Tela> => {
+    const socket = io(base, { auth: { token: credencial }, transports: ["websocket"], reconnection: false });
+    aoEncerrar(async () => { socket.disconnect(); });
     const recebidos: Recebido[] = [];
     socket.onAny((evento: string, ...dados: unknown[]) => { recebidos.push({ evento, texto: JSON.stringify(dados) }); });
     await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("connect_error", reject); });
@@ -138,9 +56,9 @@ it("cenário 2: lançamentos simultâneos nas duas canchas não vazam eventos en
     return { nome, cancha, interna, socket, recebidos };
   };
   const telas = [
-    await abrirTela("jurado da C1", C1, tokens.juizC1, true), await abrirTela("jurado da VP", VP, tokens.juizVP, true),
-    await abrirTela("narrador da C1", C1, tokens.narrador, true), await abrirTela("narrador da VP", VP, tokens.narrador, true),
-    await abrirTela("telão da C1", C1, tokens.telao, false), await abrirTela("telão da VP", VP, tokens.telao, false),
+    await abrirTela("jurado da C1", C1, token("juizC1"), true), await abrirTela("jurado da VP", VP, token("juizVP"), true),
+    await abrirTela("narrador da C1", C1, token("narrador"), true), await abrirTela("narrador da VP", VP, token("narrador"), true),
+    await abrirTela("telão da C1", C1, token("telao"), false), await abrirTela("telão da VP", VP, token("telao"), false),
   ];
   const voltas: Record<string, string> = { [C1]: await abrirVolta(INDIVIDUAL, C1), [VP]: await abrirVolta(VACA, VP) };
 

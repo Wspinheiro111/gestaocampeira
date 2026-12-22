@@ -565,6 +565,27 @@ export const preflight_impressoes = sqliteTable("preflight_impressoes", {
   check("ck_preflight_impressoes_mutation_id", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
 ]);
 
+// No Hub: cada papel mandado à impressora, com quem mandou. Gravado antes do envio, para uma queda no meio não virar cópia repetida.
+export const impressoes = sqliteTable("impressoes", {
+  client_mutation_id: text("client_mutation_id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  usuario_id: text("usuario_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  device_id: text("device_id").notNull(),
+  tipo: text("tipo").notNull(),
+  // A inscrição, a premiação ou o turno de caixa impresso, conforme o tipo.
+  registro_id: text("registro_id").notNull(),
+  request_hash: text("request_hash").notNull(),
+  status: text("status").notNull().default("EM_ENVIO"),
+  criado_em: text("criado_em").notNull(),
+  atualizado_em: text("atualizado_em").notNull(),
+}, (t) => [
+  check("ck_impressoes_tipo", sql`tipo IN ('INSCRICAO', 'PREMIACAO', 'TURNO_CAIXA')`),
+  check("ck_impressoes_status", sql`status IN ('EM_ENVIO', 'ENVIADO', 'PREVIA', 'INCERTO')`),
+  check("ck_impressoes_mutation_id", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
+  index("idx_impressoes_registro").on(t.registro_id, t.criado_em),
+]);
+
 // Pedido de cobrança ao provedor: a transação financeira nasce antes da chamada externa, que pode falhar ou ser repetida.
 export const cobrancas_online = sqliteTable("cobrancas_online", {
   transacao_id: text("transacao_id").primaryKey().notNull().references((): AnySQLiteColumn => transacoes_financeiras.id),

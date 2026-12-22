@@ -41,7 +41,7 @@ def run():
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
         total_tabelas = 25 + sum(f'CREATE TABLE `{nome}`' in SQL.read_text() for nome in (
-            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores'))
+            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes'))
         ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):
@@ -162,6 +162,24 @@ def run():
             fail('recibo nao reutiliza identificador do ticket', 'INSERT INTO mutation_receipts (client_mutation_id,tenant_id,request_hash,result_json,created_at) VALUES (?,?,?,?,?)', (uid(900),uid(1),'hash','{}',NOW))
             db.execute('INSERT INTO mutation_receipts (client_mutation_id,tenant_id,request_hash,result_json,created_at) VALUES (?,?,?,?,?)', (uid(902),uid(1),'hash','{}',NOW))
             fail('ticket nao reutiliza identificador de recibo', impressao_sql, (uid(902),uid(4),uid(901),'hash','PV-OUTRO','EM_ENVIO',NOW,NOW))
+        if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='impressoes'").fetchone()[0]:
+            papel_sql = 'INSERT INTO impressoes (client_mutation_id,tenant_id,rodeio_id,usuario_id,device_id,tipo,registro_id,request_hash,status,criado_em,atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+            papel = (uid(910),uid(1),uid(4),uid(3),'balcao','INSCRICAO',uid(10),'hash','EM_ENVIO',NOW,NOW)
+            fail('comprovante de inscricao de outra entidade', papel_sql, (uid(911),uid(1),uid(4),uid(3),'balcao','INSCRICAO',uid(104),'hash','EM_ENVIO',NOW,NOW))
+            fail('comprovante em rodeio de outra entidade', papel_sql, (uid(911),uid(1),uid(100),uid(3),'balcao','INSCRICAO',uid(10),'hash','EM_ENVIO',NOW,NOW))
+            fail('comprovante pedido por usuario de outra entidade', papel_sql, (uid(911),uid(1),uid(4),uid(90),'balcao','INSCRICAO',uid(10),'hash','EM_ENVIO',NOW,NOW))
+            fail('comprovante com tipo que nao e o do registro', papel_sql, (uid(911),uid(1),uid(4),uid(3),'balcao','PREMIACAO',uid(10),'hash','EM_ENVIO',NOW,NOW))
+            db.execute(papel_sql, papel)
+            fail('impressao nao pode ser excluida', 'DELETE FROM impressoes WHERE client_mutation_id=?', (uid(910),))
+            fail('impressao nao pode ser substituida mesmo sem gatilhos recursivos', papel_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), papel)
+            fail('impressao nao troca de registro', "UPDATE impressoes SET registro_id=?,status='ENVIADO' WHERE client_mutation_id=?", (uid(93),uid(910)))
+            db.execute("UPDATE impressoes SET status='INCERTO' WHERE client_mutation_id=?", (uid(910),))
+            fail('impressao incerta nao volta para a fila', "UPDATE impressoes SET status='EM_ENVIO' WHERE client_mutation_id=?", (uid(910),))
+            fail('impressao incerta nao vira enviada', "UPDATE impressoes SET status='ENVIADO' WHERE client_mutation_id=?", (uid(910),))
+            fail('recibo nao reutiliza identificador da impressao', 'INSERT INTO mutation_receipts (client_mutation_id,tenant_id,request_hash,result_json,created_at) VALUES (?,?,?,?,?)', (uid(910),uid(1),'hash','{}',NOW))
+            fail('ticket de pre-voo nao reutiliza identificador da impressao', impressao_sql, (uid(910),uid(4),uid(901),'hash','PV-NOVO','EM_ENVIO',NOW,NOW))
+            fail('impressao nao reutiliza identificador do ticket', papel_sql, (uid(900),*papel[1:]))
+            fail('impressao nao reutiliza identificador de recibo', papel_sql, (uid(902),*papel[1:]))
         if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cobrancas_online'").fetchone()[0]:
             lancamento_sql = 'INSERT INTO transacoes_financeiras (id,client_mutation_id,tenant_id,rodeio_id,inscricao_id,tipo,origem,metodo,valor_bruto_centavos,valor_liquido_ctg_centavos,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
             db.execute(lancamento_sql, (uid(920),uid(921),uid(1),uid(4),uid(93),'INSCRICAO','ONLINE','PIX',1000,900,'PENDENTE',NOW))

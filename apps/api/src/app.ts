@@ -32,7 +32,6 @@ import { registrarDiagnosticoBanco } from "./preflight/banco.js";
 import { registrarEnsaio } from "./preflight/ensaio.js";
 import { registrarGeracaoEvidencias, registrarRecepcaoEvidencias } from "./preflight/evidencias.js";
 import { registrarTesteImpressora } from "./preflight/impressora.js";
-import type { EnviarTesteImpressora } from "./preflight/impressora.js";
 import { registrarConfirmacaoImpressora } from "./preflight/confirmar-impressora.js";
 import { registrarSessaoJurado } from "./preflight/sessao-jurado.js";
 import { registrarTabletHub } from "./preflight/tablet.js";
@@ -59,6 +58,9 @@ import { registrarCreditos } from "./financeiro/creditos.js";
 import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
 import { registrarFechamento, registrarFechamentoNuvem } from "./financeiro/rotas-fechamento.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
+import { ErroDocumento } from "./impressoes/documentos.js";
+import { registrarImpressoes } from "./impressoes/rotas.js";
+import type { EnviarImpressora } from "./impressoes/rotas.js";
 
 const configSchema = z.object({
   databaseUrl: z.string().min(1),
@@ -97,7 +99,7 @@ const configSchema = z.object({
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
 });
 export type { ContatoNuvem } from "./realtime/sincronizacao.js";
-export type ConfiguracaoApi = z.input<typeof configSchema> & { enviarTesteImpressora?: EnviarTesteImpressora };
+export type ConfiguracaoApi = z.input<typeof configSchema> & { enviarImpressora?: EnviarImpressora };
 
 export async function criarApi(entrada: ConfiguracaoApi) {
   const configuracao = configSchema.parse(entrada);
@@ -126,7 +128,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
     }) });
     api.setErrorHandler((erro, request, reply) => {
-      if (erro instanceof ErroDeSessao) return reply.code(erro.statusCode).send({ erro: erro.message });
+      if (erro instanceof ErroDeSessao || erro instanceof ErroDocumento) return reply.code(erro.statusCode).send({ erro: erro.message });
       if (typeof erro === "object" && erro !== null && "statusCode" in erro && typeof erro.statusCode === "number"
           && erro.statusCode >= 400 && erro.statusCode < 500) {
         return reply.code(erro.statusCode).send({ erro: erro.statusCode === 429 ? "Muitas tentativas. Aguarde um minuto." : "Requisição inválida." });
@@ -174,13 +176,14 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
-      registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarTesteImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTabletHub(api, configuracao.webOrigin, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTesteContingencia(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
+      await registrarImpressoes(api, db, configuracao.portalUrl, configuracao.perfilTermico, entrada.enviarImpressora);
       registrarDecisoesOnline(api, db);
       registrarEncerramento(api, db);
     }

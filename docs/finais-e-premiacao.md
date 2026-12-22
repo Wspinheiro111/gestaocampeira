@@ -59,7 +59,7 @@ A SPEC lista a tabela de prêmios e o recibo, mas não define rota nem momento p
 | `GET /canchas/:canchaId/voltas/:voltaId/premiacao` | Diretor campeiro, juiz chefe | Hub | Campeão homologado, equipes que podem ser premiadas, prêmios já assinados e o lembrete do cadastro. |
 | `POST` no mesmo caminho | Diretor campeiro, juiz chefe, com PIN | Hub | Assina colocação e valor de cada equipe, com auditoria `HOMOLOGAR_PREMIACAO`. |
 | `GET /rodeios/:id/premiacoes` | Patrão, tesoureiro, diretor, juiz chefe, secretaria | Hub e nuvem | Lista os prêmios e o que já foi pago. |
-| `GET /rodeios/:id/premiacoes/:premiacaoId/recibo` | Os mesmos | Hub e nuvem | Recibo térmico da SPEC 8.2, na bobina configurada. Pode ser reimpresso. |
+| `GET /rodeios/:id/premiacoes/:premiacaoId/recibo` | Os mesmos | Hub e nuvem | Recibo térmico da SPEC 8.2, na bobina configurada. O envio à impressora do Hub está em [Impressão](impressao.md). |
 | `POST /rodeios/:id/premiacoes/:premiacaoId/pagar` | Secretaria, tesoureiro, com turno aberto | Hub | Registra a saída no caixa (`PREMIO_PAGO`), em dinheiro ou Pix. |
 
 **Quem ocupa cada lugar.** O primeiro lugar é sempre da equipe que a comissão homologou como campeã; o sistema recusa outra. Do segundo em diante, a comissão digita. A SPEC não diz como ordenar quem caiu na mesma rodada, então o sistema não sugere ordem e aceita duas equipes na mesma colocação. Depois de um racha, só da segunda colocação em diante, para quem não entrou no acordo.

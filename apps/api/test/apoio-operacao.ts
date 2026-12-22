@@ -13,7 +13,7 @@ export const TENANT = "018f7f11-0000-7000-8000-000000000001", RODEIO = "018f7f11
 export const DUPLA = "018f7f11-0000-7000-8000-000000000014", DUELO = "018f7f11-0000-7000-8000-000000000015", QUARTETO = "018f7f11-0000-7000-8000-000000000016", VACA = "018f7f11-0000-7000-8000-000000000017", INDIVIDUAL = "018f7f11-0000-7000-8000-000000000018", CATEGORIA_VACA = "018f7f11-0000-7000-8000-000000000019";
 export const SLUG = "38-rodeio-santo-angelo";
 const syncToken = "credencial-de-sincronizacao-exclusiva-para-teste";
-const segredoWebhook = "segredo-do-sandbox-exclusivo-para-teste-automatizado";
+export const SEGREDO_WEBHOOK = "segredo-do-sandbox-exclusivo-para-teste-automatizado";
 const PAPEIS = ["PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "JUIZ", "NARRADOR", "SECRETARIA"] as const;
 type Papel = typeof PAPEIS[number];
 export type Banco = Awaited<ReturnType<typeof openDatabase>>;
@@ -23,7 +23,7 @@ type Cloud = Awaited<ReturnType<typeof criarApi>>;
 /** Aviso assinado do provedor de demonstração, no mesmo caminho do provedor real. */
 export async function avisarPagamento(cloud: Cloud, transacaoId: string, valor_centavos: number, sentido: "PAGO" | "ESTORNADO" | "CANCELADO") {
   const corpo = JSON.stringify({ id: `evt_${v7()}`, sentido, gateway_payment_id: `sbx_${transacaoId}`, valor_centavos, liquido_centavos: valor_centavos - 199 });
-  const resposta = await cloud.inject({ method: "POST", url: "/api/v1/financeiro/webhooks/sandbox", headers: { "content-type": "application/json", [CABECALHO_SANDBOX]: assinarSandbox(corpo, segredoWebhook) }, payload: corpo });
+  const resposta = await cloud.inject({ method: "POST", url: "/api/v1/financeiro/webhooks/sandbox", headers: { "content-type": "application/json", [CABECALHO_SANDBOX]: assinarSandbox(corpo, SEGREDO_WEBHOOK) }, payload: corpo });
   expect(resposta.statusCode, resposta.body).toBe(200);
   return resposta.json().situacao;
 }
@@ -62,7 +62,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   const nuvem = await openDatabase({ url: copia.url("cloud.db") }), local = await openDatabase({ url: copia.url("hub.db") });
   const opcoes = { jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example" };
   const cloud = await criarApi({ ...opcoes, databaseUrl: copia.url("cloud.db"), hubSyncCredentials: [{ tenantId: TENANT, token: syncToken }],
-    pagamentos: { provedor: "SANDBOX", segredoWebhook, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } });
+    pagamentos: { provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } });
   await preparar?.(nuvem.db, cloud);
   const cloudApiUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
   const hub = await criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", cloudApiUrl, hubSyncToken: syncToken, hubDeviceId });

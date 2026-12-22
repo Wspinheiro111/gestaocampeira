@@ -564,3 +564,9 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
  */
 export const syncStatusSchema = z.strictObject({ modo: z.enum(["ONLINE", "OFFLINE", "RECUSADO", "LOCAL"]), pendingEventsCount: z.number().int().nonnegative(), lastSyncAt: utcTimestampSchema.nullable() });
 export type SyncStatus = z.infer<typeof syncStatusSchema>;
+
+/** Papéis que o Hub manda à impressora. O registro é a inscrição, a premiação ou o turno de caixa. */
+export const documentoImpressoSchema = z.strictObject({ tipo: z.enum(["INSCRICAO", "PREMIACAO", "TURNO_CAIXA"]), registro_id: uuidV7Schema });
+export const imprimirSchema = documentoImpressoSchema.extend({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200) });
+/** ENVIADO: a impressora aceitou os dados, o que não prova papel impresso. PREVIA: não há impressora ligada ao Hub, use o PDF. INCERTO: confira o papel antes de pedir outra via. */
+export const impressaoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ...documentoImpressoSchema.shape, estado: z.enum(["EM_ENVIO", "ENVIADO", "PREVIA", "INCERTO"]), criado_em: utcTimestampSchema, atualizado_em: utcTimestampSchema });

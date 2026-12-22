@@ -11,7 +11,7 @@ Com o rodeio em `EM_ANDAMENTO`, só o Hub recebe inscrição presencial, porque 
 | `POST /rodeios/:id/inscricoes/previa-balcao` | Mostra valor, posição na fila, equipes na frente e pendências de cadastro. Não grava nem reserva lugar. |
 | `POST /rodeios/:id/competidores/busca` | Procura por CPF completo ou por três letras do nome, sem diferenciar acento. Até 10 pessoas. É `POST` para o CPF não ficar em endereço e histórico. |
 
-Toda inscrição de balcão nasce paga, ligada ao caixa aberto do próprio operador, com código `SEC-0001` e comprovante para a impressora térmica. A mesma solicitação repetida devolve a mesma resposta e não cobra de novo. Uma recusa não deixa nada gravado pela metade.
+Toda inscrição de balcão nasce paga, ligada ao caixa aberto do próprio operador, com código `SEC-0001` e comprovante térmico na resposta. Para o papel sair na impressora do Hub, ou em PDF, use as rotas de [Impressão](impressao.md). A mesma solicitação repetida devolve a mesma resposta e não cobra de novo. Uma recusa não deixa nada gravado pela metade.
 
 ## Quando a inscrição é aceita
 
@@ -48,9 +48,9 @@ O código gerado pelo celular depois do início chega ao Hub no ciclo seguinte d
 | `POST /abrir` | Secretaria, tesoureiro | Abre o turno do próprio operador. Só um aberto por pessoa. |
 | `GET /:id` | Dono do turno ou tesoureiro | Totais por forma de pagamento, esperado e diferença. |
 | `POST /:id/fechar` | Dono do turno ou tesoureiro | Registra o valor contado e encerra. Não reabre. |
-| `GET /:id/comprovante` | Dono do turno ou tesoureiro | Comprovante térmico da SPEC 8.3. Só depois de fechado; pode ser reimpresso. |
+| `GET /:id/comprovante` | Dono do turno ou tesoureiro | Comprovante térmico da SPEC 8.3. Só depois de fechado. |
 
-O esperado é o saldo inicial mais o que entrou e saiu **em dinheiro**. Pix, cartão e crédito por chuva aparecem no comprovante, mas não mudam a gaveta. Quem paga prêmio em dinheiro sem ter saldo fecha com esperado negativo, e o comprovante mostra o valor assim. A impressão em papel ainda não foi verificada em impressora real.
+O esperado é o saldo inicial mais o que entrou e saiu **em dinheiro**. Pix, cartão e crédito por chuva aparecem no comprovante, mas não mudam a gaveta. Quem paga prêmio em dinheiro sem ter saldo fecha com esperado negativo, e o comprovante mostra o valor assim. O envio à impressora está em [Impressão](impressao.md).
 
 ## Eliminação e recompra
 

@@ -4,15 +4,16 @@ import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { metodoPremioSchema, pagarPremioSchema, premiacaoListadaSchema, resultadoPagamentoPremioSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { competidores, inscricao_membros, inscricoes, local_event_store, modalidades, mutation_receipts, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
-import { imprimirPremiacao } from "@gestao-campeira/thermal";
+import { competidores, inscricao_membros, inscricoes, local_event_store, modalidades, mutation_receipts, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
+import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import { documentoDaPremiacao } from "../impressoes/documentos.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
-const PAPEIS_CONSULTA = ["PATRAO", "TESOUREIRO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "SECRETARIA"] as const;
+export const PAPEIS_CONSULTA = ["PATRAO", "TESOUREIRO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "SECRETARIA"] as const;
 export const PAPEIS_CAIXA = ["SECRETARIA", "TESOUREIRO"] as const;
 /** O prêmio assinado continua devido depois que o rodeio acaba ou é cancelado, e o caixa precisa abrir para pagá-lo. */
 export const SITUACOES_CAIXA = ["EM_ANDAMENTO", "CANCELADO_CHUVA", "ENCERRADO"] as const;
@@ -59,19 +60,12 @@ export function registrarPremios(api: FastifyInstance, banco: Banco, perfil: Per
     return reply.header("cache-control", "no-store").send({ premiacoes });
   });
 
-  /** Recibo da SPEC 8.2. Pode ser reimpresso: o código é o mesmo e a assinatura por PIN já está gravada. */
   api.get("/api/v1/rodeios/:id/premiacoes/:premiacaoId/recibo", async (request, reply) => {
     const params = premioSchema.safeParse(request.params);
     if (!params.success) return reply.code(422).send({ erro: "Premiação inválida." });
     const sessao = await exigirSessao(banco, request, PAPEIS_CONSULTA, params.data.id);
-    const [linha] = await banco.select({ premio: premiacoes_homologadas, modalidade: modalidades.nome, inscricao: inscricoes.codigo_formacao, diretor: usuarios.nome, evento: rodeios.nome, entidade: tenants.nome_entidade }).from(premiacoes_homologadas)
-      .innerJoin(modalidades, eq(modalidades.id, premiacoes_homologadas.modalidade_id)).innerJoin(inscricoes, eq(inscricoes.id, premiacoes_homologadas.inscricao_id)).innerJoin(usuarios, eq(usuarios.id, premiacoes_homologadas.homologado_por))
-      .innerJoin(rodeios, eq(rodeios.id, premiacoes_homologadas.rodeio_id)).innerJoin(tenants, eq(tenants.id, premiacoes_homologadas.tenant_id))
-      .where(and(eq(premiacoes_homologadas.id, params.data.premiacaoId), eq(premiacoes_homologadas.rodeio_id, params.data.id), eq(premiacoes_homologadas.tenant_id, sessao.tenantId)));
-    if (!linha?.premio.recibo_codigo) return reply.code(404).send({ erro: "Premiação não encontrada." });
-    const { premio, ...identificacao } = linha;
-    const recibo = imprimirPremiacao(perfil, { ...identificacao, codigo: linha.premio.recibo_codigo, forca: premio.forca, colocacao: premio.por_acordo_racha === 1 ? "RACHA" : premio.colocacao, valorCentavos: premio.valor_premio_centavos, homologadoEm: premio.homologado_por_pin_em });
-    return reply.header("cache-control", "no-store").send({ recibo_codigo: premio.recibo_codigo, comprovante_base64: Buffer.from(recibo).toString("base64") });
+    const { recibo_codigo, linhas } = await documentoDaPremiacao(banco, { tenant_id: sessao.tenantId, rodeio_id: params.data.id }, params.data.premiacaoId);
+    return reply.header("cache-control", "no-store").send({ recibo_codigo, comprovante_base64: Buffer.from(renderizarDocumento(perfil, linhas)).toString("base64") });
   });
 }
 

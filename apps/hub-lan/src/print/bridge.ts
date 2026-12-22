@@ -39,3 +39,13 @@ export async function enviarImpressao(destino: DestinoTermico, dados: Uint8Array
   else await enfileirarComCups(destino.fila, dados);
   return { estado: "ENVIADO" } as const;
 }
+
+/** Uma bobina, um papel por vez: duas secretarias imprimindo juntas não podem disputar a mesma conexão. */
+export function criarImpressora(destino: DestinoTermico) {
+  let anterior: Promise<unknown> = Promise.resolve();
+  return (dados: Uint8Array): ReturnType<typeof enviarImpressao> => {
+    const atual = anterior.then(() => enviarImpressao(destino, dados));
+    anterior = atual.catch(() => undefined);
+    return atual;
+  };
+}

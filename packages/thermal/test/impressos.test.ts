@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
-import { imprimirCaixa, imprimirInscricao, imprimirPremiacao, imprimirPreVoo } from "../src/index.js";
-import type { PerfilBobina } from "../src/index.js";
+import { documentoCaixa, documentoInscricao, documentoPremiacao, imprimirPreVoo, renderizarDocumento } from "../src/index.js";
+import type { DadosCaixa, DadosInscricao, DadosPremiacao, PerfilBobina } from "../src/index.js";
 
 const rodeio = { entidade: "CTG do Laço", evento: "Rodeio da Semana" };
 const data = "2026-12-08T15:00:00.000Z";
@@ -10,6 +10,9 @@ const perfis: PerfilBobina[] = [
   { larguraMm: 58, codificacao: "cp850" }, { larguraMm: 58, codificacao: "cp860" },
   { larguraMm: 80, codificacao: "cp850" }, { larguraMm: 80, codificacao: "cp860" },
 ];
+const imprimirInscricao = (perfil: PerfilBobina, dados: DadosInscricao) => renderizarDocumento(perfil, documentoInscricao(dados));
+const imprimirPremiacao = (perfil: PerfilBobina, dados: DadosPremiacao) => renderizarDocumento(perfil, documentoPremiacao(dados));
+const imprimirCaixa = (perfil: PerfilBobina, dados: DadosCaixa) => renderizarDocumento(perfil, documentoCaixa(dados));
 const contem = (saida: Uint8Array, esperado: string | number[]) => Buffer.from(saida).includes(Buffer.from(esperado));
 
 describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {

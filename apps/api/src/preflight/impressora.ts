@@ -7,10 +7,10 @@ import { mutation_receipts, openDatabase, preflight_impressoes } from "@gestao-c
 import { imprimirPreVoo } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import type { EnviarImpressora } from "../impressoes/rotas.js";
 import { conferirToken } from "../sync/snapshot.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
-export type EnviarTesteImpressora = (dados: Uint8Array) => Promise<{ estado: "ENVIADO" | "PRE_VISUALIZACAO" }>;
 const nome = z.string().trim().min(1).max(100).refine((texto) => !/[\u0000-\u001f\u007f-\u009f]/u.test(texto));
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, rodeio_id: uuidV7Schema, entidade: nome, evento: nome });
 const conteudoSchema = z.strictObject({ versao: z.literal(1), client_mutation_id: uuidV7Schema, rodeio_id: uuidV7Schema,
@@ -24,7 +24,7 @@ export function verificarProvaImpressora(prova: z.infer<typeof provaImpressoraSc
 }
 
 // O recibo é gravado ANTES do efeito físico. EM_ENVIO após queda é resultado incerto, nunca reenvio automático.
-export function registrarTesteImpressora(api: FastifyInstance, banco: Banco, perfil: PerfilBobina, enviar?: EnviarTesteImpressora, token?: string, deviceId?: string): void {
+export function registrarTesteImpressora(api: FastifyInstance, banco: Banco, perfil: PerfilBobina, enviar?: EnviarImpressora, token?: string, deviceId?: string): void {
   api.post("/api/v1/preflight/impressora/enviar", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!token || !deviceId) return reply.code(503).send({ erro: "Identidade ou credencial do Hub não configurada." });
     if (!conferirToken(request.headers.authorization, token)) return reply.code(401).send({ erro: "Credencial de serviço inválida." });

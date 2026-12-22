@@ -4,13 +4,14 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { centavosSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
-import { imprimirCaixa } from "@gestao-campeira/thermal";
+import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa } from "@gestao-campeira/db";
+import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { ErroDeSessao, exigirSessao } from "../auth/sessao.js";
 import { repetirTransacao } from "../db/transacao.js";
-import { SITUACOES_CAIXA } from "../financeiro/premios.js";
-import { conferirTurno } from "./turno.js";
+import { PAPEIS_CAIXA, SITUACOES_CAIXA } from "../financeiro/premios.js";
+import { documentoDoTurno } from "../impressoes/documentos.js";
+import { lerTurno } from "./turno.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const parametros = z.object({ id: uuidV7Schema });
@@ -27,29 +28,18 @@ const fechamento = z.strictObject({
 });
 
 export function registrarCaixa(api: FastifyInstance, banco: Banco, perfil: PerfilBobina): void {
-  /** O turno do próprio operador; o tesoureiro vê o de todos. */
-  async function lerTurno(request: FastifyRequest, id: string) {
+  async function abrirTurno(request: FastifyRequest, id: string) {
     try { await request.jwtVerify(); }
     catch { throw new ErroDeSessao(401, "Sessão inválida ou expirada."); }
-    const [linha] = await banco.select({ turno: sessoes_caixa, operador: usuarios.nome, evento: rodeios.nome, entidade: tenants.nome_entidade }).from(sessoes_caixa)
-      .innerJoin(usuarios, eq(usuarios.id, sessoes_caixa.operador_id)).innerJoin(rodeios, eq(rodeios.id, sessoes_caixa.rodeio_id)).innerJoin(tenants, eq(tenants.id, sessoes_caixa.tenant_id))
-      .where(eq(sessoes_caixa.id, id));
-    if (!linha) throw new ErroDeSessao(404, "Turno de caixa não encontrado.");
-    const { turno, ...identificacao } = linha;
-    const sessao = await exigirSessao(banco, request, ["SECRETARIA", "TESOUREIRO"], turno.rodeio_id);
-    if (sessao.tenantId !== turno.tenant_id) throw new ErroDeSessao(404, "Turno de caixa não encontrado.");
-    if (sessao.papel === "SECRETARIA" && sessao.actorId !== turno.operador_id) throw new ErroDeSessao(403, "Este turno pertence a outro operador.");
-    const transacoes = await banco.select().from(transacoes_financeiras).where(and(
-      eq(transacoes_financeiras.tenant_id, sessao.tenantId), eq(transacoes_financeiras.rodeio_id, turno.rodeio_id),
-      eq(transacoes_financeiras.sessao_caixa_id, turno.id), eq(transacoes_financeiras.status, "PAGO"),
-    ));
-    return { turno, identificacao, conferencia: conferirTurno(turno, transacoes) };
+    const [caixa] = await banco.select({ rodeio_id: sessoes_caixa.rodeio_id }).from(sessoes_caixa).where(eq(sessoes_caixa.id, id));
+    if (!caixa) throw new ErroDeSessao(404, "Turno de caixa não encontrado.");
+    return lerTurno(banco, await exigirSessao(banco, request, PAPEIS_CAIXA, caixa.rodeio_id), caixa.rodeio_id, id);
   }
 
   api.get("/api/v1/financeiro/caixa/:id", async (request, reply) => {
     const params = parametros.safeParse(request.params);
     if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
-    const { turno, conferencia } = await lerTurno(request, params.data.id);
+    const { turno, conferencia } = await abrirTurno(request, params.data.id);
     reply.header("cache-control", "no-store");
     return {
       sessao_id: turno.id, operador_id: turno.operador_id, aberto_em: turno.aberto_em, fechado_em: turno.fechado_em,
@@ -57,17 +47,10 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco, perfil: Perfi
     };
   });
 
-  /** Comprovante da SPEC 8.3. Só depois de fechado, quando os números não mudam mais; pode ser reimpresso. */
   api.get("/api/v1/financeiro/caixa/:id/comprovante", async (request, reply) => {
     const params = parametros.safeParse(request.params);
     if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
-    const { turno, identificacao, conferencia: { totais_centavos: totais, esperado_centavos, declarado_centavos } } = await lerTurno(request, params.data.id);
-    if (!turno.fechado_em || declarado_centavos === null) return reply.code(409).send({ erro: "Feche o turno antes de imprimir o comprovante." });
-    const comprovante = imprimirCaixa(perfil, {
-      ...identificacao, abertoEm: turno.aberto_em, fechadoEm: turno.fechado_em, saldoInicialCentavos: turno.saldo_inicial_centavos,
-      totaisCentavos: { DINHEIRO: totais.DINHEIRO, PIX: totais.PIX, CARTAO: totais.CARTAO_CREDITO + totais.CARTAO_DEBITO }, creditoCentavos: totais.CREDITO,
-      esperadoCentavos: esperado_centavos, declaradoCentavos: declarado_centavos,
-    });
+    const comprovante = renderizarDocumento(perfil, documentoDoTurno(await abrirTurno(request, params.data.id)));
     return reply.header("cache-control", "no-store").send({ comprovante_base64: Buffer.from(comprovante).toString("base64") });
   });
 

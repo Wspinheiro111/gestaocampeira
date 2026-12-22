@@ -12,7 +12,7 @@ import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { avisarBrete } from "../realtime/brete.js";
-import { aplicarInscricaoBalcao, conferirElegibilidade, integrantesDe, planejarInscricao, tipoEventoBalcao } from "./balcao.js";
+import { aplicarInscricaoBalcao, conferirElegibilidade, creditosDaEquipe, integrantesDe, planejarInscricao, tipoEventoBalcao } from "./balcao.js";
 import type { ComandoBalcao } from "./balcao.js";
 import { consentimentoDe, membroDoCadastro, resolverEquipe, simplificarTexto } from "./cadastro-balcao.js";
 import type { CadastroBalcao, CadastroPendente } from "./cadastro-balcao.js";
@@ -100,7 +100,8 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
         if (divergentes.length) throw new ErroConferencia(divergentes.map(({ competidor, conferir }) => ({ cpf: competidor.cpf, nome: competidor.nome, campos: conferir })));
         const resolvidos = conferidos.flatMap((cadastro) => pendente(cadastro) ? [] : [cadastro]);
         const cadastros = resolvidos.map(({ competidor, conferencia }) => ({ competidor, conferencia: conferencia ? { audit_id: v7(), ...conferencia } : null }));
-        const comando: ComandoBalcao = { ...equipe, inscricao_id: v7(), integrantes: integrantes.map((integrante) => ({ id: v7(), ...integrante })), sessao_caixa_id: entrada.sessao_caixa_id, metodo: entrada.metodo,
+        const comando: ComandoBalcao = { ...equipe, inscricao_id: v7(), integrantes: integrantes.map((integrante) => ({ id: v7(), ...integrante })), sessao_caixa_id: entrada.sessao_caixa_id, metodo: entrada.metodo ?? null,
+          credito: entrada.creditos ? { ids: entrada.creditos, saldo_id: v7(), transacao_id: v7(), transacao_mutation_id: v7() } : null,
           transacao_id: v7(), transacao_mutation_id: v7(), ordem_id: v7(), descanso_reduzido_audit_id: entrada.aceitar_descanso_reduzido ? v7() : null, registrado_em: agora };
         for (const cadastro of resolvidos) await gravarCadastro(tx, cadastro);
         const { derivados, plano } = await aplicarInscricaoBalcao(tx, { ...escopo, actor_id: sessao.actorId, device_id, client_mutation_id }, comando, cadastros);
@@ -109,7 +110,8 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
         if (!entidade) throw new Error("Entidade indisponível para o comprovante.");
         const comprovante = imprimirInscricao(perfil, {
           entidade: entidade.nome, evento: plano.rodeio.nome, codigo: derivados.codigo_formacao, modalidade: plano.modalidade.nome, integrantes: cadastros.map(({ competidor }) => competidor.nome),
-          posicao: derivados.encaixe?.posicao ?? null, valorCentavos: derivados.valor_centavos, pagamento: comando.metodo === "DINHEIRO" ? "DINHEIRO" : comando.metodo === "PIX" ? "PIX" : "CARTÃO",
+          posicao: derivados.encaixe?.posicao ?? null, valorCentavos: derivados.valor_centavos, pagamento: comando.metodo === null ? "CRÉDITO" : comando.metodo === "DINHEIRO" ? "DINHEIRO" : comando.metodo === "PIX" ? "PIX" : "CARTÃO",
+          creditoCentavos: derivados.credito?.usado_centavos ?? 0, saldoCreditoCentavos: derivados.credito?.saldo_centavos ?? 0,
           origemPortal: portalUrl, slug: plano.rodeio.slug, turbo: true, recompra: plano.raiz !== null,
         });
         const dados = { inscricao_id: comando.inscricao_id, codigo_formacao: derivados.codigo_formacao, posicao: derivados.encaixe?.posicao ?? null, comprovante_base64: Buffer.from(comprovante).toString("base64") };
@@ -163,6 +165,8 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
           tipo: equipe.inscricao_origem_id ? "RECOMPRA" : equipe.prefila_id ? "PRE_FILA" : "INSCRICAO", modalidade: plano.modalidade.nome, categoria: plano.categoria?.nome ?? null, valor_centavos: plano.valor_centavos,
           encaixe: lugar ? { numero_volta: lugar.volta.numero_volta, posicao: lugar.posicao, equipes_na_frente: lugar.equipes_na_frente, descanso_reduzido: lugar.descanso_reduzido } : null,
           integrantes: equipe.cadastros.map((cadastro) => ({ cpf: cadastro.competidor.cpf, nome: cadastro.competidor.nome, situacao: cadastro.situacao, conferir: pendente(cadastro) ? cadastro.conferir : [] })),
+          creditos: (await creditosDaEquipe(tx, escopo, equipe.integrantes.map(({ competidor_id }) => competidor_id))).map(({ id, competidor_id, valor_centavos }) => ({ id, valor_centavos,
+            titular: equipe.cadastros.find(({ competidor }) => competidor.id === competidor_id)?.competidor.nome ?? "" })),
         };
       }));
       return reply.header("cache-control", "no-store").send(previa);

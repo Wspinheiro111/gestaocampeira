@@ -1,21 +1,31 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { membroInscricaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import {
-  audit_logs, canchas, categorias, competidores, entidades_tradicionalistas, homologacao_pin, hub_authorities, inscricao_membros, inscricoes, mutation_receipts,
+  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, mutation_receipts,
   modalidades, openDatabase, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila,
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
+import { repetirTransacao } from "../db/transacao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
+type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
 
 export function conferirToken(autorizacao: string | undefined, segredo: string): boolean {
   const valor = autorizacao?.startsWith("Bearer ") ? autorizacao.slice(7) : "";
   const enviado = Buffer.from(valor, "utf8");
   const esperado = Buffer.from(segredo, "utf8");
   return enviado.length === esperado.length && timingSafeEqual(enviado, esperado);
+}
+
+/** Último número de evento que a nuvem já recebeu deste Hub, somando todos os rodeios dele. */
+export async function ultimaSequencia(tx: Transacao, tenantId: string, deviceId: string): Promise<number> {
+  const [ultimo] = await tx.select({ seq: sql<number>`coalesce(max(${hub_sync_receipts.hub_seq}), 0)` }).from(hub_sync_receipts)
+    .innerJoin(hub_authorities, and(eq(hub_authorities.rodeio_id, hub_sync_receipts.rodeio_id), eq(hub_authorities.tenant_id, hub_sync_receipts.tenant_id)))
+    .where(and(eq(hub_authorities.tenant_id, tenantId), eq(hub_authorities.device_id, deviceId)));
+  return Number(ultimo?.seq ?? 0);
 }
 
 export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
@@ -26,12 +36,12 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
     const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.object({ rodeioId: uuidV7Schema }).safeParse(request.params);
-    const corpo = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: uuidV7Schema }).safeParse(request.body);
+    const corpo = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: uuidV7Schema, ultima_seq: z.number().int().nonnegative().safe() }).safeParse(request.body);
     if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Confira os dados do Hub." });
     const { rodeioId } = params.data;
-    const { client_mutation_id, device_id } = corpo.data;
+    const { client_mutation_id, device_id, ultima_seq } = corpo.data;
     const hash = createHash("sha256").update(JSON.stringify(["claim-hub", rodeioId, device_id])).digest("hex");
-    const resultado = await banco.transaction(async (tx) => {
+    const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
       if (recibo) {
         if (recibo.tenant_id !== credencial.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
@@ -42,12 +52,19 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
       if (rodeio.status !== "EM_ANDAMENTO") return { status: 409, erro: "Inicie a operação antes de reservar a autoridade do Hub." } as const;
       const [autoridade] = await tx.select().from(hub_authorities).where(eq(hub_authorities.rodeio_id, rodeioId));
       if (autoridade && autoridade.device_id !== device_id) return { status: 409, erro: "Outro Hub já possui autoridade para este rodeio." } as const;
+      // Banco trocado com a mesma identidade recomeça a contagem, e a nuvem recusaria todos os eventos no meio do rodeio. Melhor descobrir agora.
+      const recebida = await ultimaSequencia(tx, credencial.tenantId, device_id);
+      if (ultima_seq !== recebida) return { status: 409, erro: `O banco deste Hub vai até o registro ${ultima_seq} e a nuvem recebeu dele até o ${recebida}. ${autoridade ? "Restaure o banco original deste Hub." : "Tente de novo; se continuar, restaure o banco original ou configure uma identidade nova (HUB_DEVICE_ID)."}` } as const;
       const agora = new Date().toISOString();
-      if (!autoridade) await tx.insert(hub_authorities).values({ rodeio_id: rodeioId, tenant_id: credencial.tenantId, device_id, claimed_at: agora });
+      if (!autoridade) {
+        await tx.insert(hub_authorities).values({ rodeio_id: rodeioId, tenant_id: credencial.tenantId, device_id, claimed_at: agora });
+        // Dois Hubs da mesma entidade não podem gastar o mesmo crédito sem internet: os que estão livres agora ficam com este rodeio até ele terminar.
+        await tx.update(creditos_competidores).set({ reservado_rodeio_id: rodeioId }).where(and(eq(creditos_competidores.tenant_id, credencial.tenantId), eq(creditos_competidores.utilizado, 0), isNull(creditos_competidores.reservado_rodeio_id)));
+      }
       const dados = { rodeio_id: rodeioId, device_id };
       await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: credencial.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });
       return { status: 200, dados } as const;
-    });
+    }));
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.header("cache-control", "no-store").send(resultado.dados);
   });
@@ -82,6 +99,8 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
       const idsModalidades = modalidadesDoRodeio.map(({ id }) => id);
       const auditorias = await tx.select().from(audit_logs).where(and(eq(audit_logs.rodeio_id, rodeio.id), eq(audit_logs.tenant_id, tenant.id)));
       const autorizacoes = await tx.select().from(homologacao_pin).where(and(eq(homologacao_pin.rodeio_id, rodeio.id), eq(homologacao_pin.tenant_id, tenant.id), eq(homologacao_pin.acao, "OVERRIDE_PREFLIGHT")));
+      const creditos = await tx.select().from(creditos_competidores).where(and(eq(creditos_competidores.tenant_id, tenant.id), eq(creditos_competidores.reservado_rodeio_id, rodeio.id), eq(creditos_competidores.utilizado, 0)));
+      const idsOrigens = [...new Set(creditos.map(({ rodeio_origem_id }) => rodeio_origem_id))];
       return {
         versao: 1, gerado_em: new Date().toISOString(), tenant, rodeio,
         usuarios: await tx.select().from(usuarios).where(eq(usuarios.tenant_id, tenant.id)),
@@ -97,6 +116,9 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
         inscricoes: inscricoesDoRodeio,
         membros,
         pagamentos: await tx.select().from(transacoes_financeiras).where(and(eq(transacoes_financeiras.rodeio_id, rodeio.id), eq(transacoes_financeiras.tenant_id, tenant.id))),
+        creditos,
+        // Só a ficha dos rodeios de onde os créditos vieram; nada deles volta a operar neste Hub.
+        origens_creditos: idsOrigens.length ? await tx.select().from(rodeios).where(and(eq(rodeios.tenant_id, tenant.id), inArray(rodeios.id, idsOrigens))) : [],
         patrocinadores: await tx.select().from(patrocinadores_midia).where(and(eq(patrocinadores_midia.rodeio_id, rodeio.id), eq(patrocinadores_midia.tenant_id, tenant.id))),
       };
     });

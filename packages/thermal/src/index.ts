@@ -39,6 +39,10 @@ export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRod
   posicao: number | null;
   valorCentavos: number;
   pagamento: Pagamento;
+  /** Parte paga com crédito por chuva; o restante saiu na outra forma de pagamento. */
+  creditoCentavos?: number;
+  /** O que ainda sobra do crédito, para o competidor guardar o comprovante. */
+  saldoCreditoCentavos?: number;
   origemPortal: string;
   slug: string;
   turbo?: boolean;
@@ -48,14 +52,17 @@ export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRod
   const portal = new URL(inscricao.origemPortal);
   if (!["https:", "http:"].includes(portal.protocol) || portal.username || portal.password) throw new RangeError("Endereço do portal inválido.");
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(inscricao.slug)) throw new RangeError("Identificador do rodeio inválido.");
+  const total = valorPago(inscricao.valorCentavos), credito = valorPago(inscricao.creditoCentavos ?? 0), saldo = valorPago(inscricao.saldoCreditoCentavos ?? 0);
+  if (credito > total || (inscricao.pagamento === "CRÉDITO" && credito !== total) || (inscricao.pagamento !== "CRÉDITO" && credito > 0n && credito === total) || (saldo > 0n && credito !== total)) throw new RangeError("Pagamento com crédito inconsistente.");
   return renderizarDocumento(perfil, [
     ...cabecalho(inscricao, inscricao.recompra ? "COMPROVANTE DE RECOMPRA" : inscricao.turbo ? "INSCRIÇÃO DE BALCÃO TURBO" : "COMPROVANTE DE INSCRIÇÃO"),
     { texto: inscricao.codigo, destaque: true, centro: true },
     texto(inscricao.modalidade),
     ...inscricao.integrantes.map((nome, indice) => texto(`${indice + 1}. ${nome}`)),
     texto(`Posição na fila: ${inscricao.posicao ?? "a definir"}`),
-    texto(`Valor: ${formatarReais(valorPago(inscricao.valorCentavos))}`),
-    texto(`Pagamento: ${inscricao.pagamento}`),
+    texto(`Valor: ${formatarReais(total)}`),
+    ...inscricao.pagamento !== "CRÉDITO" && credito > 0n ? [texto(`Crédito: ${formatarReais(credito)}`), texto(`${inscricao.pagamento}: ${formatarReais(total - credito)}`)] : [texto(`Pagamento: ${inscricao.pagamento}`)],
+    ...saldo > 0n ? [texto(`Sobra de crédito: ${formatarReais(saldo)}`)] : [],
     separador,
     { elemento: "qr", destino: new URL(`/r/${inscricao.slug}`, portal).href },
   ]);

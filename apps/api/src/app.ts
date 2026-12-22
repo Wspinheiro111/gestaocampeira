@@ -42,6 +42,7 @@ import { registrarAutorizacaoColeta, registrarColetaOperador } from "./preflight
 import { registrarAutorizacaoImpressora, registrarImpressaoOperador } from "./preflight/autorizacao-impressora.js";
 import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "./preflight/autorizacao-tablet.js";
 import { registrarEstadoJurado, registrarEstadoNarrador } from "./cancha/estado-jurado.js";
+import { registrarEncerramento } from "./rodeios/encerrar.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
 import { registrarPorteira } from "./rodeios/porteira.js";
@@ -170,6 +171,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
       registrarDecisoesOnline(api, db);
+      registrarEncerramento(api, db);
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {

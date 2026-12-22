@@ -65,7 +65,7 @@ it("transfere provas técnicas reais sem aprovar nem reservar autoridade, com re
     const usuario = cloud.jwt.sign({ sub: actorId, tenant_id: tenantId, rodeio_id: rodeioId });
     const inicio = await fetch(`${cloudUrl}/api/v1/rodeios/${rodeioId}/iniciar-operacao`, { method: "POST", headers: { authorization: `Bearer ${usuario}`, "content-type": "application/json" }, body: JSON.stringify({ client_mutation_id: v7() }) });
     expect(inicio.status).toBe(409);
-    const reivindicar = await solicitar(`${cloudUrl}/api/v1/sync/claim/${rodeioId}`, { client_mutation_id: v7(), device_id: deviceId });
+    const reivindicar = await solicitar(`${cloudUrl}/api/v1/sync/claim/${rodeioId}`, { client_mutation_id: v7(), device_id: deviceId, ultima_seq: 0 });
     expect(reivindicar.status).toBe(409);
     const { client: verificacao, db: banco } = await openDatabase({ url: urlCloud });
     try {

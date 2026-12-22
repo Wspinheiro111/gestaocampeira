@@ -62,7 +62,7 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     expect(await primeira.json()).toEqual({ tenant_id: tenantId, rodeio_id: rodeioId });
     const disputa = await fetch(`${cloudApiUrl}/api/v1/sync/claim/${rodeioId}`, {
       method: "POST", headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ client_mutation_id: v7(), device_id: v7() }),
+      body: JSON.stringify({ client_mutation_id: v7(), device_id: v7(), ultima_seq: 0 }),
     });
     expect(disputa.status).toBe(409);
     const { client: origem, db: bancoOrigem } = await openDatabase({ url: urlCloud });
@@ -387,10 +387,18 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
       body: JSON.stringify({ client_mutation_id: v7(), override: { pin: "111111", motivo: "Impressora reserva instalada" } }),
     });
     expect(inicioExcepcional.status).toBe(200);
-    const importarExcecao = await fetch(`${base}/api/v1/sync/bootstrap/${segundoRodeio}`, {
+    const importarSegundo = () => fetch(`${base}/api/v1/sync/bootstrap/${segundoRodeio}`, {
       method: "POST", headers: { authorization: `Bearer ${syncToken}`, "content-type": "application/json" },
       body: JSON.stringify({ client_mutation_id: v7() }),
     });
+    // Este teste entrega os eventos à mão; para o Hub, eles ainda não foram enviados.
+    const cedoDemais = await importarSegundo();
+    expect(cedoDemais.status).toBe(409);
+    expect(await cedoDemais.json()).toEqual({ erro: "Este Hub ainda tem registros que a nuvem não recebeu. Espere o envio terminar e tente de novo." });
+    const { client: envio, db: bancoEnvio } = await openDatabase({ url: urlHub });
+    try { await bancoEnvio.update(local_event_store).set({ sync_status: "SENT", sent_at: new Date().toISOString() }); }
+    finally { envio.close(); }
+    const importarExcecao = await importarSegundo();
     expect(importarExcecao.status).toBe(200);
     const { client: conferencia, db: bancoConferencia } = await openDatabase({ url: urlHub });
     try {

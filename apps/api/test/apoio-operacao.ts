@@ -53,22 +53,35 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   const cloudApiUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
   const hub = await criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", cloudApiUrl, hubSyncToken: syncToken, hubDeviceId });
   const contas = await nuvem.db.select().from(usuarios).where(eq(usuarios.tenant_id, TENANT));
-  const token = (papel: Papel) => {
-    const conta = contas.find(({ role }) => role === papel);
-    if (!conta) throw new Error(`Conta ausente: ${papel}`);
-    return hub.jwt.sign({ sub: conta.id, tenant_id: TENANT, rodeio_id: RODEIO });
+  const tokensDe = (rodeio_id: string) => {
+    const token = (papel: Papel) => {
+      const conta = contas.find(({ role }) => role === papel);
+      if (!conta) throw new Error(`Conta ausente: ${papel}`);
+      return hub.jwt.sign({ sub: conta.id, tenant_id: TENANT, rodeio_id });
+    };
+    return { PATRAO: token("PATRAO"), DIRETOR_CAMPEIRO: token("DIRETOR_CAMPEIRO"), JUIZ_CHEFE: token("JUIZ_CHEFE"), JUIZ: token("JUIZ"), NARRADOR: token("NARRADOR"), SECRETARIA: token("SECRETARIA") };
   };
-  const tokens = { PATRAO: token("PATRAO"), DIRETOR_CAMPEIRO: token("DIRETOR_CAMPEIRO"), JUIZ_CHEFE: token("JUIZ_CHEFE"), JUIZ: token("JUIZ"), NARRADOR: token("NARRADOR"), SECRETARIA: token("SECRETARIA") };
+  const tokens = tokensDe(RODEIO);
   const login = await cloud.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "patrao@sentinela.com.br", senha: "campeira123" } });
-  const inicio = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/iniciar-operacao`, headers: { authorization: `Bearer ${login.json().token}` }, payload: { client_mutation_id: v7() } });
-  expect(inicio.statusCode, inicio.body).toBe(200);
-  const transferencia = await hub.inject({ method: "POST", url: `/api/v1/sync/bootstrap/${RODEIO}`, headers: { authorization: `Bearer ${syncToken}` }, payload: { client_mutation_id: v7() } });
+  /** Início na nuvem pelo patrão. Sem pré-voo aprovado, só com a exceção assinada. */
+  async function iniciarNaNuvem(rodeioId: string, extra: object = {}): Promise<void> {
+    const inicio = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${rodeioId}/iniciar-operacao`, headers: { authorization: `Bearer ${login.json().token}` }, payload: { client_mutation_id: v7(), ...extra } });
+    expect(inicio.statusCode, inicio.body).toBe(200);
+  }
+  const carregarNoHub = (rodeioId: string, api: Cloud = hub) => api.inject({ method: "POST", url: `/api/v1/sync/bootstrap/${rodeioId}`, headers: { authorization: `Bearer ${syncToken}` }, payload: { client_mutation_id: v7() } });
+  await iniciarNaNuvem(RODEIO);
+  const transferencia = await carregarNoHub(RODEIO);
   expect(transferencia.statusCode, transferencia.body).toBe(200);
 
+  /** Configuração que liga um Hub a esta nuvem, para o teste abrir outro notebook ou trocar o banco. */
+  const ligacao = { cloudApiUrl, hubSyncToken: syncToken, hubDeviceId };
   /** Outro processo do Hub no mesmo banco, como depois de reiniciar o notebook. Sem nuvem configurada, a menos que o teste informe. */
   const reabrirHub = (extra: Partial<Parameters<typeof criarApi>[0]> = {}) => criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", ...extra });
-  const get = (caminho: string, papel: Papel) => hub.inject({ method: "GET", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${tokens[papel]}` } });
-  const post = (caminho: string, papel: Papel, payload: object) => hub.inject({ method: "POST", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${tokens[papel]}` }, payload });
+  const no = (rodeioId: string, credenciais = tokensDe(rodeioId)) => ({
+    get: (caminho: string, papel: Papel) => hub.inject({ method: "GET", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${credenciais[papel]}` } }),
+    post: (caminho: string, papel: Papel, payload: object) => hub.inject({ method: "POST", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${credenciais[papel]}` }, payload }),
+  });
+  const { get, post } = no(RODEIO, tokens);
   async function abrirCaixa(): Promise<string> {
     const resposta = await post("financeiro/caixa/abrir", "SECRETARIA", { client_mutation_id: v7(), rodeio_id: RODEIO, device_id: "balcao", saldo_inicial_centavos: 0 });
     expect(resposta.statusCode, resposta.body).toBe(201);
@@ -129,6 +142,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
       const resposta = await enviar([evento]);
       expect(resposta.statusCode, `${evento.event_type}: ${resposta.body}`).toBe(200);
       expect((await enviar([evento])).json()).toEqual(resposta.json());
+      await local.db.update(local_event_store).set({ sync_status: "SENT", sent_at: new Date().toISOString() }).where(eq(local_event_store.seq, evento.seq));
     }
     sincronizados += eventos.length;
     return eventos.map(({ event_type }) => event_type);
@@ -136,16 +150,16 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   /** Busca na nuvem o que nasceu lá depois do início: pré-filas e pagamentos online. */
   const receber = async () => (await receberEntradas(local.db, { cloudApiUrl, token: syncToken, hubDeviceId, sinal: new AbortController().signal })).entradas;
   const lerEntradas = (desde: number, credencial = syncToken, device = hubDeviceId, rodeio = RODEIO) => cloud.inject({ method: "GET", url: `/api/v1/sync/entradas/${rodeio}?desde=${desde}`, headers: { authorization: `Bearer ${credencial}`, "x-hub-device-id": device } });
-  const retrato = async ({ db }: Banco) => ({
+  const retrato = async ({ db }: Banco, rodeioId = RODEIO) => ({
     inscricoes: await db.select().from(inscricoes).orderBy(asc(inscricoes.id)), integrantes: await db.select().from(inscricao_membros).orderBy(asc(inscricao_membros.id)),
     ordem: await db.select().from(ordem_chamada).orderBy(asc(ordem_chamada.id)), pagamentos: await db.select().from(transacoes_financeiras).orderBy(asc(transacoes_financeiras.id)),
     prefila: await db.select().from(pre_inscricoes_fila).orderBy(asc(pre_inscricoes_fila.id)), auditoria: await db.select().from(audit_logs).orderBy(asc(audit_logs.id)),
     voltas: await db.select().from(voltas_baterias).orderBy(asc(voltas_baterias.id)), canchas: await db.select({ id: canchas.id, volta_ativa_id: canchas.volta_ativa_id }).from(canchas).orderBy(asc(canchas.id)),
     premiacoes: await db.select().from(premiacoes_homologadas).orderBy(asc(premiacoes_homologadas.id)), pins: await db.select().from(homologacao_pin).orderBy(asc(homologacao_pin.id)),
-    creditos: await db.select().from(creditos_competidores).orderBy(asc(creditos_competidores.id)), rodeio: await db.select({ status: rodeios.status, updated_at: rodeios.updated_at }).from(rodeios).where(eq(rodeios.id, RODEIO)),
+    creditos: await db.select().from(creditos_competidores).orderBy(asc(creditos_competidores.id)), rodeio: await db.select({ status: rodeios.status, updated_at: rodeios.updated_at }).from(rodeios).where(eq(rodeios.id, rodeioId)),
   });
   return {
-    cloud, hub, nuvem, local, tokens, reabrirHub, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, correrVolta, homologar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
+    cloud, hub, nuvem, local, tokens, no, iniciarNaNuvem, carregarNoHub, ligacao, url: copia.url, reabrirHub, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, correrVolta, homologar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
     async encerrar() { local.client.close(); nuvem.client.close(); await hub.close(); await cloud.close(); await copia.apagar(); },
   };
 }

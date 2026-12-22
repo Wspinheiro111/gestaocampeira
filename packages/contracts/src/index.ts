@@ -232,7 +232,7 @@ export const rodeioPublicoSchema = z.strictObject({
   })),
 });
 export type RodeioPublico = z.infer<typeof rodeioPublicoSchema>;
-/** Formas de receber no balcão. CREDITO, o crédito por chuva, tem fluxo próprio. */
+/** Formas de receber dinheiro no balcão. O crédito por chuva vai à parte, em `creditos`. */
 export const metodoBalcaoSchema = z.enum(["DINHEIRO", "PIX", "CARTAO_CREDITO", "CARTAO_DEBITO"]);
 export type MetodoBalcao = z.infer<typeof metodoBalcaoSchema>;
 /** Dados do cadastro que podem contradizer o que foi informado no balcão. */
@@ -241,19 +241,24 @@ export type CampoCadastro = z.infer<typeof campoCadastroSchema>;
 export const decisaoCadastroSchema = z.enum(["MANTER_CADASTRO", "USAR_INFORMADO"]);
 export type DecisaoCadastro = z.infer<typeof decisaoCadastroSchema>;
 const pagamentoBalcao = {
-  client_mutation_id: uuidV7Schema, sessao_caixa_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), metodo: metodoBalcaoSchema,
+  client_mutation_id: uuidV7Schema, sessao_caixa_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200),
+  // Fica de fora só quando os créditos cobrem o valor inteiro.
+  metodo: metodoBalcaoSchema.optional(),
+  /** Créditos por chuva dos integrantes, na ordem em que devem ser gastos. */
+  creditos: z.array(uuidV7Schema).min(1).max(50).refine((ids) => new Set(ids).size === ids.length, "Informe cada crédito uma única vez.").optional(),
   // Só vale quando nenhuma posição respeita o descanso configurado. A secretaria assume a escolha, que fica na auditoria.
   aceitar_descanso_reduzido: z.literal(true).optional(),
 };
+const temPagamento = ({ metodo, creditos }: { metodo?: unknown; creditos?: unknown }) => metodo !== undefined || creditos !== undefined;
 const conferencias = z.array(z.strictObject({ cpf: cpfSchema, decisao: decisaoCadastroSchema })).min(1).max(10)
   .refine((itens) => new Set(itens.map(({ cpf }) => cpf)).size === itens.length, "Informe uma decisão por integrante.").optional();
 const equipeBalcao = { modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10) };
 /** Modo Turbo: código da pré-fila ou equipe digitada, nunca os dois. */
 export const inscricaoBalcaoSchema = z.union([
-  z.strictObject({ ...pagamentoBalcao, codigo_curto: codigoCurtoSchema, conferencias }),
-  z.strictObject({ ...pagamentoBalcao, ...equipeBalcao, conferencias }),
+  z.strictObject({ ...pagamentoBalcao, codigo_curto: codigoCurtoSchema, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
+  z.strictObject({ ...pagamentoBalcao, ...equipeBalcao, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
 ]);
-export const recompraBalcaoSchema = z.strictObject(pagamentoBalcao);
+export const recompraBalcaoSchema = z.strictObject(pagamentoBalcao).refine(temPagamento, "Informe a forma de pagamento.");
 export const consultaBalcaoSchema = z.union([z.strictObject({ codigo_curto: codigoCurtoSchema }), z.strictObject(equipeBalcao), z.strictObject({ inscricao_id: uuidV7Schema })]);
 /** Código de recompra pedido pelo celular. O CPF prova que a pessoa é da equipe; quem erra não descobre se o código existe. */
 export const recompraPublicaSchema = mutationSchema.extend({ codigo_formacao: z.string().trim().toUpperCase().regex(/^(ON|SEC)-\d{4,9}$/), cpf: cpfSchema, termo_aceite_versao: z.string().trim().min(1).max(40) }).strict();
@@ -286,6 +291,8 @@ export const previaBalcaoSchema = z.strictObject({
   tipo: z.enum(["INSCRICAO", "PRE_FILA", "RECOMPRA"]), modalidade: z.string(), categoria: z.string().nullable(), valor_centavos: centavosSchema,
   encaixe: encaixePrevistoSchema.nullable(),
   integrantes: z.array(z.strictObject({ cpf: cpfSchema, nome: z.string(), situacao: z.enum(["NOVO", "COMPLETADO", "IGUAL", "CONFERIR"]), conferir: z.array(campoCadastroSchema) })),
+  /** Créditos por chuva que os integrantes podem usar agora, neste rodeio. */
+  creditos: z.array(z.strictObject({ id: uuidV7Schema, titular: z.string(), valor_centavos: z.number().int().positive().safe() })),
 });
 export type PreviaBalcao = z.infer<typeof previaBalcaoSchema>;
 /** CPF completo ou parte do nome. Vai no corpo da requisição: CPF em endereço acaba em histórico e registro de acesso. */
@@ -419,6 +426,11 @@ export const creditoListadoSchema = z.strictObject({
   situacao: z.enum(["DISPONIVEL", "RESERVADO", "UTILIZADO"]), saldo_de_outro_credito: z.boolean(), criado_em: utcTimestampSchema,
 });
 export type CreditoListado = z.infer<typeof creditoListadoSchema>;
+/** Fim do rodeio. Impedimento precisa ser resolvido antes; alerta só precisa ter sido lido, e por isso a versão volta na confirmação. */
+export const previaEncerramentoSchema = z.strictObject({ rodeio_id: uuidV7Schema, versao: z.string().regex(/^[0-9a-f]{64}$/), impedimentos: z.array(z.string().min(1)), alertas: z.array(z.string().min(1)) });
+export type PreviaEncerramento = z.infer<typeof previaEncerramentoSchema>;
+export const encerrarOperacaoSchema = mutationSchema.extend({ device_id: z.string().trim().min(1).max(200), motivo: motivoCadastroSchema, versao_previa: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const resultadoEncerramentoSchema = z.strictObject({ rodeio_id: uuidV7Schema, status: z.literal("ENCERRADO"), encerrado_em: utcTimestampSchema });
 /** Como o Hub enxerga uma armada enviada por um aparelho; permite retomar decisões cuja resposta se perdeu. */
 export const situacaoArmadaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, situacao: z.enum(["REGISTRADA", "CONFLITO_PENDENTE", "DESCONSIDERADA", "DESCONHECIDA"]), resultado_ativo: resultadoBinarioSchema.nullable() });
 export type SituacaoArmada = z.infer<typeof situacaoArmadaSchema>;

@@ -39,7 +39,7 @@ it("inscreve no balcão sem pré-fila, com cadastro simplificado, e a nuvem repe
   const consulta = await post(previa, "SECRETARIA", equipe);
   expect(consulta.statusCode, consulta.body).toBe(200);
   expect(consulta.headers["cache-control"]).toBe("no-store");
-  expect(consulta.json()).toEqual({ tipo: "INSCRICAO", modalidade: "Tiro de Laço Individual", categoria: null, valor_centavos: 12000, encaixe: null, integrantes: [{ ...MARIA, situacao: "NOVO", conferir: [] }] });
+  expect(consulta.json()).toEqual({ tipo: "INSCRICAO", modalidade: "Tiro de Laço Individual", categoria: null, valor_centavos: 12000, encaixe: null, integrantes: [{ ...MARIA, situacao: "NOVO", conferir: [] }], creditos: [] });
   expect((await post(turbo, "SECRETARIA", { ...pagamento(v7()), ...equipe })).json()).toEqual({ erro: "Abra um turno de caixa para registrar o pagamento." });
   // Uma recusa não deixa cadastro, inscrição nem evento pela metade.
   expect(await local.db.select().from(competidores).where(eq(competidores.cpf, MARIA.cpf))).toHaveLength(0);

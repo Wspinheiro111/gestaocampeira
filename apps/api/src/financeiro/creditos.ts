@@ -55,7 +55,7 @@ function idDerivado(quando: string, ...partes: string[]): string {
 }
 
 /** Só a decisão assinada diz que há campeão; o status da volta sozinho não basta. */
-async function temCampeao(tx: Transacao, volta: typeof voltas_baterias.$inferSelect, rodeioId: string): Promise<boolean> {
+export async function temCampeao(tx: Transacao, volta: typeof voltas_baterias.$inferSelect, rodeioId: string): Promise<boolean> {
   if (volta.status !== "HOMOLOGADA") return false;
   if (volta.encerrado_por_acordo_racha === 1) return true;
   const evidencia = await obterHomologacao(tx, volta, rodeioId);
@@ -140,7 +140,7 @@ export async function liberarReservas(tx: Transacao, { tenant_id, rodeio_id }: E
   await tx.update(creditos_competidores).set({ reservado_rodeio_id: null }).where(and(eq(creditos_competidores.tenant_id, tenant_id), eq(creditos_competidores.reservado_rodeio_id, rodeio_id), eq(creditos_competidores.utilizado, 0)));
 }
 
-const plural = (quantidade: number, um: string, varios: string) => `${quantidade} ${quantidade === 1 ? um : varios}`;
+export const plural = (quantidade: number, um: string, varios: string) => `${quantidade} ${quantidade === 1 ? um : varios}`;
 /** Coisas que a conversão não resolve sozinha e que ficam mais difíceis depois dela. */
 async function alertasDaConversao(tx: Transacao, escopo: Escopo, excluidas: number): Promise<string[]> {
   const correndo = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).innerJoin(modalidades, eq(modalidades.id, voltas_baterias.modalidade_id))

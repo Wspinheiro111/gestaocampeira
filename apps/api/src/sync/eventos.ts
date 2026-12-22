@@ -10,7 +10,7 @@ import {
   modalidades, openDatabase, ordem_chamada, rodeios, sessoes_caixa, usuarios, voltas_baterias,
 } from "@gestao-campeira/db";
 import { jsonCanonico } from "../prefila/rotas.js";
-import { conferirToken } from "./snapshot.js";
+import { conferirToken, ultimaSequencia } from "./snapshot.js";
 import { aplicarJulgamento, ErroApuracao } from "../cancha/apurar.js";
 import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
 import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
@@ -24,6 +24,7 @@ import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAP
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 import { PAPEIS_CADASTRO } from "../rodeios/cadastro.js";
+import { aplicarEncerramento, encerramentoEventoSchema, ErroEncerramento, PAPEIS_ENCERRAMENTO } from "../rodeios/encerrar.js";
 import { aplicarPorteira } from "../rodeios/porteira.js";
 import { aplicarInscricaoBalcao, eventoBalcaoSchema, tipoEventoBalcao } from "../inscricoes/balcao.js";
 import { ErroInscricao } from "../inscricoes/equipe.js";
@@ -39,6 +40,7 @@ const papeisRacha: readonly string[] = PAPEIS_RACHA;
 const papeisPremiacao: readonly string[] = PAPEIS_PREMIACAO;
 const papeisCaixa: readonly string[] = PAPEIS_CAIXA;
 const papeisCredito: readonly string[] = PAPEIS_CREDITO;
+const papeisEncerramento: readonly string[] = PAPEIS_ENCERRAMENTO;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -60,11 +62,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
 
     try {
       const recebidos = await banco.transaction(async (tx) => {
-        const [ultimo] = await tx.select({ seq: sql<number>`coalesce(max(${hub_sync_receipts.hub_seq}), 0)` })
-          .from(hub_sync_receipts).innerJoin(hub_authorities, and(
-            eq(hub_authorities.rodeio_id, hub_sync_receipts.rodeio_id), eq(hub_authorities.tenant_id, hub_sync_receipts.tenant_id),
-          )).where(and(eq(hub_authorities.tenant_id, credencial.tenantId), eq(hub_authorities.device_id, hub.data)));
-        let sequencia = Number(ultimo?.seq ?? 0);
+        let sequencia = await ultimaSequencia(tx, credencial.tenantId, hub.data);
         const respostas: { client_mutation_id: string; seq: number }[] = [];
         for (const evento of lote.data) {
           if (evento.tenant_id !== credencial.tenantId) throw new ErroSync(409, "Evento fora da entidade autorizada.");
@@ -234,6 +232,11 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!resultado.success) throw new ErroSync(422, "Evento de conversão em créditos inválido.");
             if (!papeisCredito.includes(ator.role) || resultado.data.convertido_em !== evento.occurred_at) throw new ErroSync(409, "Conversão em créditos fora do escopo do evento.");
             await aplicarConversao(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id }, resultado.data, ["EM_ANDAMENTO"]);
+          } else if (evento.event_type === "OPERACAO_ENCERRADA") {
+            const resultado = encerramentoEventoSchema.safeParse(payload);
+            if (!resultado.success) throw new ErroSync(422, "Evento de encerramento inválido.");
+            if (!papeisEncerramento.includes(ator.role) || resultado.data.encerrado_em !== evento.occurred_at) throw new ErroSync(409, "Encerramento fora do escopo do evento.");
+            await aplicarEncerramento(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id }, resultado.data);
           } else {
             throw new ErroSync(422, "Tipo de evento ainda não habilitado para sincronização.");
           }
@@ -255,7 +258,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
       return reply.header("cache-control", "no-store").send({ recebidos });
     } catch (erro) {
       if (erro instanceof ErroSync) return reply.code(erro.status).send({ erro: erro.message });
-      if (erro instanceof ErroApuracao || erro instanceof ErroPremio || erro instanceof ErroCredito) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof ErroApuracao || erro instanceof ErroPremio || erro instanceof ErroCredito || erro instanceof ErroEncerramento) return reply.code(409).send({ erro: erro.message });
       if (erro instanceof ErroOrdem || erro instanceof ErroCadastro) return reply.code(409).send({ erro: erro.message });
       if (erro instanceof ErroInscricao) return reply.code(erro.status === 422 ? 422 : 409).send({ erro: erro.message });
       throw erro;

@@ -39,6 +39,16 @@ describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
     expect(contem(impressao, "TURBO")).toBe(false);
   });
 
+  it("separa no comprovante o que saiu do crédito por chuva, o que foi pago agora e o que ainda sobra", () => {
+    const inscricao = { ...rodeio, codigo: "SEC-0044", modalidade: "Laço Dupla", integrantes: ["João da Silva", "Pedro Souza"], posicao: null, valorCentavos: 26000, origemPortal: "https://rodeio.example", slug: "rodeio-da-semana", turbo: true };
+    const misto = imprimirInscricao(perfil, { ...inscricao, pagamento: "PIX", creditoCentavos: 24001 });
+    for (const parte of ["Valor: R$ 260,00", "dito: R$ 240,01", "PIX: R$ 19,99"]) expect(contem(misto, parte)).toBe(true);
+    expect(contem(misto, "Pagamento:")).toBe(false);
+    expect(contem(misto, "Sobra")).toBe(false);
+    const inteiro = imprimirInscricao(perfil, { ...inscricao, pagamento: "CRÉDITO", creditoCentavos: 26000, saldoCreditoCentavos: 5000 });
+    for (const parte of ["Valor: R$ 260,00", "Pagamento: CR", "Sobra de cr", "dito: R$ 50,00"]) expect(contem(inteiro, parte)).toBe(true);
+  });
+
   it("gera recibo de racha com assinatura, data e valor por extenso", () => {
     const impressao = imprimirPremiacao(perfil, {
       ...rodeio, codigo: "PR-0042", inscricao: "SEC-0007", modalidade: "Laço Dupla", forca: "A", colocacao: "RACHA",
@@ -77,6 +87,11 @@ it("valida centavos e neutraliza controles em textos de entrada", () => {
     ...rodeio, operador: "Secretaria", totaisCentavos: { DINHEIRO: 0, PIX: 0, CARTAO: 0 },
     esperadoCentavos: 1.5, declaradoCentavos: 1,
   })).toThrow(/inteiro em centavos/);
+  const inscricao = { ...rodeio, codigo: "SEC-0045", modalidade: "Laço Dupla", integrantes: ["João da Silva"], posicao: null, valorCentavos: 26000, origemPortal: "https://rodeio.example", slug: "rodeio-da-semana" };
+  for (const conta of [
+    { pagamento: "PIX", creditoCentavos: 26001 }, { pagamento: "PIX", creditoCentavos: 26000 }, { pagamento: "CRÉDITO", creditoCentavos: 25999 }, { pagamento: "CRÉDITO" }, { pagamento: "DINHEIRO", creditoCentavos: 1000, saldoCreditoCentavos: 1 },
+  ] as const) expect(() => imprimirInscricao(perfil, { ...inscricao, ...conta }), JSON.stringify(conta)).toThrow("Pagamento com crédito inconsistente.");
+  expect(() => imprimirInscricao(perfil, { ...inscricao, pagamento: "PIX", creditoCentavos: -1 })).toThrow();
   const impressao = imprimirPreVoo(perfil, {
     ...rodeio, solicitadoEm: data, referencia: ["PV", String.fromCharCode(27), "teste"].join(""),
   });

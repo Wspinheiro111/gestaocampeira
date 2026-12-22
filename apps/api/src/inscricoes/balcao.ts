@@ -5,7 +5,7 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { campoCadastroSchema, centavosSchema, decisaoCadastroSchema, metodoBalcaoSchema, tiroDeLacoConfigSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { insertIntoLiveQueue, TiroDeLacoEngine } from "@gestao-campeira/engines";
-import { audit_logs, competidores, inscricao_membros, inscricoes, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, competidores, creditos_competidores, inscricao_membros, inscricoes, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { membroDoCadastro } from "./cadastro-balcao.js";
 import { conferirEquipe, ErroInscricao, exigirModalidadeAberta, proximoCodigo } from "./equipe.js";
 import type { Categoria, Modalidade, Transacao } from "./equipe.js";
@@ -16,12 +16,15 @@ const comandoSchema = z.strictObject({
   // Preenchida só na recompra: a primeira inscrição da equipe, mesmo quando quem volta à prova já é uma recompra.
   inscricao_origem_id: uuidV7Schema.nullable(),
   integrantes: z.array(z.strictObject({ id: uuidV7Schema, competidor_id: uuidV7Schema, nome_cavalo_opcional: z.string().nullable(), chave_cavalo_compartilhado: z.string().nullable() })).min(1).max(10),
-  sessao_caixa_id: uuidV7Schema, metodo: metodoBalcaoSchema, transacao_id: uuidV7Schema, transacao_mutation_id: uuidV7Schema, ordem_id: uuidV7Schema,
+  // Nulo quando o crédito cobre o valor inteiro. Os campos de crédito são opcionais para o Hub conseguir enviar inscrições gravadas antes de eles existirem.
+  sessao_caixa_id: uuidV7Schema, metodo: metodoBalcaoSchema.nullable(), transacao_id: uuidV7Schema, transacao_mutation_id: uuidV7Schema, ordem_id: uuidV7Schema,
   // Existe quando a secretaria aceitou o descanso reduzido. Só é usado se nenhuma posição respeitar o intervalo.
   descanso_reduzido_audit_id: uuidV7Schema.nullable(), registrado_em: utcTimestampSchema,
+  credito: z.strictObject({ ids: z.array(uuidV7Schema).min(1).max(50).refine((ids) => new Set(ids).size === ids.length), saldo_id: uuidV7Schema, transacao_id: uuidV7Schema, transacao_mutation_id: uuidV7Schema }).nullable().default(null),
 });
 export const encaixeSchema = z.strictObject({ volta_id: uuidV7Schema, cancha_id: uuidV7Schema, posicao: z.number().int().positive(), descanso_reduzido: z.boolean() });
-const derivadosSchema = z.strictObject({ codigo_formacao: z.string(), valor_centavos: centavosSchema, encaixe: encaixeSchema.nullable() });
+const derivadosSchema = z.strictObject({ codigo_formacao: z.string(), valor_centavos: centavosSchema, encaixe: encaixeSchema.nullable(),
+  credito: z.strictObject({ usado_centavos: z.number().int().positive().safe(), saldo_centavos: centavosSchema }).nullable().default(null) });
 const cadastroSchema = z.strictObject({
   competidor: createSelectSchema(competidores).strict(),
   conferencia: z.strictObject({ audit_id: uuidV7Schema, decisao: decisaoCadastroSchema, campos: z.array(campoCadastroSchema).min(1) }).nullable(),
@@ -128,6 +131,28 @@ export async function conferirElegibilidade(tx: Transacao, cadastros: readonly P
   await conferirEquipe(tx, { membros: cadastros.map(({ competidor }) => membroDoCadastro(competidor)), modalidade: plano.modalidade, categoria: plano.categoria, dataInicio: plano.rodeio.data_inicio, permiteTurboSimplificado: true });
 }
 
+/** Créditos que a equipe pode gastar aqui. Só valem os reservados para este rodeio: outro Hub da entidade pode estar usando os demais sem internet. */
+export const creditosDaEquipe = (tx: Transacao, escopo: Escopo, competidorIds: readonly string[]) => tx.select().from(creditos_competidores).where(and(eq(creditos_competidores.tenant_id, escopo.tenant_id), eq(creditos_competidores.reservado_rodeio_id, escopo.rodeio_id),
+  eq(creditos_competidores.utilizado, 0), inArray(creditos_competidores.competidor_id, [...competidorIds]))).orderBy(asc(creditos_competidores.created_at), asc(creditos_competidores.id));
+
+/** Gasta os créditos na ordem pedida. O que sobra do último vira um crédito novo do mesmo titular, porque o valor de um crédito não muda. */
+async function gastarCreditos(tx: Transacao, escopo: Escopo, comando: ComandoBalcao, valor: number): Promise<DerivadosBalcao["credito"]> {
+  if (!comando.credito) return null;
+  const disponiveis = new Map((await creditosDaEquipe(tx, escopo, comando.integrantes.map(({ competidor_id }) => competidor_id))).map((credito) => [credito.id, credito]));
+  let falta = valor, saldo_centavos = 0;
+  for (const id of comando.credito.ids) {
+    const credito = disponiveis.get(id);
+    if (!credito) throw new ErroInscricao(409, "Um dos créditos não está disponível para esta equipe.");
+    if (falta === 0) throw new ErroInscricao(409, "Um dos créditos não é necessário para pagar esta inscrição.");
+    await tx.update(creditos_competidores).set({ utilizado: 1, utilizado_inscricao_id: comando.inscricao_id }).where(eq(creditos_competidores.id, id));
+    saldo_centavos = Math.max(0, credito.valor_centavos - falta);
+    falta = Math.max(0, falta - credito.valor_centavos);
+    if (saldo_centavos > 0) await tx.insert(creditos_competidores).values({ id: comando.credito.saldo_id, tenant_id: escopo.tenant_id, competidor_id: credito.competidor_id, rodeio_origem_id: credito.rodeio_origem_id, valor_centavos: saldo_centavos,
+      motivo: "Saldo de crédito usado em parte", credito_origem_id: id, reservado_rodeio_id: escopo.rodeio_id, created_at: comando.registrado_em });
+  }
+  return { usado_centavos: valor - falta, saldo_centavos };
+}
+
 /** Única regra de gravação do balcão: o Hub decide com ela e a nuvem repete a mesma conta ao espelhar o evento. */
 export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao, comando: ComandoBalcao, cadastros: readonly CadastroEvento[]) {
   const { tenant_id, rodeio_id } = escopo;
@@ -148,10 +173,16 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
   });
   for (const [indice, integrante] of comando.integrantes.entries()) await tx.insert(inscricao_membros).values({ ...integrante, inscricao_id: comando.inscricao_id, ordem_na_equipe: indice + 1 });
   const encaixe = lugar ? await encaixarNaFila(tx, escopo, modalidade, lugar, { inscricao_id: comando.inscricao_id, competidor_id: comando.integrantes[0]?.competidor_id ?? null, ordem_id: comando.ordem_id, descanso_reduzido_audit_id: comando.descanso_reduzido_audit_id, quando }) : null;
-  await tx.insert(transacoes_financeiras).values({
-    id: comando.transacao_id, client_mutation_id: comando.transacao_mutation_id, tenant_id, rodeio_id, inscricao_id: comando.inscricao_id, sessao_caixa_id: caixa.id, tipo: raiz ? "RECOMPRA" : "INSCRICAO", origem: "SECRETARIA",
-    metodo: comando.metodo, valor_bruto_centavos: valor_centavos, valor_liquido_ctg_centavos: valor_centavos, status: "PAGO", operador_id: escopo.actor_id, created_at: quando,
-  });
+  const credito = await gastarCreditos(tx, escopo, comando, valor_centavos);
+  const restante = valor_centavos - (credito?.usado_centavos ?? 0);
+  if (credito && restante === 0 && comando.metodo) throw new ErroInscricao(409, "Os créditos já cobrem o valor. Retire a outra forma de pagamento.");
+  const lancar = (id: string, client_mutation_id: string, metodo: string, valor: number) => tx.insert(transacoes_financeiras).values({ id, client_mutation_id, tenant_id, rodeio_id, inscricao_id: comando.inscricao_id, sessao_caixa_id: caixa.id, tipo: raiz ? "RECOMPRA" : "INSCRICAO", origem: "SECRETARIA",
+    metodo, valor_bruto_centavos: valor, valor_liquido_ctg_centavos: valor, status: "PAGO", operador_id: escopo.actor_id, created_at: quando });
+  if (credito && comando.credito) await lancar(comando.credito.transacao_id, comando.credito.transacao_mutation_id, "CREDITO", credito.usado_centavos);
+  if (!credito || restante > 0) {
+    if (!comando.metodo) throw new ErroInscricao(409, "Os créditos não cobrem todo o valor. Informe como a equipe paga a diferença.");
+    await lancar(comando.transacao_id, comando.transacao_mutation_id, comando.metodo, restante);
+  }
   if (prefila) await tx.update(pre_inscricoes_fila).set({ status: "RESGATADA", inscricao_gerada_id: comando.inscricao_id }).where(eq(pre_inscricoes_fila.id, prefila.id));
 
   const auditoria = { tenant_id, rodeio_id, usuario_id: escopo.actor_id, device_id: escopo.device_id, created_at: quando };
@@ -160,6 +191,6 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
     if (conferencia && integrante) await tx.insert(audit_logs).values({ ...auditoria, id: conferencia.audit_id, entidade_alvo: "competidores", registro_id: integrante.competidor_id, acao: "CONFERIR_CADASTRO",
       valor_novo_json: JSON.stringify({ decisao: conferencia.decisao, campos: conferencia.campos }), motivo: "Dados informados no balcão diferentes do cadastro" });
   }
-  const derivados: DerivadosBalcao = { codigo_formacao, valor_centavos, encaixe };
+  const derivados: DerivadosBalcao = { codigo_formacao, valor_centavos, encaixe, credito };
   return { derivados, plano };
 }

@@ -1,7 +1,7 @@
 import { createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import {
-  audit_logs, canchas, categorias, competidores, entidades_tradicionalistas, homologacao_pin, inscricao_membros, inscricoes,
+  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, inscricao_membros, inscricoes,
   modalidades, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila,
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
@@ -24,6 +24,8 @@ export const snapshotSchema = z.strictObject({
   inscricoes: z.array(createSelectSchema(inscricoes).strict()),
   membros: z.array(createSelectSchema(inscricao_membros).strict()),
   pagamentos: z.array(createSelectSchema(transacoes_financeiras).strict()),
+  creditos: z.array(createSelectSchema(creditos_competidores).strict()),
+  origens_creditos: z.array(createSelectSchema(rodeios).strict()),
   patrocinadores: z.array(createSelectSchema(patrocinadores_midia).strict()),
 }).superRefine((snapshot, ctx) => {
   const tenantId = snapshot.tenant.id;
@@ -43,6 +45,9 @@ export const snapshotSchema = z.strictObject({
   for (const rows of [snapshot.canchas, snapshot.modalidades, snapshot.prefila, snapshot.inscricoes, snapshot.pagamentos, snapshot.patrocinadores, snapshot.auditorias, snapshot.autorizacoes]) {
     if (rows.some((row) => row.tenant_id !== tenantId || row.rodeio_id !== rodeioId)) erro();
   }
+  const pessoas = new Set(snapshot.competidores.map(({ id }) => id)), origens = new Set(snapshot.origens_creditos.map(({ id }) => id));
+  if (snapshot.origens_creditos.some((row) => row.tenant_id !== tenantId || row.id === rodeioId)
+    || snapshot.creditos.some((row) => row.tenant_id !== tenantId || row.reservado_rodeio_id !== rodeioId || row.utilizado !== 0 || !pessoas.has(row.competidor_id) || !origens.has(row.rodeio_origem_id))) erro();
   const idsModalidades = new Set(snapshot.modalidades.map(({ id }) => id));
   const idsInscricoes = new Set(snapshot.inscricoes.map(({ id }) => id));
   if (snapshot.categorias.some((row) => !idsModalidades.has(row.modalidade_id))

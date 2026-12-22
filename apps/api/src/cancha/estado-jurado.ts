@@ -1,9 +1,10 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { estadoJuradoSchema, formatPublicDisplayName, resultadoBinarioSchema, tiroDeLacoConfigSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { resolveNextPointer, TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
-import { canchas, competidores, inscricao_membros, inscricoes, julgamentos, local_event_store, modalidades, openDatabase, ordem_chamada, rodeios, tenants, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { estadoJuradoSchema, estadoNarradorSchema, formatPublicDisplayName, resultadoBinarioSchema, tiroDeLacoConfigSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { buildNarratorInsight, resolveNextPointer, TiroDeLacoEngine, VacaParadaEngine, verificarDescanso } from "@gestao-campeira/engines";
+import type { AvaliacaoVolta } from "@gestao-campeira/engines";
+import { audit_logs, canchas, competidores, entidades_tradicionalistas, inscricao_membros, inscricoes, julgamentos, local_event_store, modalidades, openDatabase, ordem_chamada, rodeios, tenants, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { ErroApuracao } from "./apurar.js";
@@ -39,7 +40,8 @@ function registrarEstadoCancha(api: FastifyInstance, banco: Banco, perfil: "JURA
         const [cursor] = await tx.select({ seq: sql<number>`coalesce(max(${local_event_store.seq}), 0)` }).from(local_event_store)
           .where(and(eq(local_event_store.tenant_id, sessao.tenantId), eq(local_event_store.rodeio_id, rodeio.id), eq(local_event_store.cancha_id, cancha.id)));
         const base = { tenant_id: sessao.tenantId, rodeio_id: rodeio.id, usuario_id: sessao.actorId, cancha_id: cancha.id, cursor_seq: Number(cursor?.seq ?? 0), gerado_em: new Date().toISOString() };
-        if (!atual.volta_ativa_id) return { status: 200, dados: estadoJuradoSchema.parse({ ...base, volta: null, fila: [] }) } as const;
+        if (!atual.volta_ativa_id) return { status: 200, dados: perfil === "JURADO" ? estadoJuradoSchema.parse({ ...base, volta: null, fila: [] })
+          : estadoNarradorSchema.parse({ ...base, volta: null, fila: [], cancha_nome: atual.nome, descanso_minimo: null, insight: null, ultimo_lancamento: null }) } as const;
         const [volta] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, atual.volta_ativa_id), eq(voltas_baterias.cancha_id, cancha.id), eq(voltas_baterias.tenant_id, sessao.tenantId), eq(voltas_baterias.status, "EM_ANDAMENTO")));
         if (!volta) throw new ErroApuracao("A volta ativa precisa de conferência.");
         const [modalidade] = await tx.select().from(modalidades).where(and(eq(modalidades.id, volta.modalidade_id), eq(modalidades.tenant_id, sessao.tenantId), eq(modalidades.rodeio_id, rodeio.id)));
@@ -54,15 +56,17 @@ function registrarEstadoCancha(api: FastifyInstance, banco: Banco, perfil: "JURA
           .where(eq(ordem_chamada.volta_id, volta.id)).orderBy(asc(ordem_chamada.posicao));
         const [total] = await tx.select({ quantidade: sql<number>`count(*)` }).from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta.id));
         if (Number(total?.quantidade ?? 0) !== fila.length || fila.filter((item) => item.ordem.status === "NA_BRETE").length > 1) throw new ErroApuracao("A ordem da cancha precisa de conferência.");
-        const membros = await tx.select({ inscricao_id: inscricao_membros.inscricao_id, competidor_id: competidores.id, nome: competidores.nome, apelido: competidores.apelido_cancha, mascarar: competidores.mascarar_nome_publico, ordem: inscricao_membros.ordem_na_equipe }).from(ordem_chamada)
+        const membros = await tx.select({ inscricao_id: inscricao_membros.inscricao_id, competidor_id: competidores.id, nome: competidores.nome, apelido: competidores.apelido_cancha, mascarar: competidores.mascarar_nome_publico, ordem: inscricao_membros.ordem_na_equipe,
+          cavalo: inscricao_membros.nome_cavalo_opcional, chave_cavalo_compartilhado: inscricao_membros.chave_cavalo_compartilhado, entidade_id: competidores.entidade_padrao_id }).from(ordem_chamada)
           .innerJoin(inscricao_membros, eq(inscricao_membros.inscricao_id, ordem_chamada.inscricao_id)).innerJoin(competidores, eq(competidores.id, inscricao_membros.competidor_id))
           .where(eq(ordem_chamada.volta_id, volta.id)).orderBy(asc(ordem_chamada.posicao), asc(inscricao_membros.ordem_na_equipe));
-        const registros = await tx.select({ inscricao_id: julgamentos.inscricao_id, competidor_id: julgamentos.competidor_id, numero_tentativa: julgamentos.numero_tentativa,
+        const registros = await tx.select({ id: julgamentos.id, criado_em: julgamentos.created_at, substituido_por: julgamentos.superseded_by, inscricao_id: julgamentos.inscricao_id, competidor_id: julgamentos.competidor_id, numero_tentativa: julgamentos.numero_tentativa,
           resultado_binario: julgamentos.resultado_binario, is_superseded: julgamentos.is_superseded, conflito: julgamentos.conflict_review_required }).from(julgamentos)
           .where(and(eq(julgamentos.volta_id, volta.id), eq(julgamentos.tenant_id, sessao.tenantId), eq(julgamentos.rodeio_id, rodeio.id), eq(julgamentos.cancha_id, cancha.id)))
           .orderBy(asc(julgamentos.numero_tentativa), asc(julgamentos.created_at), asc(julgamentos.id));
         const [totalJulgamentos] = await tx.select({ quantidade: sql<number>`count(*)` }).from(julgamentos).where(eq(julgamentos.volta_id, volta.id));
         if (Number(totalJulgamentos?.quantidade ?? 0) !== registros.length || registros.some((registro) => !fila.some(({ inscricao }) => inscricao.id === registro.inscricao_id))) throw new ErroApuracao("Há julgamento fora da fila ou do escopo da cancha.");
+        const avaliacoes = new Map<string, AvaliacaoVolta>();
         const itens = fila.map(({ ordem, inscricao }) => {
           const equipe = membros.filter((m) => m.inscricao_id === inscricao.id);
           if (equipe.length !== modalidade.tamanho_equipe || equipe.some((m, i) => m.ordem !== i + 1 || ![0, 1].includes(m.mascarar))) throw new ErroApuracao("A formação da fila precisa de conferência.");
@@ -75,7 +79,11 @@ function registrarEstadoCancha(api: FastifyInstance, banco: Banco, perfil: "JURA
           });
           if (ordem.status === "AGUARDANDO" && armadas.length) throw new ErroApuracao("Há armadas em uma equipe que ainda aguarda chamada.");
           let proximo: ReturnType<typeof resolveNextPointer>;
-          try { proximo = resolveNextPointer(engine.avaliarVolta(equipe.map((m) => m.competidor_id), armadas.map((a) => ({ ...a, is_superseded: 0 })), volta.numero_volta).membros); }
+          try {
+            const avaliacao = engine.avaliarVolta(equipe.map((m) => m.competidor_id), armadas.map((a) => ({ ...a, is_superseded: 0 })), volta.numero_volta);
+            avaliacoes.set(inscricao.id, avaliacao);
+            proximo = resolveNextPointer(avaliacao.membros);
+          }
           catch { throw new ErroApuracao("A sequência de julgamentos precisa de conferência."); }
           if (ordem.status === "NA_BRETE" && (proximo.status !== "NA_BRETE" || ordem.competidor_atual_id !== proximo.competidor_atual_id || ordem.ordem_membro_atual !== proximo.ordem_membro_atual)) throw new ErroApuracao("O ponteiro da brete precisa de conferência.");
           if (ordem.status === "CONCLUIDO" && proximo.status !== "CONCLUIDO") throw new ErroApuracao("A conclusão da equipe precisa de conferência.");
@@ -84,9 +92,39 @@ function registrarEstadoCancha(api: FastifyInstance, banco: Banco, perfil: "JURA
             ponteiro: proximo.status === "NA_BRETE" && ["NA_BRETE", "AGUARDANDO"].includes(ordem.status) ? { competidor_id: proximo.competidor_atual_id, ordem_membro: proximo.ordem_membro_atual, numero_tentativa: proximo.numero_tentativa } : null,
             conflitos_pendentes: historico.filter((j) => j.conflito === 1).length };
         });
-        const dados = estadoJuradoSchema.parse({ ...base, volta: { id: volta.id, numero: volta.numero_volta, fase: volta.fase, forca: volta.forca,
-          modalidade_id: modalidade.id, modalidade_nome: modalidade.nome, tipo_motor: modalidade.tipo_motor, regras }, fila: itens });
-        return { status: 200, dados } as const;
+        const dados = { ...base, volta: { id: volta.id, numero: volta.numero_volta, fase: volta.fase, forca: volta.forca,
+          modalidade_id: modalidade.id, modalidade_nome: modalidade.nome, tipo_motor: modalidade.tipo_motor, regras }, fila: itens };
+        if (perfil === "JURADO") return { status: 200, dados: estadoJuradoSchema.parse(dados) } as const;
+
+        const idsEntidades = [...new Set([...fila.map(({ inscricao }) => inscricao.entidade_representada_id), ...membros.map((m) => m.entidade_id)].filter((id) => id !== null))];
+        const entidades = new Map((idsEntidades.length ? await tx.select().from(entidades_tradicionalistas).where(inArray(entidades_tradicionalistas.id, idsEntidades)) : [])
+          .map((e) => [e.id, { nome: e.nome, cidade_uf: `${e.cidade}/${e.uf}`, regiao: e.regiao_tradicionalista }]));
+        const pulos = await tx.select({ ordem_id: audit_logs.registro_id, motivo: audit_logs.motivo, pulado_em: audit_logs.created_at }).from(audit_logs)
+          .innerJoin(ordem_chamada, and(eq(ordem_chamada.id, audit_logs.registro_id), eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "PULADO")))
+          .where(and(eq(audit_logs.tenant_id, sessao.tenantId), eq(audit_logs.rodeio_id, rodeio.id), eq(audit_logs.entidade_alvo, "ordem_chamada"), eq(audit_logs.acao, "PULAR_INSCRICAO"))).orderBy(desc(audit_logs.created_at));
+        const entradaDescanso = (inscricaoId: string) => ({ id: inscricaoId, membros: membros.filter((m) => m.inscricao_id === inscricaoId) });
+        const chamadas = fila.filter(({ ordem }) => ordem.chamado_em !== null && ["CONCLUIDO", "NA_BRETE"].includes(ordem.status))
+          .sort((x, y) => (x.ordem.chamado_em ?? "").localeCompare(y.ordem.chamado_em ?? "")).map(({ inscricao }) => entradaDescanso(inscricao.id));
+        const descansos = new Map(verificarDescanso(chamadas, fila.filter(({ ordem }) => ordem.status === "AGUARDANDO").map(({ inscricao }) => entradaDescanso(inscricao.id)), modalidade.intervalo_minimo_descanso)
+          .map(({ id, ...descanso }) => [id, descanso]));
+        const naBrete = fila.find(({ ordem }) => ordem.status === "NA_BRETE");
+        const avaliacaoBrete = naBrete && avaliacoes.get(naBrete.inscricao.id);
+        const ultimo = registros.reduce<typeof registros[number] | undefined>((maior, j) => !maior || j.criado_em > maior.criado_em || (j.criado_em === maior.criado_em && j.id > maior.id) ? j : maior, undefined);
+        const itemUltimo = ultimo && itens.find((item) => item.inscricao_id === ultimo.inscricao_id);
+        return { status: 200, dados: estadoNarradorSchema.parse({ ...dados, cancha_nome: atual.nome, descanso_minimo: modalidade.intervalo_minimo_descanso,
+          insight: avaliacaoBrete ? buildNarratorInsight(avaliacaoBrete) : null,
+          fila: fila.map(({ ordem, inscricao }, i) => {
+            const item = itens[i];
+            const pulo = pulos.find((registro) => registro.ordem_id === ordem.id);
+            return { ...item, nome_equipe: inscricao.nome_equipe, entidade: inscricao.entidade_representada_id ? entidades.get(inscricao.entidade_representada_id) ?? null : null,
+              membros: item?.membros.map((membro) => {
+                const cadastro = membros.find((m) => m.inscricao_id === inscricao.id && m.competidor_id === membro.competidor_id);
+                return { ...membro, cavalo: cadastro?.cavalo ?? null, entidade: cadastro?.entidade_id ? entidades.get(cadastro.entidade_id) ?? null : null };
+              }), descanso: descansos.get(inscricao.id) ?? null, pulo: pulo ? { motivo: pulo.motivo, pulado_em: pulo.pulado_em } : null };
+          }),
+          ultimo_lancamento: ultimo ? { julgamento_id: ultimo.id, inscricao_id: ultimo.inscricao_id, codigo: itemUltimo?.codigo, competidor_nome: itemUltimo?.membros.find((m) => m.competidor_id === ultimo.competidor_id)?.nome,
+            numero_tentativa: ultimo.numero_tentativa, resultado_binario: ultimo.resultado_binario, registrado_em: ultimo.criado_em,
+            situacao: ultimo.conflito === 1 ? "CONFLITO" : ultimo.is_superseded === 0 ? "ATIVO" : ultimo.substituido_por ? "SUBSTITUIDO" : "DESFEITO", positivas_equipe: avaliacoes.get(ultimo.inscricao_id)?.positivas } : null }) } as const;
       }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       return reply.header("cache-control", "no-store").send(resultado.dados);

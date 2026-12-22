@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -17,12 +17,13 @@ import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
 import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
 import { aplicarRevisao, revisaoEventoSchema } from "../cancha/revisar.js";
 import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar.js";
+import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
 const loteSchema = z.array(eventoSchema).min(1).max(100);
-const chamadaSchema = z.strictObject({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, ordem_id: uuidV7Schema, chamado_em: z.iso.datetime() });
+const papeisFila: readonly string[] = PAPEIS_FILA;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -117,18 +118,28 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (p.media_exibir_em && (p.media_exibir_em < p.created_at || Date.parse(p.media_exibir_em) - Date.parse(p.created_at) > 2147483647)) throw new ErroSync(422, "Prazo de mídia inválido no julgamento.");
             await aplicarJulgamento(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, juiz_id: evento.actor_user_id });
           } else if (evento.event_type === "BRETE_PONTEIRO_ATUALIZADO") {
-            const resultado = chamadaSchema.safeParse(evento.payload);
+            const resultado = chamadaEventoSchema.safeParse(evento.payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de chamada inválido.");
             const p = resultado.data;
-            if (!["NARRADOR", "JUIZ", "DIRETOR_CAMPEIRO"].includes(ator.role) || p.chamado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da chamada inválido.");
-            const [cancha] = await tx.select().from(canchas).where(and(eq(canchas.id, evento.cancha_id), eq(canchas.tenant_id, evento.tenant_id), eq(canchas.rodeio_id, evento.rodeio_id), eq(canchas.ativa, 1)));
-            const [volta] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, p.volta_id), eq(voltas_baterias.cancha_id, evento.cancha_id), eq(voltas_baterias.tenant_id, evento.tenant_id), eq(voltas_baterias.status, "EM_ANDAMENTO")));
-            if (!cancha || cancha.volta_ativa_id !== p.volta_id || !volta) throw new ErroSync(409, "Volta não está ativa na cancha.");
-            const [brete] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "NA_BRETE")));
-            const [proxima] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "AGUARDANDO"))).orderBy(asc(ordem_chamada.posicao)).limit(1);
-            if (brete || !proxima || proxima.id !== p.ordem_id || proxima.inscricao_id !== p.inscricao_id || !proxima.competidor_atual_id) throw new ErroSync(409, "Chamada diverge da fila espelhada.");
-            await tx.update(ordem_chamada).set({ status: "NA_BRETE", chamado_em: p.chamado_em }).where(and(eq(ordem_chamada.id, proxima.id), eq(ordem_chamada.status, "AGUARDANDO")));
-            await tx.update(inscricoes).set({ check_in_cancha_em: p.chamado_em }).where(and(eq(inscricoes.id, p.inscricao_id), eq(inscricoes.tenant_id, evento.tenant_id), eq(inscricoes.rodeio_id, evento.rodeio_id), isNull(inscricoes.check_in_cancha_em)));
+            if (!papeisFila.includes(ator.role) || p.chamado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da chamada inválido.");
+            const chamada = await aplicarChamada(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, chamado_em: p.chamado_em, esperada: { volta_id: p.volta_id, inscricao_id: p.inscricao_id } });
+            if (!isDeepStrictEqual(chamada, p)) throw new ErroSync(409, "Chamada diverge da fila espelhada.");
+          } else if (evento.event_type === "INSCRICAO_PULADA_FILA") {
+            const resultado = puloEventoSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de equipe pulada inválido.");
+            const p = resultado.data;
+            if (!papeisFila.includes(ator.role) || p.pulado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário do pulo inválido.");
+            const pulo = await aplicarPulo(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id,
+              volta_id: p.volta_id, inscricao_id: p.inscricao_id, audit_id: p.audit_id, motivo: p.motivo, pulado_em: p.pulado_em });
+            if (!isDeepStrictEqual(pulo, p)) throw new ErroSync(409, "A equipe pulada diverge da fila espelhada.");
+          } else if (evento.event_type === "INSCRICAO_RECHAMADA_FILA") {
+            const resultado = rechamadaEventoSchema.safeParse(evento.payload);
+            if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de rechamada inválido.");
+            const p = resultado.data;
+            if (!papeisFila.includes(ator.role) || p.rechamada_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da rechamada inválido.");
+            const rechamada = await aplicarRechamada(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id,
+              volta_id: p.volta_id, inscricao_id: p.inscricao_id, audit_id: p.audit_id, motivo: p.motivo, rechamada_em: p.rechamada_em });
+            if (!isDeepStrictEqual(rechamada, p)) throw new ErroSync(409, "A rechamada diverge da fila espelhada.");
           } else if (evento.event_type === "ORDEM_VOLTA_GERADA") {
             const resultado = ordemSchema.safeParse(evento.payload);
             if (!resultado.success) throw new ErroSync(422, "Evento de ordem inválido.");

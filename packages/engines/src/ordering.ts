@@ -124,3 +124,20 @@ export function insertIntoLiveQueue<T extends EntradaOrdem>(
   }
   return null;
 }
+
+/** Confere o descanso na sequência real de chamadas, que muda quando uma equipe é pulada ou rechamada. */
+export function verificarDescanso(
+  chamadas: readonly EntradaOrdem[], proximas: readonly EntradaOrdem[], minRestGap: number,
+): { id: string; equipes_de_intervalo: number | null; insuficiente: boolean }[] {
+  validarDescanso(minRestGap);
+  const ultimo = new Map<string, number>();
+  const registrar = (entrada: EntradaOrdem, indice: number) => { for (const chave of chavesDescanso(entrada)) ultimo.set(chave, indice); };
+  for (const [indice, entrada] of chamadas.entries()) registrar(entrada, indice);
+  return proximas.map((entrada, i) => {
+    const indice = chamadas.length + i;
+    const anterior = Math.max(...[...chavesDescanso(entrada)].map((chave) => ultimo.get(chave) ?? -1));
+    registrar(entrada, indice);
+    const intervalo = anterior < 0 ? null : indice - anterior - 1;
+    return { id: entrada.id, equipes_de_intervalo: intervalo, insuficiente: intervalo !== null && intervalo < minRestGap };
+  });
+}

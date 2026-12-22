@@ -6,6 +6,7 @@ import { z } from "zod";
 import { configMidiaSchema, julgamentoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { canchas, local_event_store, mutation_receipts, openDatabase, rodeios } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { emitirInterno } from "../realtime/salas.js";
 import { aplicarJulgamento, ErroApuracao } from "./apurar.js";
 import { aplicarDesfazer } from "./desfazer.js";
@@ -31,7 +32,7 @@ export function registrarDesfazerOffline(api: FastifyInstance, banco: Banco): vo
     const hashJulgamento = createHash("sha256").update(JSON.stringify(["julgar", cancha.id, sessao.actorId, julgamento])).digest("hex");
     const hashCancelamento = createHash("sha256").update(JSON.stringify(["desfazer-offline", cancha.id, sessao.actorId, corpo.data])).digest("hex");
     try {
-      const resultado = await banco.transaction(async tx => {
+      const resultado = await repetirTransacao(() => banco.transaction(async tx => {
         const [original] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, julgamento.client_mutation_id));
         const [cancelado] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, cancelamento.client_mutation_id));
         if (original || cancelado) {
@@ -54,12 +55,13 @@ export function registrarDesfazerOffline(api: FastifyInstance, banco: Banco): vo
         const dados = respostaSchema.parse({ ...decisao, proxima_inscricao_id: null, desfeito: !decisao.conflito });
         await tx.insert(mutation_receipts).values({ client_mutation_id: cancelamento.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hashCancelamento, result_json: JSON.stringify(dados), created_at: agora });
         return { status: 201, dados, replay: false } as const;
-      });
+      }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       if (!resultado.replay && resultado.dados.conflito) await emitirInterno(api, banco, cancha.id, "cancha:conflito_julgamento", { ...resultado.dados, volta_id: julgamento.volta_id, inscricao_id: julgamento.inscricao_id, competidor_id: julgamento.competidor_id, numero_tentativa: julgamento.numero_tentativa, resultado_binario: julgamento.resultado_binario });
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof BancoOcupado) return reply.header("retry-after", "1").code(503).send({ erro: "Banco ocupado; tente novamente." });
       throw erro;
     }
   });

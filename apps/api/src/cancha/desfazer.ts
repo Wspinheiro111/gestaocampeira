@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
@@ -9,7 +9,10 @@ import type { Armada } from "@gestao-campeira/engines";
 import { audit_logs, canchas, inscricao_membros, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
+import { filaAvancouDesde } from "./fila.js";
 import type { Placar } from "../realtime/placar.js";
+import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import { avisarBrete } from "../realtime/brete.js";
 import { emitirInterno } from "../realtime/salas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -57,8 +60,7 @@ export async function aplicarDesfazer(tx: Transacao, entrada: Desfazer): Promise
     if (fila.status !== "NA_BRETE" || fila.competidor_atual_id !== depois.competidor_atual_id || fila.ordem_membro_atual !== depois.ordem_membro_atual) throw new ErroApuracao("A brete foi alterada após este julgamento.");
   } else {
     if (fila.status !== "CONCLUIDO" || fila.concluido_em !== alvo.created_at) throw new ErroApuracao("A fila foi alterada após este julgamento.");
-    const posteriores = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), gt(ordem_chamada.posicao, fila.posicao)));
-    if (posteriores.some((item) => item.status === "CONCLUIDO" || item.status === "PULADO")) throw new ErroApuracao("A fila avançou após este julgamento.");
+    if (await filaAvancouDesde(tx, volta.id, fila.id, alvo.created_at)) throw new ErroApuracao("A fila avançou após este julgamento.");
     const [naBrete] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "NA_BRETE")));
     if (naBrete) {
       if (naBrete.chamado_em !== alvo.created_at) throw new ErroApuracao("Outra inscrição já foi chamada.");
@@ -84,7 +86,7 @@ export function registrarDesfazer(api: FastifyInstance, banco: Banco, placar: Pl
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const hash = createHash("sha256").update(JSON.stringify(["desfazer-julgamento", cancha.id, params.data.id, sessao.actorId, corpo.data])).digest("hex");
     try {
-      const resultado = await banco.transaction(async (tx) => {
+      const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, corpo.data.client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
@@ -97,15 +99,17 @@ export function registrarDesfazer(api: FastifyInstance, banco: Banco, placar: Pl
         if (!registro) throw new Error("Evento de correção não registrado.");
         await tx.insert(mutation_receipts).values({ client_mutation_id: corpo.data.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.desfeito_em });
         return { status: 200, dados, replay: false, seq: registro.seq } as const;
-      });
+      }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       if (!resultado.replay) {
         placar.desfazer(cancha.id, resultado.dados.julgamento_id, resultado.seq);
         await emitirInterno(api, banco, cancha.id, "cancha:julgamento_desfeito", resultado.dados);
+        await avisarBrete(api, banco, cancha.id);
       }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof BancoOcupado) return reply.header("retry-after", "1").code(503).send({ erro: "Banco ocupado; tente novamente." });
       throw erro;
     }
   });

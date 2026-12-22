@@ -138,7 +138,7 @@ export function registrarResgate(api: FastifyInstance, banco: Banco, portalUrl: 
           await tx.update(ordem_chamada).set({ posicao: item.posicao + 1 }).where(eq(ordem_chamada.id, item.id));
         }
         await tx.insert(ordem_chamada).values({ id: v7(), volta_id: volta.id, inscricao_id: inscricaoId,
-          posicao, status: "AGUARDANDO", inserido_porteira_aberta: 1 });
+          posicao, status: "AGUARDANDO", competidor_atual_id: competidoresParaInscricao[0]?.competidor_id ?? null, inserido_porteira_aberta: 1 });
       }
       const transacaoId = v7();
       await tx.insert(transacoes_financeiras).values({

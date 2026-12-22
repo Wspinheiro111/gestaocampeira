@@ -8,7 +8,7 @@ import { audit_logs, competidores, inscricao_membros, inscricoes, julgamentos, m
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { estadoJuradoSchema } from "@gestao-campeira/contracts";
+import { estadoJuradoSchema, estadoNarradorSchema } from "@gestao-campeira/contracts";
 import { criarApi } from "../src/app.js";
 
 it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas armadas", async () => {
@@ -82,7 +82,7 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       expect(JSON.stringify(retratoInicial)).not.toMatch(/cpf|telefone|nascimento|responsavel/i);
       const retratoNarrador = await estadoNarrador(narradorToken);
       expect(retratoNarrador.statusCode, retratoNarrador.body).toBe(200);
-      const estadoDoNarrador = estadoJuradoSchema.parse(retratoNarrador.json());
+      const estadoDoNarrador = estadoNarradorSchema.parse(retratoNarrador.json());
       expect(estadoDoNarrador.usuario_id).toBe(narradorId);
       expect(estadoDoNarrador.fila[0]?.membros[0]?.nome).toBe("Ana T. S.");
       expect(JSON.stringify(retratoNarrador.json())).not.toMatch(/cpf|telefone|nascimento|responsavel/i);

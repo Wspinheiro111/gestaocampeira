@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { asc, eq } from "drizzle-orm";
+import { breteAtualizadaSchema } from "@gestao-campeira/contracts";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { audit_logs, canchas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricoes, julgamentos, local_event_store, mutation_receipts, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
@@ -177,7 +178,7 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     expect(await socket.timeout(2000).emitWithAck("cancha:entrar", canchaId)).toEqual({ ok: true });
     const eventoNaSala = new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Chamada não chegou à sala da cancha.")), 2000);
-      socket?.once("brete:atualizado", (evento: unknown) => { clearTimeout(timer); resolve(evento); });
+      socket?.once("cancha:brete_atualizada", (evento: unknown) => { clearTimeout(timer); resolve(evento); });
     });
     const chamadas = await Promise.all([chamar(pedidoChamada), chamar(pedidoConcorrente)]);
     expect(chamadas.map((resposta) => resposta.status).sort()).toEqual([200, 409]);
@@ -186,7 +187,8 @@ it("transfere o snapshot real para o Hub, sem duplicar nem apagar uma operação
     if (chamadas[1] === chamada) pedidoChamada = pedidoConcorrente;
     expect(chamada.status).toBe(200);
     const dadosChamada = z.object({ volta_id: z.string(), inscricao_id: z.string(), ordem_id: z.string(), chamado_em: z.string() }).parse(await chamada.json());
-    expect(await eventoNaSala).toEqual(dadosChamada);
+    // O aviso da sala leva só o que o placar mostra: equipe, código e nomes.
+    expect(breteAtualizadaSchema.parse(await eventoNaSala)).toMatchObject({ volta_id: dadosChamada.volta_id, inscricao: { id: dadosChamada.inscricao_id } });
     expect(dadosChamada.volta_id).toBe(dadosOrdem.volta_id);
     expect(await (await chamar(pedidoChamada)).json()).toEqual(dadosChamada);
     expect((await chamar({ ...pedidoChamada, device_id: "outro" })).status).toBe(409);

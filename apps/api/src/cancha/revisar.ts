@@ -10,6 +10,7 @@ import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
 import { recalcularRevisao } from "./recalcular-revisao.js";
 import type { Placar } from "../realtime/placar.js";
+import { avisarBrete } from "../realtime/brete.js";
 import { emitirInterno } from "../realtime/salas.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 
@@ -80,6 +81,7 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
       if (!resultado.replay) {
         placar.revisar(cancha.id, resultado.detalhes.anterior_id, { seq: resultado.seq, julgamento_id: resultado.dados.julgamento_id, volta_id: resultado.detalhes.volta_id, inscricao_id: resultado.detalhes.inscricao_id, resultado_binario: entrada.resultado_binario });
         await emitirInterno(api, banco, cancha.id, "cancha:julgamento_revisado", { ...resultado.dados, revisado: true });
+        await avisarBrete(api, banco, cancha.id);
       }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {

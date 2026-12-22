@@ -1,9 +1,10 @@
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { resultadoBinarioSchema, tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
 import { resolveNextPointer, TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
 import type { Armada } from "@gestao-campeira/engines";
 import { inscricao_membros, inscricoes, julgamentos, openDatabase, ordem_chamada } from "@gestao-campeira/db";
 import { ErroApuracao } from "./apurar.js";
+import { filaAvancouDesde } from "./fila.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -36,8 +37,7 @@ export async function recalcularRevisao(tx: Transacao, entrada: Entrada): Promis
     if (fila.status !== "NA_BRETE" || fila.competidor_atual_id !== antes.competidor_atual_id || fila.ordem_membro_atual !== antes.ordem_membro_atual) throw new ErroApuracao("A brete foi alterada após o julgamento.");
   } else {
     if (fila.status !== "CONCLUIDO" || !fila.concluido_em) throw new ErroApuracao("A fila foi alterada após o julgamento.");
-    const posteriores = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, ativo.volta_id), gt(ordem_chamada.posicao, fila.posicao)));
-    if (posteriores.some((item) => item.status === "CONCLUIDO" || item.status === "PULADO")) throw new ErroApuracao("A fila avançou após o julgamento.");
+    if (await filaAvancouDesde(tx, ativo.volta_id, fila.id, fila.concluido_em)) throw new ErroApuracao("A fila avançou após o julgamento.");
     const [brete] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, ativo.volta_id), eq(ordem_chamada.status, "NA_BRETE")));
     if (brete) {
       if (brete.chamado_em !== fila.concluido_em) throw new ErroApuracao("Outra inscrição já foi chamada.");

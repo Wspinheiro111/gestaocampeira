@@ -51,6 +51,8 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   const transferencia = await hub.inject({ method: "POST", url: `/api/v1/sync/bootstrap/${RODEIO}`, headers: { authorization: `Bearer ${syncToken}` }, payload: { client_mutation_id: v7() } });
   expect(transferencia.statusCode, transferencia.body).toBe(200);
 
+  /** Outro processo do Hub no mesmo banco, como depois de reiniciar o notebook. Sem nuvem configurada, a menos que o teste informe. */
+  const reabrirHub = (extra: Partial<Parameters<typeof criarApi>[0]> = {}) => criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", ...extra });
   const get = (caminho: string, papel: Papel) => hub.inject({ method: "GET", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${tokens[papel]}` } });
   const post = (caminho: string, papel: Papel, payload: object) => hub.inject({ method: "POST", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${tokens[papel]}` }, payload });
   async function abrirCaixa(): Promise<string> {
@@ -100,7 +102,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     return eventos.map(({ event_type }) => event_type);
   }
   /** Busca na nuvem o que nasceu lá depois do início: pré-filas e pagamentos online. */
-  const receber = () => receberEntradas(local.db, { cloudApiUrl, token: syncToken, hubDeviceId, sinal: new AbortController().signal });
+  const receber = async () => (await receberEntradas(local.db, { cloudApiUrl, token: syncToken, hubDeviceId, sinal: new AbortController().signal })).entradas;
   const lerEntradas = (desde: number, credencial = syncToken, device = hubDeviceId, rodeio = RODEIO) => cloud.inject({ method: "GET", url: `/api/v1/sync/entradas/${rodeio}?desde=${desde}`, headers: { authorization: `Bearer ${credencial}`, "x-hub-device-id": device } });
   const retrato = async ({ db }: Banco) => ({
     inscricoes: await db.select().from(inscricoes).orderBy(asc(inscricoes.id)), integrantes: await db.select().from(inscricao_membros).orderBy(asc(inscricao_membros.id)),
@@ -108,7 +110,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     prefila: await db.select().from(pre_inscricoes_fila).orderBy(asc(pre_inscricoes_fila.id)), auditoria: await db.select().from(audit_logs).orderBy(asc(audit_logs.id)),
   });
   return {
-    cloud, hub, nuvem, local, tokens, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
+    cloud, hub, nuvem, local, tokens, reabrirHub, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
     async encerrar() { local.client.close(); nuvem.client.close(); await hub.close(); await cloud.close(); await copia.apagar(); },
   };
 }

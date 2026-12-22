@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ErroEntradas, receberEntradas } from "@gestao-campeira/api/entradas";
+import { ErroEntradas, receberEntradas, recusaDefinitiva } from "@gestao-campeira/api/entradas";
+import type { ContatoNuvem } from "@gestao-campeira/api";
 import { canchaEventEnvelopeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { local_event_store, openDatabase } from "@gestao-campeira/db";
 
@@ -20,7 +21,11 @@ const configuracaoSchema = z.object({
 });
 export type ConfiguracaoSync = z.input<typeof configuracaoSchema>;
 
-export async function criarWorkerSync(entrada: ConfiguracaoSync) {
+/** Falha que repetir não resolve: a nuvem não aceitou, ou o próprio evento não pode ser enviado. */
+class EnvioRecusado extends Error {}
+
+/** `aoConcluirCiclo` recebe o resultado de cada ciclo que de fato falou com a nuvem, ou tentou. */
+export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo?: (contato: ContatoNuvem) => Promise<void>) {
   const config = configuracaoSchema.parse(entrada);
   const { db, client } = await openDatabase({ url: config.databaseUrl });
   const encerramento = new AbortController();
@@ -28,8 +33,11 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
   let emAndamento: Promise<number> | undefined;
   let iniciado = false;
   let falhaDeLeitura: string | undefined;
+  let envio: ContatoNuvem["modo"] | undefined;
+  let leitura: ContatoNuvem["modo"] | undefined;
 
   async function processar(): Promise<number> {
+    envio = undefined;
     const candidatos = await db.select().from(local_event_store)
       .where(inArray(local_event_store.sync_status, ["PENDING", "FAILED"]))
       .orderBy(asc(local_event_store.seq)).limit(20);
@@ -49,13 +57,13 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
         } catch (erro) {
           if (eventos.length) break;
           pendentes.push(item);
-          throw erro;
+          throw new EnvioRecusado("O evento gravado no Hub é inválido.", { cause: erro });
         }
         const bytes = Buffer.byteLength(JSON.stringify(evento), "utf8") + (eventos.length ? 1 : 0);
         if (tamanho + bytes > 120 * 1024) {
           if (eventos.length) break;
           pendentes.push(item);
-          throw new Error("O evento excede o tamanho aceito pela nuvem.");
+          throw new EnvioRecusado("O evento excede o tamanho aceito pela nuvem.");
         }
         tamanho += bytes;
         eventos.push(evento);
@@ -67,11 +75,14 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
         body: JSON.stringify(eventos), redirect: "error",
         signal: AbortSignal.any([encerramento.signal, AbortSignal.timeout(10_000)]),
       });
-      if (!resposta.ok) throw new Error(`Nuvem recusou o lote (HTTP ${resposta.status}).`);
+      if (!resposta.ok) {
+        const recusa = `Nuvem recusou o lote (HTTP ${resposta.status}).`;
+        throw recusaDefinitiva(resposta.status) ? new EnvioRecusado(recusa) : new Error(recusa);
+      }
       const dados = retornoSchema.parse(await resposta.json());
       if (dados.recebidos.length !== pendentes.length || dados.recebidos.some((ack, indice) =>
         ack.seq !== pendentes[indice]?.seq || ack.client_mutation_id !== pendentes[indice]?.client_mutation_id)) {
-        throw new Error("A confirmação da nuvem não corresponde ao lote enviado.");
+        throw new EnvioRecusado("A confirmação da nuvem não corresponde ao lote enviado.");
       }
       const agora = new Date().toISOString();
       await db.transaction(async (tx) => {
@@ -81,11 +92,12 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
           }).where(andamento(evento.seq));
         }
       });
+      envio = "ONLINE";
       return pendentes.length;
     } catch (erro) {
       if (encerramento.signal.aborted) return 0;
-      const motivo = erro instanceof Error && (/^Nuvem recusou o lote \(HTTP \d+\)\.$/.test(erro.message)
-        || erro.message === "O evento excede o tamanho aceito pela nuvem.")
+      envio = erro instanceof EnvioRecusado ? "RECUSADO" : "OFFLINE";
+      const motivo = erro instanceof EnvioRecusado || (erro instanceof Error && /^Nuvem recusou o lote \(HTTP \d+\)\.$/.test(erro.message))
         ? erro.message : "Falha de conexão ou confirmação da nuvem.";
       await db.transaction(async (tx) => {
         for (const evento of pendentes) {
@@ -100,15 +112,25 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
 
   /** Pré-filas e pagamentos que nasceram na nuvem. Uma falha aqui nunca segura o envio dos eventos, e o log só repete quando o motivo muda. */
   async function receber(): Promise<void> {
+    leitura = undefined;
     try {
-      await receberEntradas(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal });
+      const { leituras } = await receberEntradas(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal });
+      if (leituras) leitura = "ONLINE";
       falhaDeLeitura = undefined;
     } catch (erro) {
       if (encerramento.signal.aborted) return;
       const motivo = erro instanceof ErroEntradas ? erro.message : "Falha de conexão ou resposta inválida da nuvem.";
       if (motivo !== falhaDeLeitura) console.error(`Leitura de pré-filas e pagamentos online interrompida: ${motivo}`);
       falhaDeLeitura = motivo;
+      leitura = erro instanceof ErroEntradas && erro.definitivo ? "RECUSADO" : "OFFLINE";
     }
+  }
+
+  /** Vale a pior das duas direções. Um ciclo que não falou com a nuvem não prova nada e não avisa. */
+  async function avisar(): Promise<void> {
+    if (encerramento.signal.aborted) return;
+    const resultados = [envio, leitura], modo = (["RECUSADO", "OFFLINE", "ONLINE"] as const).find((pior) => resultados.includes(pior));
+    if (modo) await aoConcluirCiclo?.({ modo, em: new Date().toISOString() });
   }
 
   function andamento(seq: number) {
@@ -117,7 +139,7 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
 
   function executarUmaVez(): Promise<number> {
     if (encerramento.signal.aborted) throw new Error("O sincronizador está encerrado.");
-    if (!emAndamento) emAndamento = processar().finally(receber).finally(() => { emAndamento = undefined; });
+    if (!emAndamento) emAndamento = processar().finally(receber).finally(avisar).finally(() => { emAndamento = undefined; });
     return emAndamento;
   }
 

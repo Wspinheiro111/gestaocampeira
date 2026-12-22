@@ -28,7 +28,7 @@ const hub = await criarHub({
 });
 const sync = process.env.CLOUD_API_URL && process.env.HUB_SYNC_TOKEN && process.env.HUB_DEVICE_ID
   ? await criarWorkerSync({ databaseUrl, cloudApiUrl: process.env.CLOUD_API_URL, token: process.env.HUB_SYNC_TOKEN,
-    hubDeviceId: process.env.HUB_DEVICE_ID, intervaloMs: z.coerce.number().int().parse(process.env.SYNC_PUSH_INTERVAL_MS ?? "2500") })
+    hubDeviceId: process.env.HUB_DEVICE_ID, intervaloMs: z.coerce.number().int().parse(process.env.SYNC_PUSH_INTERVAL_MS ?? "2500") }, async (contato) => { await hub.sincronizacao?.registrar(contato); })
   : undefined;
 try {
   // Caddy é o ponto de entrada HTTPS da rede do parque.

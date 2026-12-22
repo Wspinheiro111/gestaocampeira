@@ -11,6 +11,7 @@ import { entradas_hub_cursores, hub_sync_receipts, inscricoes, local_event_store
 import { v7 } from "uuid";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import type { ContatoNuvem } from "@gestao-campeira/api";
 import { criarWorkerSync } from "../src/sync/worker.js";
 
 it("retoma a fila persistente após queda real da conexão e espelha os dados na nuvem", async () => {
@@ -26,6 +27,8 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
   let hub: Awaited<ReturnType<typeof criarApi>> | undefined;
   let worker: Awaited<ReturnType<typeof criarWorkerSync>> | undefined;
   let intermediario: ReturnType<typeof createHttpServer> | undefined;
+  const contatos: string[] = [];
+  const anotar = async ({ modo }: ContatoNuvem) => { contatos.push(modo); };
   const registro = vi.spyOn(console, "error").mockImplementation(() => undefined);
   try {
     const cwd = fileURLToPath(new URL("../../../packages/db/", import.meta.url));
@@ -63,10 +66,17 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
     if (!endereco || typeof endereco === "string") throw new Error("Porta de teste indisponível.");
     const porta = endereco.port;
     await new Promise<void>((resolve, reject) => reserva.close((erro) => erro ? reject(erro) : resolve()));
-    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl: `http://127.0.0.1:${porta}`, token, hubDeviceId: deviceId });
+    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl: `http://127.0.0.1:${porta}`, token, hubDeviceId: deviceId }, anotar);
     expect(await worker.executarUmaVez()).toBe(0);
     await worker.parar();
     worker = undefined;
+    expect(contatos.splice(0)).toEqual(["OFFLINE"]);
+    // Credencial errada não é falta de internet: a nuvem respondeu e recusou.
+    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl, token: "credencial-que-a-nuvem-nao-reconhece-de-jeito-nenhum", hubDeviceId: deviceId }, anotar);
+    expect(await worker.executarUmaVez()).toBe(0);
+    await worker.parar();
+    worker = undefined;
+    expect(contatos.splice(0)).toEqual(["RECUSADO"]);
     const { client: local, db: bancoLocal } = await openDatabase({ url: hubDb });
     let lote: object[] = [];
     try {
@@ -111,16 +121,19 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
     const meio = intermediario.address();
     if (!meio || typeof meio === "string") throw new Error("Porta de teste indisponível.");
     registro.mockClear();
-    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl: `http://127.0.0.1:${meio.port}`, token, hubDeviceId: deviceId });
+    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl: `http://127.0.0.1:${meio.port}`, token, hubDeviceId: deviceId }, anotar);
     expect(await worker.executarUmaVez()).toBe(2);
     expect(await worker.executarUmaVez()).toBe(0);
     expect(leituras).toBeGreaterThanOrEqual(2);
+    // O envio deu certo, a leitura não: enquanto faltar uma das direções, não conta como sincronizado.
+    expect(contatos.splice(0)).toEqual(["OFFLINE", "OFFLINE"]);
     expect(registro.mock.calls).toEqual([["Leitura de pré-filas e pagamentos online interrompida: Falha de conexão ou resposta inválida da nuvem."]]);
     expect(await noHub()).toMatchObject({ cursor: 0, codigos: expect.not.arrayContaining([codigo_curto]) });
     await worker.parar();
 
-    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl, token, hubDeviceId: deviceId });
+    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl, token, hubDeviceId: deviceId }, anotar);
     expect(await worker.executarUmaVez()).toBe(0);
+    expect(contatos.splice(0)).toEqual(["ONLINE"]);
     const recebido = await noHub();
     expect(recebido.codigos).toContain(codigo_curto);
     expect(recebido.cursor).toBeGreaterThan(0);

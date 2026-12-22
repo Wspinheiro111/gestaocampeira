@@ -421,3 +421,10 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
     }
   });
 }
+
+/**
+ * Evento `sistema:sync_status`, enviado só pelo Hub. ONLINE: o último ciclo terminou com a nuvem confirmando. OFFLINE: sem contato confirmado, o Hub tenta de novo sozinho.
+ * RECUSADO: a nuvem respondeu e não aceitou; repetir não resolve e alguém precisa olhar. LOCAL: Hub sem nuvem configurada.
+ */
+export const syncStatusSchema = z.strictObject({ modo: z.enum(["ONLINE", "OFFLINE", "RECUSADO", "LOCAL"]), pendingEventsCount: z.number().int().nonnegative(), lastSyncAt: utcTimestampSchema.nullable() });
+export type SyncStatus = z.infer<typeof syncStatusSchema>;

@@ -1,9 +1,10 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { Server } from "socket.io";
+import type { Socket } from "socket.io";
 import { z } from "zod";
 import { roleSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { canchas, openDatabase, tenants, usuarios } from "@gestao-campeira/db";
+import { canchas, openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 declare module "fastify" {
@@ -33,7 +34,7 @@ export async function emitirInterno(api: FastifyInstance, banco: Banco, canchaId
   } catch { api.log.error("Não foi possível entregar atualização interna da cancha."); }
 }
 
-export function criarSalas(api: FastifyInstance, banco: Banco, origem: string): Server {
+export function criarSalas(api: FastifyInstance, banco: Banco, origem: string, aoEntrarNoRodeio?: (socket: Socket, rodeioId: string) => Promise<void>): Server {
   const io = new Server(api.server, { cors: { origin: origem }, maxHttpBufferSize: 16_384 });
   api.decorate("salas", io);
   io.use(async (socket, next) => {
@@ -71,6 +72,22 @@ export function criarSalas(api: FastifyInstance, banco: Banco, origem: string): 
           await socket.join(`cancha:${cancha.id}:interno`);
         }
         confirmar?.({ ok: true });
+      } catch {
+        confirmar?.({ ok: false });
+      }
+    });
+    socket.on("rodeio:entrar", async (entrada: unknown, confirmar?: (resultado: { ok: boolean }) => void) => {
+      const id = uuidV7Schema.safeParse(entrada);
+      if (!id.success) { confirmar?.({ ok: false }); return; }
+      try {
+        const [rodeio] = await banco.select({ id: rodeios.id }).from(rodeios)
+          .innerJoin(usuarios, and(eq(usuarios.id, sessao.sub), eq(usuarios.tenant_id, rodeios.tenant_id), eq(usuarios.ativo, 1)))
+          .innerJoin(tenants, and(eq(tenants.id, rodeios.tenant_id), eq(tenants.ativo, 1)))
+          .where(and(eq(rodeios.id, id.data), eq(rodeios.tenant_id, sessao.tenant_id), sessao.rodeio_id ? eq(rodeios.id, sessao.rodeio_id) : undefined));
+        if (!rodeio) { confirmar?.({ ok: false }); return; }
+        await socket.join(`rodeio:${rodeio.id}`);
+        confirmar?.({ ok: true });
+        await aoEntrarNoRodeio?.(socket, rodeio.id);
       } catch {
         confirmar?.({ ok: false });
       }

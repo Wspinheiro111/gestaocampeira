@@ -8,6 +8,7 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { canchas, databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
+import { criarSincronizacao } from "./realtime/sincronizacao.js";
 import { criarPlacar } from "./realtime/placar.js";
 import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
 import { registrarEventos } from "./sync/eventos.js";
@@ -84,6 +85,7 @@ const configSchema = z.object({
   proxiesConfiaveis: z.array(z.string().trim().min(1)).default([]),
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
 });
+export type { ContatoNuvem } from "./realtime/sincronizacao.js";
 export type ConfiguracaoApi = z.input<typeof configSchema> & { enviarTesteImpressora?: EnviarTesteImpressora };
 
 export async function criarApi(entrada: ConfiguracaoApi) {
@@ -121,7 +123,10 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       request.log.error({ id: request.id }, "Falha ao processar requisição");
       return reply.code(500).send({ erro: "Falha ao processar a requisição." });
     });
-    const io = criarSalas(api, db, configuracao.webOrigin);
+    const nuvemConfigurada = Boolean(configuracao.cloudApiUrl && configuracao.hubSyncToken && configuracao.hubDeviceId);
+    const sincronizacao = configuracao.servico === "HUB" ? criarSincronizacao(api, db, nuvemConfigurada) : null;
+    api.decorate("sincronizacao", sincronizacao);
+    const io = criarSalas(api, db, configuracao.webOrigin, sincronizacao ? async (socket, rodeioId) => { socket.emit("sistema:sync_status", await sincronizacao.ler(rodeioId)); } : undefined);
     const placar = criarPlacar(api, db);
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
     registrarAutenticacao(api, db);

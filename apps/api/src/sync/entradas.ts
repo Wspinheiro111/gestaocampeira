@@ -25,7 +25,12 @@ const entradaSchema = z.discriminatedUnion("tipo", [
 ]);
 const loteSchema = z.strictObject({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS) });
 type Lote = z.infer<typeof loteSchema>;
-export class ErroEntradas extends Error {}
+/** Definitivo quando repetir a leitura não resolve e alguém precisa olhar. */
+export class ErroEntradas extends Error {
+  constructor(mensagem: string, readonly definitivo = true) { super(mensagem); }
+}
+/** Recusa da nuvem que não passa sozinha. Excesso de pedidos, demora e falha interna passam. */
+export const recusaDefinitiva = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 /** Deve rodar na mesma transação que grava o registro, senão o Hub poderia nunca saber dele. */
 export async function anotarEntrada(tx: Transacao, anotacao: Anotacao): Promise<void> {
@@ -92,21 +97,22 @@ async function aplicarEntradas(tx: Transacao, escopo: { tenant_id: string; rodei
   if (!avancou.length) throw new ErroEntradas("Outra leitura já avançou o cursor deste rodeio.");
 }
 
-/** Lado do Hub: busca e aplica tudo o que falta de cada rodeio em andamento. Devolve quantas entradas foram aplicadas. */
-export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string; token: string; hubDeviceId: string; sinal: AbortSignal }): Promise<number> {
-  let recebidas = 0;
+/** Lado do Hub: busca e aplica tudo o que falta de cada rodeio em andamento. `leituras` diz quantas vezes a nuvem respondeu. */
+export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string; token: string; hubDeviceId: string; sinal: AbortSignal }): Promise<{ entradas: number; leituras: number }> {
+  let entradas = 0, leituras = 0;
   for (const { id: rodeio_id, tenant_id } of await banco.select({ id: rodeios.id, tenant_id: rodeios.tenant_id }).from(rodeios).where(eq(rodeios.status, "EM_ANDAMENTO"))) {
     for (let cheio = true; cheio && !nuvem.sinal.aborted;) {
       const [cursor] = await banco.select({ seq: entradas_hub_cursores.seq }).from(entradas_hub_cursores).where(eq(entradas_hub_cursores.rodeio_id, rodeio_id));
       const desde = cursor?.seq ?? 0;
       const resposta = await fetch(new URL(`/api/v1/sync/entradas/${rodeio_id}?desde=${desde}`, nuvem.cloudApiUrl), {
         headers: { authorization: `Bearer ${nuvem.token}`, "x-hub-device-id": nuvem.hubDeviceId }, redirect: "error", signal: AbortSignal.any([nuvem.sinal, AbortSignal.timeout(10_000)]) });
-      if (!resposta.ok) throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`);
+      if (!resposta.ok) throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
       const lote = loteSchema.parse(await resposta.json());
       if (lote.entradas.length) await repetirTransacao(() => banco.transaction((tx) => aplicarEntradas(tx, { tenant_id, rodeio_id }, lote, desde)));
-      recebidas += lote.entradas.length;
+      entradas += lote.entradas.length;
+      leituras++;
       cheio = lote.entradas.length === LOTE_ENTRADAS;
     }
   }
-  return recebidas;
+  return { entradas, leituras };
 }

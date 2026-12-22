@@ -86,6 +86,21 @@ it("registra e desfaz armada offline atomicamente, com replay idempotente e conf
       expect(filaReposta).toHaveLength(2);
       expect(filaReposta[0]).toMatchObject({ status: "NA_BRETE", competidor_atual_id: antesDaUltima.competidor_atual_id });
       expect(filaReposta[1]).toMatchObject({ status: "AGUARDANDO" });
+      const seguinteId = filaReposta[1]?.inscricao_id;
+      if (!seguinteId) throw new Error("Equipe seguinte ausente.");
+      const [semCheckin] = await banco.select().from(inscricoes).where(eq(inscricoes.id, seguinteId));
+      expect(semCheckin?.check_in_cancha_em).toBeNull();
+      const checkinAnterior = "2025-01-01T12:00:00.000Z";
+      await banco.update(inscricoes).set({ check_in_cancha_em: checkinAnterior }).where(eq(inscricoes.id, seguinteId));
+      const repetida = await post(url, juizToken, { julgamento: { ...julgamento, client_mutation_id: v7(), competidor_id: antesDaUltima.competidor_atual_id, occurred_at: momentoFinal.toISOString() }, cancelamento: { client_mutation_id: v7(), ocorrido_no_dispositivo_em: new Date(momentoFinal.getTime() + 1000).toISOString() } });
+      expect(repetida.statusCode, repetida.body).toBe(201);
+      const [checkinPreservado] = await banco.select().from(inscricoes).where(eq(inscricoes.id, seguinteId));
+      expect(checkinPreservado?.check_in_cancha_em).toBe(checkinAnterior);
+      await banco.update(inscricoes).set({ check_in_cancha_em: null }).where(eq(inscricoes.id, seguinteId));
+      const conclusao = await post(`canchas/${canchaId}/julgamentos`, juizToken, { ...julgamento, client_mutation_id: v7(), competidor_id: antesDaUltima.competidor_atual_id, occurred_at: new Date().toISOString() });
+      expect(conclusao.statusCode, conclusao.body).toBe(201);
+      const [checkinReal] = await banco.select().from(inscricoes).where(eq(inscricoes.id, seguinteId));
+      expect(checkinReal?.check_in_cancha_em).toBeTruthy();
     } finally { consulta.close(); }
   } finally { await api?.close(); await rm(pasta, { recursive: true, force: true }); }
-});
+}, 30_000);

@@ -1,12 +1,12 @@
 import "fake-indexeddb/auto";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { v7 } from "uuid";
 import { estadoJuradoSchema, tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
 import { BancoJurado, desfazerArmadaLocal, drenarFilaLocal, guardarRetrato, lerRetrato, listarFilaLocal, registrarArmadaLocal } from "../src/lib/offline-db";
 import type { EstadoJurado } from "../src/lib/offline-db";
 
 // As transações são exercitadas em IndexedDB de teste; o navegador real é verificado separadamente.
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request: async (nome: string, _opcoes: unknown, executar: (trava: { name: string }) => Promise<unknown>) => executar({ name: nome }) } } });
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request: async (nome: string, opcoes: unknown, executar?: (trava: { name: string }) => Promise<unknown>) => { const callback = typeof opcoes === "function" ? opcoes : executar; if (!callback) throw new Error("Callback ausente."); return callback({ name: nome }); } } } });
 const bancos: BancoJurado[] = [];
 afterEach(async () => { await Promise.all(bancos.splice(0).map((db) => db.delete())); });
 function preparar() {
@@ -147,13 +147,17 @@ it("desfaz a última armada local sem apagá-la e restaura a equipe anterior", a
   expect(itens).toHaveLength(3);
   expect(itens[2]).toMatchObject({ julgamento: ultima.julgamento, cancelamento: { client_mutation_id: expect.any(String), ocorrido_no_dispositivo_em: expect.any(String) } });
   await expect(desfazerArmadaLocal(db, escopo, ultima.julgamento.client_mutation_id)).rejects.toThrow(/última|alterada/);
-  for (const item of itens) { if (!item.ordem) throw new Error("Ordem ausente."); await db.local_outbox.update(item.ordem, { tentar_apos: 0 }); }
   const enviados: string[] = [];
-  const resultado = await drenarFilaLocal(db, escopo, async item => {
-    enviados.push(item.client_mutation_id);
-    const resposta = ok();
-    return item.cancelamento ? { ...resposta, corpo: { ...resposta.corpo, desfeito: true } } : resposta;
-  });
+  expect(await drenarFilaLocal(db, escopo, async () => { throw new Error("não deve enviar durante a janela"); })).toEqual({ estado: "AGUARDAR", enviados: 0 });
+  const relogio = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6000);
+  let resultado;
+  try {
+    resultado = await drenarFilaLocal(db, escopo, async item => {
+      enviados.push(item.client_mutation_id);
+      const resposta = ok();
+      return item.cancelamento ? { ...resposta, corpo: { ...resposta.corpo, desfeito: true } } : resposta;
+    });
+  } finally { relogio.mockRestore(); }
   expect(resultado).toEqual({ estado: "VAZIA", enviados: 3 });
   expect(enviados).toEqual(itens.map(item => item.client_mutation_id));
   expect((await lerRetrato(db, escopo))?.precisa_reconciliar).toBe(true);
@@ -165,8 +169,9 @@ it("não desfaz armada que pode ter chegado ao Hub ou cujo prazo expirou", async
   const primeira = await registrarArmadaLocal(db, escopo, "REPETICAO", { permitirDesfazer: true });
   const [item] = await listarFilaLocal(db, escopo);
   if (!item?.ordem) throw new Error("Ordem ausente.");
-  await db.local_outbox.update(item.ordem, { tentar_apos: 0 });
-  await drenarFilaLocal(db, escopo, async () => { throw new Error("resposta perdida"); });
+  const relogio = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6000);
+  try { await drenarFilaLocal(db, escopo, async () => { throw new Error("resposta perdida"); }); }
+  finally { relogio.mockRestore(); }
   await expect(desfazerArmadaLocal(db, escopo, primeira.julgamento.client_mutation_id)).rejects.toThrow(/enviada/);
   expect((await listarFilaLocal(db, escopo))[0]?.cancelamento).toBeUndefined();
   const outro = preparar(); await guardarRetrato(outro.db, outro.estado);
@@ -189,4 +194,28 @@ it("não remove desfazer local se o Hub não confirmar que a decisão foi desfei
   const [preservada] = await listarFilaLocal(db, escopo);
   expect(preservada?.cancelamento?.client_mutation_id).toBeTruthy();
   expect(preservada?.primeiro_envio_iniciado_em).toBeTruthy();
+});
+
+it("aceita e desfaz nova armada enquanto outra aguarda resposta de rede", async () => {
+  const { db, estado, escopo, b } = preparar();
+  await guardarRetrato(db, estado);
+  const primeira = await registrarArmadaLocal(db, escopo, "POSITIVA");
+  let avisarInicio: () => void = () => { throw new Error("Sinal de início indisponível."); };
+  let liberarResposta: () => void = () => { throw new Error("Sinal de liberação indisponível."); };
+  const iniciou = new Promise<void>(resolve => { avisarInicio = resolve; });
+  const aguardando = new Promise<void>(resolve => { liberarResposta = resolve; });
+  const ids: string[] = [];
+  const drenagem = drenarFilaLocal(db, escopo, async item => {
+    ids.push(item.client_mutation_id);
+    if (item.client_mutation_id === primeira.julgamento.client_mutation_id) { avisarInicio(); await aguardando; }
+    const resposta = ok();
+    return item.cancelamento ? { ...resposta, corpo: { ...resposta.corpo, desfeito: true } } : resposta;
+  });
+  await iniciou;
+  const segunda = await registrarArmadaLocal(db, escopo, "REPETICAO", { permitirDesfazer: true });
+  const restaurado = await desfazerArmadaLocal(db, escopo, segunda.julgamento.client_mutation_id);
+  expect(restaurado.fila[0]).toMatchObject({ ponteiro: { competidor_id: b, numero_tentativa: 1 } });
+  liberarResposta();
+  expect(await drenagem).toEqual({ estado: "VAZIA", enviados: 2 });
+  expect(ids).toEqual([primeira.julgamento.client_mutation_id, segunda.julgamento.client_mutation_id]);
 });

@@ -15,7 +15,7 @@ type Entrada = {
 export class ErroApuracao extends Error {}
 
 // Compartilhado pelo escritor LAN e pelo espelho: somente o Hub decide a ordem dos eventos.
-export async function aplicarJulgamento(tx: Transacao, entrada: Entrada) {
+export async function aplicarJulgamento(tx: Transacao, entrada: Entrada, opcoes: { efetivarCheckin?: boolean } = {}) {
   const [cancha] = await tx.select().from(canchas).where(and(eq(canchas.id, entrada.cancha_id), eq(canchas.tenant_id, entrada.tenant_id), eq(canchas.rodeio_id, entrada.rodeio_id), eq(canchas.ativa, 1)));
   const [rodeio] = await tx.select().from(rodeios).where(and(eq(rodeios.id, entrada.rodeio_id), eq(rodeios.tenant_id, entrada.tenant_id), eq(rodeios.status, "EM_ANDAMENTO")));
   const [volta] = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, entrada.volta_id), eq(voltas_baterias.cancha_id, entrada.cancha_id), eq(voltas_baterias.tenant_id, entrada.tenant_id), eq(voltas_baterias.status, "EM_ANDAMENTO")));
@@ -63,7 +63,7 @@ export async function aplicarJulgamento(tx: Transacao, entrada: Entrada) {
     if (seguinte) {
       if (!seguinte.competidor_atual_id) throw new ErroApuracao("Próxima inscrição não possui integrante válido.");
       await tx.update(ordem_chamada).set({ status: "NA_BRETE", chamado_em: entrada.created_at }).where(eq(ordem_chamada.id, seguinte.id));
-      await tx.update(inscricoes).set({ check_in_cancha_em: entrada.created_at }).where(and(eq(inscricoes.id, seguinte.inscricao_id), eq(inscricoes.tenant_id, entrada.tenant_id), eq(inscricoes.rodeio_id, entrada.rodeio_id), isNull(inscricoes.check_in_cancha_em)));
+      if (opcoes.efetivarCheckin !== false) await tx.update(inscricoes).set({ check_in_cancha_em: entrada.created_at }).where(and(eq(inscricoes.id, seguinte.inscricao_id), eq(inscricoes.tenant_id, entrada.tenant_id), eq(inscricoes.rodeio_id, entrada.rodeio_id), isNull(inscricoes.check_in_cancha_em)));
       proximaInscricaoId = seguinte.inscricao_id;
     }
   }

@@ -45,7 +45,7 @@ export function registrarDesfazerOffline(api: FastifyInstance, banco: Banco): vo
         if (midia.broadcastDelayMs > 2147483647) throw new ErroApuracao("Atraso da mídia excede o limite suportado.");
         const agora = new Date().toISOString();
         const evento = { ...julgamento, id: v7(), created_at: agora, media_exibir_em: new Date(Date.parse(agora) + midia.broadcastDelayMs).toISOString() };
-        const decisao = await aplicarJulgamento(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, juiz_id: sessao.actorId });
+        const decisao = await aplicarJulgamento(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, juiz_id: sessao.actorId }, { efetivarCheckin: false });
         await tx.insert(mutation_receipts).values({ client_mutation_id: julgamento.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hashJulgamento, result_json: JSON.stringify(decisao), created_at: agora });
         const desfazer = { julgamento_id: evento.id, audit_id: v7(), desfeito_em: agora, ocorrido_no_dispositivo_em: cancelamento.ocorrido_no_dispositivo_em };
         if (!decisao.conflito) await aplicarDesfazer(tx, { ...desfazer, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: julgamento.device_id });

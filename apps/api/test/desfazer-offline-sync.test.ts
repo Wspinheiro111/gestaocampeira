@@ -7,6 +7,7 @@ import { asc, eq } from "drizzle-orm";
 import { audit_logs, inscricoes, julgamentos, local_event_store, modalidades, openDatabase, ordem_chamada, usuarios } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
+import { z } from "zod";
 import { criarApi } from "../src/app.js";
 
 it("espelha julgamento desfeito como um único evento atômico e aceita replay", async () => {
@@ -29,7 +30,8 @@ it("espelha julgamento desfeito como um único evento atômico e aceita replay",
       modalidadeId = modalidade.id; tenantId = modalidade.tenant_id; juizId = juiz.id; diretorId = diretor.id;
       const candidatas = await base.db.select().from(inscricoes).where(eq(inscricoes.modalidade_id, modalidadeId)).orderBy(asc(inscricoes.id)).limit(2);
       for (const item of candidatas) await base.db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(eq(inscricoes.id, item.id));
-      await base.db.update(modalidades).set({ intervalo_minimo_descanso: 0 }).where(eq(modalidades.id, modalidadeId));
+      const regras = z.record(z.string(), z.unknown()).parse(JSON.parse(modalidade.config_regras_json));
+      await base.db.update(modalidades).set({ intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify({ ...regras, armadas_por_volta: 2, armadas_por_integrante: [1, 1] }) }).where(eq(modalidades.id, modalidadeId));
     } finally { base.client.close(); }
     const opcoes = { jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000" };
     cloud = await criarApi({ ...opcoes, databaseUrl: cloudUrl, hubSyncCredentials: [{ tenantId, token: syncToken }] });
@@ -83,6 +85,20 @@ it("espelha julgamento desfeito como um único evento atômico e aceita replay",
         const envelope = { seq: item.seq, client_mutation_id: item.client_mutation_id, device_id: item.device_id, tenant_id: item.tenant_id, rodeio_id: item.rodeio_id, ...(item.cancha_id ? { cancha_id: item.cancha_id } : {}), actor_user_id: item.actor_user_id, event_type: item.event_type, occurred_at: item.occurred_at, payload: JSON.parse(item.payload_json) };
         const resposta = await enviar([envelope]); expect(resposta.statusCode, resposta.body).toBe(200);
       }
+      const filas = await hubDb.db.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, voltaId)).orderBy(asc(ordem_chamada.posicao));
+      const atual = filas[0], seguinte = filas[1];
+      if (!atual?.competidor_atual_id || !seguinte) throw new Error("Equipes ausentes.");
+      const final = new Date();
+      const ultimoPar = await post(`canchas/${canchaId}/julgamentos-desfeitos-offline`, juizToken, { julgamento: { ...julgamento, client_mutation_id: v7(), competidor_id: atual.competidor_atual_id, occurred_at: final.toISOString() }, cancelamento: { client_mutation_id: v7(), ocorrido_no_dispositivo_em: new Date(final.getTime() + 1000).toISOString() } });
+      expect(ultimoPar.statusCode, ultimoPar.body).toBe(201);
+      const [seguinteHub] = await hubDb.db.select().from(inscricoes).where(eq(inscricoes.id, seguinte.inscricao_id));
+      expect(seguinteHub?.check_in_cancha_em).toBeNull();
+      const ultimoSeq = novos.at(-1)?.seq ?? ultimo.seq;
+      const posteriores = await hubDb.db.select().from(local_event_store).orderBy(asc(local_event_store.seq));
+      for (const item of posteriores.filter(item => item.seq > ultimoSeq)) {
+        const envelope = { seq: item.seq, client_mutation_id: item.client_mutation_id, device_id: item.device_id, tenant_id: item.tenant_id, rodeio_id: item.rodeio_id, ...(item.cancha_id ? { cancha_id: item.cancha_id } : {}), actor_user_id: item.actor_user_id, event_type: item.event_type, occurred_at: item.occurred_at, payload: JSON.parse(item.payload_json) };
+        const resposta = await enviar([envelope]); expect(resposta.statusCode, resposta.body).toBe(200);
+      }
       const espelho = await openDatabase({ url: cloudUrl });
       try {
         const [reflexo] = await espelho.db.select().from(julgamentos).where(eq(julgamentos.client_mutation_id, julgamento.client_mutation_id));
@@ -92,6 +108,8 @@ it("espelha julgamento desfeito como um único evento atômico e aceita replay",
         expect(auditoria?.valor_novo_json).toContain(cancelamento.ocorrido_no_dispositivo_em);
         const [conflitoEspelhado] = await espelho.db.select().from(julgamentos).where(eq(julgamentos.id, conflito.json().julgamento_id));
         expect(conflitoEspelhado).toMatchObject({ is_superseded: 1, conflict_review_required: 1, superseded_by: ativa.json().julgamento_id });
+        const [seguinteCloud] = await espelho.db.select().from(inscricoes).where(eq(inscricoes.id, seguinte.inscricao_id));
+        expect(seguinteCloud?.check_in_cancha_em).toBeNull();
         const [filaEspelho] = await espelho.db.select().from(ordem_chamada).where(eq(ordem_chamada.inscricao_id, fila.inscricao_id));
         expect(filaEspelho?.status).toBe("NA_BRETE");
       } finally { espelho.client.close(); }

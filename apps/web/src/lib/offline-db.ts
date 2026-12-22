@@ -80,7 +80,7 @@ export async function lerRetrato(db: BancoJurado, entrada: EscopoJurado): Promis
 
 export async function registrarArmadaLocal(db: BancoJurado, entrada: EscopoJurado, resultado: z.infer<typeof resultadoBinarioSchema>, opcoes: { permitirDesfazer?: boolean } = {}): Promise<{ julgamento: Julgamento; retrato: EstadoJurado }> {
   const escopo = escopoSchema.parse(entrada), decisao = resultadoBinarioSchema.parse(resultado);
-  return db.transaction("rw", db.estados, db.local_outbox, db.configuracoes, async () => {
+  const executar = () => db.transaction("rw", db.estados, db.local_outbox, db.configuracoes, async () => {
     const registro = await db.estados.get(chaveEstado(escopo));
     if (!registro || registro.precisa_reconciliar) throw new ErroFilaLocal("Atualize o retrato da cancha antes de lançar outra armada.");
     const estado = conferirRetrato(registro.retrato);
@@ -111,6 +111,11 @@ export async function registrarArmadaLocal(db: BancoJurado, entrada: EscopoJurad
     await db.local_outbox.add({ client_mutation_id: julgamento.client_mutation_id, ...escopo, julgamento, estado: "PENDENTE", tentativas: 0, tentar_apos: opcoes.permitirDesfazer ? prazo : 0, mensagem: null, conflito_detalhes: null, primeiro_envio_iniciado_em: null, ...(opcoes.permitirDesfazer ? { pode_desfazer_ate: prazo, inscricao_chamada: inscricaoChamada } : {}) });
     await db.estados.put({ ...registro, retrato: estado });
     return { julgamento, retrato: estado };
+  });
+  if (typeof navigator === "undefined" || !navigator.locks) throw new ErroFilaLocal("Este navegador não oferece proteção para lançar com segurança.");
+  return navigator.locks.request(`gestaocampeira:outbox:${chaveCancha(escopo).join(":")}`, { ifAvailable: true }, async trava => {
+    if (!trava) throw new ErroFilaLocal("A sincronização está em andamento; aguarde antes de lançar.");
+    return executar();
   });
 }
 
@@ -168,62 +173,74 @@ export type ResultadoDrenagem = { estado: "VAZIA" | "OCUPADA" | "AGUARDAR" | "AU
 export async function drenarFilaLocal(db: BancoJurado, entrada: EscopoJurado, enviar: EnviarArmada): Promise<ResultadoDrenagem> {
   const escopo = escopoSchema.parse(entrada);
   if (typeof navigator === "undefined" || !navigator.locks) throw new ErroFilaLocal("Este navegador não oferece a proteção necessária para sincronizar. Use conexão segura e navegador atualizado.");
-  return navigator.locks.request(`gestaocampeira:outbox:${chaveCancha(escopo).join(":")}`, { ifAvailable: true }, async (trava) => {
-    if (!trava) return { estado: "OCUPADA", enviados: 0 };
+  const locks = navigator.locks;
+  const sufixo = chaveCancha(escopo).join(":");
+  const travaEdicao = `gestaocampeira:outbox:${sufixo}`;
+  return locks.request(`gestaocampeira:sync:${sufixo}`, { ifAvailable: true }, async travaSync => {
+    if (!travaSync) return { estado: "OCUPADA", enviados: 0 };
     let enviados = 0;
     for (;;) {
-      const item = (await listarFilaLocal(db, escopo))[0];
-      if (!item) return { estado: "VAZIA", enviados };
-      if (item.usuario_id !== escopo.usuario_id) return { estado: "OUTRO_USUARIO", enviados };
-      if (item.estado === "CONFLITO") return { estado: "CONFLITO", enviados };
-      if (item.estado !== "PENDENTE") return { estado: "BLOQUEADA", enviados };
-      if (!item.ordem || item.client_mutation_id !== item.julgamento.client_mutation_id || !julgamentoSchema.safeParse(item.julgamento).success) throw new ErroFilaLocal("A fila local contém uma armada inválida; preserve os dados para conferência.");
-      if (item.cancelamento) {
-        const cancelamento = cancelamentoSchema.safeParse(item.cancelamento);
-        const intervalo = cancelamento.success ? Date.parse(cancelamento.data.ocorrido_no_dispositivo_em) - Date.parse(item.julgamento.occurred_at) : -1;
-        if (!cancelamento.success || cancelamento.data.client_mutation_id === item.client_mutation_id || intervalo < 0 || intervalo > 5000 || item.pode_desfazer_ate !== Date.parse(item.julgamento.occurred_at) + 5000) throw new ErroFilaLocal("O desfazer local é inválido; preserve a fila para conferência.");
-      }
-      if (item.tentar_apos > Date.now()) return { estado: "AGUARDAR", enviados };
-      // Antes de qualquer requisição, registre a possibilidade de o Hub ter recebido a armada.
-      // Registros antigos sem o campo permanecem com histórico de envio desconhecido.
-      if (item.primeiro_envio_iniciado_em === null) {
-        const instante = new Date().toISOString();
-        const ordemAtual = item.ordem;
-        await db.transaction("rw", db.local_outbox, async () => {
-          const atual = await db.local_outbox.get(ordemAtual);
-          if (!atual || atual.client_mutation_id !== item.client_mutation_id || atual.estado !== "PENDENTE" || atual.primeiro_envio_iniciado_em !== null) throw new ErroFilaLocal("A fila local mudou antes do envio.");
-          await db.local_outbox.update(ordemAtual, { primeiro_envio_iniciado_em: instante });
-        });
-        item.primeiro_envio_iniciado_em = instante;
-      }
+      // A trava de edição dura somente a seleção e a marcação persistente, nunca a rede.
+      const preparacao = await locks.request(travaEdicao, { ifAvailable: true }, async trava => {
+        if (!trava) return { tipo: "parar", estado: "OCUPADA" } as const;
+        const fila = await listarFilaLocal(db, escopo);
+        const item = fila[0];
+        if (!item) return { tipo: "parar", estado: "VAZIA" } as const;
+        if (item.usuario_id !== escopo.usuario_id) return { tipo: "parar", estado: "OUTRO_USUARIO" } as const;
+        if (item.estado === "CONFLITO") return { tipo: "parar", estado: "CONFLITO" } as const;
+        if (item.estado !== "PENDENTE") return { tipo: "parar", estado: "BLOQUEADA" } as const;
+        if (fila.some(pendente => pendente.estado === "PENDENTE" && !pendente.cancelamento && (pendente.pode_desfazer_ate ?? 0) > Date.now())) return { tipo: "parar", estado: "AGUARDAR" } as const;
+        if (!item.ordem || item.client_mutation_id !== item.julgamento.client_mutation_id || !julgamentoSchema.safeParse(item.julgamento).success) throw new ErroFilaLocal("A fila local contém uma armada inválida; preserve os dados para conferência.");
+        if (item.cancelamento) {
+          const cancelamento = cancelamentoSchema.safeParse(item.cancelamento);
+          const intervalo = cancelamento.success ? Date.parse(cancelamento.data.ocorrido_no_dispositivo_em) - Date.parse(item.julgamento.occurred_at) : -1;
+          if (!cancelamento.success || cancelamento.data.client_mutation_id === item.client_mutation_id || intervalo < 0 || intervalo > 5000 || item.pode_desfazer_ate !== Date.parse(item.julgamento.occurred_at) + 5000) throw new ErroFilaLocal("O desfazer local é inválido; preserve a fila para conferência.");
+        }
+        if (item.tentar_apos > Date.now()) return { tipo: "parar", estado: "AGUARDAR" } as const;
+        const ordem = item.ordem;
+        // Registros antigos sem o campo permanecem com histórico de envio desconhecido.
+        if (item.primeiro_envio_iniciado_em === null) {
+          const instante = new Date().toISOString();
+          await db.transaction("rw", db.local_outbox, async () => {
+            const atual = await db.local_outbox.get(ordem);
+            if (!atual || atual.client_mutation_id !== item.client_mutation_id || atual.estado !== "PENDENTE" || atual.primeiro_envio_iniciado_em !== null) throw new ErroFilaLocal("A fila local mudou antes do envio.");
+            await db.local_outbox.update(ordem, { primeiro_envio_iniciado_em: instante });
+          });
+          item.primeiro_envio_iniciado_em = instante;
+        }
+        return { tipo: "enviar", item, ordem } as const;
+      });
+      if (preparacao.tipo === "parar") return { estado: preparacao.estado, enviados };
+      const { item, ordem } = preparacao;
       let resposta: { status: number; corpo: unknown } | undefined;
       try { resposta = await enviar(item); } catch { /* preserva a armada para reenvio */ }
       if (resposta?.status === 401 || resposta?.status === 403) return { estado: "AUTENTICACAO", enviados };
-      if (resposta?.status === 201) {
-        const dados = item.cancelamento ? respostaCanceladaSchema.safeParse(resposta.corpo) : respostaSchema.safeParse(resposta.corpo);
-        if (dados.success) {
-          const ordem = item.ordem;
-          await db.transaction("rw", db.estados, db.local_outbox, async () => {
-            const atual = await db.local_outbox.get(ordem);
-            if (!atual || atual.client_mutation_id !== item.client_mutation_id || atual.estado !== "PENDENTE") throw new ErroFilaLocal("A fila local mudou durante a sincronização.");
-            if (dados.data.conflito) await db.local_outbox.update(ordem, { estado: "CONFLITO", mensagem: "O Hub registrou um conflito; solicite revisão da comissão.", conflito_detalhes: { julgamento_id: dados.data.julgamento_id, julgamento_ativo_id: dados.data.julgamento_ativo_id } });
-            else {
-              await db.local_outbox.delete(ordem);
-              if (!await db.local_outbox.where("[tenant_id+rodeio_id+cancha_id]").equals(chaveCancha(escopo)).count()) await db.estados.where("[tenant_id+rodeio_id+cancha_id]").equals(chaveCancha(escopo)).modify({ precisa_reconciliar: true });
+      const recebida = resposta;
+      const aplicacao = await locks.request(travaEdicao, async () => db.transaction("rw", db.estados, db.local_outbox, async () => {
+        const atual = await db.local_outbox.get(ordem);
+        if (!atual || atual.client_mutation_id !== item.client_mutation_id || atual.estado !== "PENDENTE" || atual.primeiro_envio_iniciado_em !== item.primeiro_envio_iniciado_em || JSON.stringify(atual.julgamento) !== JSON.stringify(item.julgamento) || JSON.stringify(atual.cancelamento ?? null) !== JSON.stringify(item.cancelamento ?? null)) throw new ErroFilaLocal("A fila local mudou durante a sincronização; preserve os dados para conferência.");
+        if (recebida?.status === 201) {
+          const dados = item.cancelamento ? respostaCanceladaSchema.safeParse(recebida.corpo) : respostaSchema.safeParse(recebida.corpo);
+          if (dados.success) {
+            if (dados.data.conflito) {
+              await db.local_outbox.update(ordem, { estado: "CONFLITO", mensagem: "O Hub registrou um conflito; solicite revisão da comissão.", conflito_detalhes: { julgamento_id: dados.data.julgamento_id, julgamento_ativo_id: dados.data.julgamento_ativo_id } });
+              return "CONFLITO" as const;
             }
-          });
-          if (dados.data.conflito) return { estado: "CONFLITO", enviados };
-          enviados++; continue;
+            await db.local_outbox.delete(ordem);
+            if (!await db.local_outbox.where("[tenant_id+rodeio_id+cancha_id]").equals(chaveCancha(escopo)).count()) await db.estados.where("[tenant_id+rodeio_id+cancha_id]").equals(chaveCancha(escopo)).modify({ precisa_reconciliar: true });
+            return "ENVIADO" as const;
+          }
         }
-      }
-      const ordem = item.ordem;
-      if (resposta && resposta.status >= 400 && resposta.status < 500 && resposta.status !== 408 && resposta.status !== 429) {
-        await db.local_outbox.update(ordem, { estado: "BLOQUEADO", mensagem: "O Hub recusou a armada; preserve a fila e solicite conferência." });
-        return { estado: "BLOQUEADA", enviados };
-      }
-      const tentativas = item.tentativas + 1;
-      await db.local_outbox.update(ordem, { tentativas, tentar_apos: Date.now() + Math.min(60_000, 1000 * 2 ** Math.min(tentativas - 1, 6)), mensagem: "Aguardando conexão ou confirmação do Hub." });
-      return { estado: "AGUARDAR", enviados };
+        if (recebida && recebida.status >= 400 && recebida.status < 500 && recebida.status !== 408 && recebida.status !== 429) {
+          await db.local_outbox.update(ordem, { estado: "BLOQUEADO", mensagem: "O Hub recusou a armada; preserve a fila e solicite conferência." });
+          return "BLOQUEADA" as const;
+        }
+        const tentativas = item.tentativas + 1;
+        await db.local_outbox.update(ordem, { tentativas, tentar_apos: Date.now() + Math.min(60_000, 1000 * 2 ** Math.min(tentativas - 1, 6)), mensagem: "Aguardando conexão ou confirmação do Hub." });
+        return "AGUARDAR" as const;
+      }));
+      if (aplicacao !== "ENVIADO") return { estado: aplicacao, enviados };
+      enviados++;
     }
   });
 }

@@ -52,3 +52,19 @@ jobs:
             pnpm-lock.yaml
           if-no-files-found: warn
           retention-days: 7
+  jurado-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar jurado offline com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:jurado

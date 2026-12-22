@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e:jurado": "node test/e2e/jurado-offline.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",
@@ -27,6 +28,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "fake-indexeddb": "6.2.4",
+    "playwright": "1.62.1",
     "typescript": "5.8.3",
     "vitest": "4.1.12"
   }

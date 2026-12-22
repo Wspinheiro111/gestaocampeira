@@ -103,7 +103,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!p.media_exibir_em || p.media_exibir_em < p.created_at || Date.parse(p.media_exibir_em) - Date.parse(p.created_at) > 2147483647) throw new ErroSync(422, "Prazo de mídia inválido no julgamento.");
             const [reciboDesfazer] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, desfazer.client_mutation_id));
             if (reciboDesfazer) throw new ErroSync(409, "Identificador do desfazer já utilizado.");
-            const decisao = await aplicarJulgamento(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, juiz_id: evento.actor_user_id });
+            const decisao = await aplicarJulgamento(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, juiz_id: evento.actor_user_id }, { efetivarCheckin: false });
             if (!isDeepStrictEqual(decisao, esperada) || desfeito === decisao.conflito) throw new ErroSync(409, "O resultado do desfazer offline diverge do Hub.");
             const { client_mutation_id: idDesfazer, ...dadosDesfazer } = desfazer;
             if (desfeito) await aplicarDesfazer(tx, { ...dadosDesfazer, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });

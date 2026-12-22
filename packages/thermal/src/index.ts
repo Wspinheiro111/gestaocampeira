@@ -42,13 +42,14 @@ export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRod
   origemPortal: string;
   slug: string;
   turbo?: boolean;
+  recompra?: boolean;
 }): Uint8Array {
   if (inscricao.posicao !== null && (!Number.isSafeInteger(inscricao.posicao) || inscricao.posicao < 1)) throw new RangeError("Posição de chamada inválida.");
   const portal = new URL(inscricao.origemPortal);
   if (!["https:", "http:"].includes(portal.protocol) || portal.username || portal.password) throw new RangeError("Endereço do portal inválido.");
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(inscricao.slug)) throw new RangeError("Identificador do rodeio inválido.");
   return renderizarDocumento(perfil, [
-    ...cabecalho(inscricao, inscricao.turbo ? "INSCRIÇÃO DE BALCÃO TURBO" : "COMPROVANTE DE INSCRIÇÃO"),
+    ...cabecalho(inscricao, inscricao.recompra ? "COMPROVANTE DE RECOMPRA" : inscricao.turbo ? "INSCRIÇÃO DE BALCÃO TURBO" : "COMPROVANTE DE INSCRIÇÃO"),
     { texto: inscricao.codigo, destaque: true, centro: true },
     texto(inscricao.modalidade),
     ...inscricao.integrantes.map((nome, indice) => texto(`${indice + 1}. ${nome}`)),

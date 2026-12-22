@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { canchaEventEnvelopeSchema, centavosSchema, cpfSchema, porteiraEventoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { canchaEventEnvelopeSchema, centavosSchema, porteiraEventoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import {
-  canchas, competidores, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, mutation_receipts,
-  modalidades, openDatabase, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, usuarios, voltas_baterias,
+  canchas, hub_authorities, hub_sync_receipts, mutation_receipts,
+  modalidades, openDatabase, ordem_chamada, rodeios, sessoes_caixa, usuarios, voltas_baterias,
 } from "@gestao-campeira/db";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { conferirToken } from "./snapshot.js";
@@ -22,6 +21,9 @@ import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/r
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 import { PAPEIS_CADASTRO } from "../rodeios/cadastro.js";
 import { aplicarPorteira } from "../rodeios/porteira.js";
+import { aplicarInscricaoBalcao, eventoBalcaoSchema, tipoEventoBalcao } from "../inscricoes/balcao.js";
+import { ErroInscricao } from "../inscricoes/equipe.js";
+import { comCadastrosDoHub, ErroCadastro, traduzirCompetidores } from "./cadastros.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
@@ -35,14 +37,6 @@ const caixaSchema = z.discriminatedUnion("acao", [
   z.strictObject({ acao: z.literal("ABRIR_TURNO"), sessao_id: uuidV7Schema, saldo_inicial_centavos: centavosSchema }),
   z.strictObject({ acao: z.literal("FECHAR_TURNO"), sessao_id: uuidV7Schema, saldo_declarado_centavos: centavosSchema }),
 ]);
-const resgateSchema = z.strictObject({
-  prefila_id: uuidV7Schema,
-  inscricao: createSelectSchema(inscricoes).strict(),
-  integrantes: z.array(createSelectSchema(inscricao_membros).strict()).min(1).max(10),
-  competidores: z.array(createSelectSchema(competidores).strict()).min(1).max(10),
-  transacao: createSelectSchema(transacoes_financeiras).strict(),
-  ordem: z.array(createSelectSchema(ordem_chamada).strict()),
-});
 class ErroSync extends Error { constructor(readonly status: 409 | 422, texto: string) { super(texto); } }
 
 export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
@@ -82,29 +76,31 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
           if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
 
+          // A cadeia abaixo lê o payload já com os cadastros da nuvem. O recibo continua sobre o evento original.
+          const payload = await traduzirCompetidores(tx, evento.tenant_id, evento.payload);
           if (evento.event_type === "VOLTA_HOMOLOGADA_PIN") {
-            const resultado = homologacaoEventoSchema.safeParse(evento.payload);
+            const resultado = homologacaoEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de homologação inválido.");
             if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.homologada_em !== evento.occurred_at) throw new ErroSync(409, "Homologação fora do escopo do evento.");
             await aplicarHomologacao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
           } else if (evento.event_type === "JULGAMENTO_REVISADO") {
-            const resultado = revisaoEventoSchema.safeParse(evento.payload);
+            const resultado = revisaoEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de revisão inválido.");
             if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.revisado_em !== evento.occurred_at) throw new ErroSync(409, "Revisão fora do escopo do evento.");
             await aplicarRevisao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id });
           } else if (evento.event_type === "ARMADA_RECUSADA_DESCONSIDERADA") {
-            const resultado = desconsideradasEventoSchema.safeParse(evento.payload);
+            const resultado = desconsideradasEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de armada desconsiderada inválido.");
             if (!["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.role) || resultado.data.registrado_em !== evento.occurred_at) throw new ErroSync(409, "Decisão fora do escopo do evento.");
             await aplicarDesconsideracao(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
           } else if (evento.event_type === "JULGAMENTO_DESFEITO") {
-            const resultado = desfazerEventoSchema.safeParse(evento.payload);
+            const resultado = desfazerEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de correção inválido.");
             if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || resultado.data.desfeito_em !== evento.occurred_at) throw new ErroSync(409, "Correção fora do escopo do evento.");
             await aplicarDesfazer(tx, { ...resultado.data, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
           } else if (evento.event_type === "JULGAMENTO_OFFLINE_DESFEITO") {
             const parSchema = z.strictObject({ julgamento: julgamentoEventoSchema, desfazer: desfazerEventoSchema.extend({ client_mutation_id: uuidV7Schema, ocorrido_no_dispositivo_em: utcTimestampSchema }), decisao: z.strictObject({ julgamento_id: uuidV7Schema, julgamento_ativo_id: uuidV7Schema, conflito: z.boolean(), proxima_inscricao_id: uuidV7Schema.nullable() }), desfeito: z.boolean() });
-            const resultado = parSchema.safeParse(evento.payload);
+            const resultado = parSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de desfazer offline inválido.");
             const { julgamento: p, desfazer, decisao: esperada, desfeito } = resultado.data;
             if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || p.client_mutation_id !== evento.client_mutation_id || p.device_id !== evento.device_id || p.created_at !== evento.occurred_at || desfazer.desfeito_em !== evento.occurred_at || desfazer.julgamento_id !== p.id || desfazer.client_mutation_id === evento.client_mutation_id) throw new ErroSync(409, "Desfazer offline fora do escopo do evento.");
@@ -120,21 +116,21 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             const hashDesfazer = createHash("sha256").update(jsonCanonico(["sync-desfazer-offline", hub.data, evento])).digest("hex");
             await tx.insert(mutation_receipts).values({ client_mutation_id: idDesfazer, tenant_id: evento.tenant_id, request_hash: hashDesfazer, result_json: JSON.stringify({ client_mutation_id: idDesfazer, seq: evento.seq }), created_at: new Date().toISOString() });
           } else if (evento.event_type === "JULGAMENTO_REGISTRADO") {
-            const resultado = julgamentoEventoSchema.safeParse(evento.payload);
+            const resultado = julgamentoEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de julgamento inválido.");
             const p = resultado.data;
             if (!["JUIZ", "JUIZ_CHEFE"].includes(ator.role) || p.client_mutation_id !== evento.client_mutation_id || p.device_id !== evento.device_id || p.created_at !== evento.occurred_at) throw new ErroSync(409, "Julgamento fora do escopo do evento.");
             if (p.media_exibir_em && (p.media_exibir_em < p.created_at || Date.parse(p.media_exibir_em) - Date.parse(p.created_at) > 2147483647)) throw new ErroSync(422, "Prazo de mídia inválido no julgamento.");
             await aplicarJulgamento(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, juiz_id: evento.actor_user_id });
           } else if (evento.event_type === "BRETE_PONTEIRO_ATUALIZADO") {
-            const resultado = chamadaEventoSchema.safeParse(evento.payload);
+            const resultado = chamadaEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de chamada inválido.");
             const p = resultado.data;
             if (!papeisFila.includes(ator.role) || p.chamado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da chamada inválido.");
             const chamada = await aplicarChamada(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, cancha_id: evento.cancha_id, chamado_em: p.chamado_em, esperada: { volta_id: p.volta_id, inscricao_id: p.inscricao_id } });
             if (!isDeepStrictEqual(chamada, p)) throw new ErroSync(409, "Chamada diverge da fila espelhada.");
           } else if (evento.event_type === "INSCRICAO_PULADA_FILA") {
-            const resultado = puloEventoSchema.safeParse(evento.payload);
+            const resultado = puloEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de equipe pulada inválido.");
             const p = resultado.data;
             if (!papeisFila.includes(ator.role) || p.pulado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário do pulo inválido.");
@@ -142,7 +138,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
               volta_id: p.volta_id, inscricao_id: p.inscricao_id, audit_id: p.audit_id, motivo: p.motivo, pulado_em: p.pulado_em });
             if (!isDeepStrictEqual(pulo, p)) throw new ErroSync(409, "A equipe pulada diverge da fila espelhada.");
           } else if (evento.event_type === "INSCRICAO_RECHAMADA_FILA") {
-            const resultado = rechamadaEventoSchema.safeParse(evento.payload);
+            const resultado = rechamadaEventoSchema.safeParse(payload);
             if (!resultado.success || !evento.cancha_id) throw new ErroSync(422, "Evento de rechamada inválido.");
             const p = resultado.data;
             if (!papeisFila.includes(ator.role) || p.rechamada_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da rechamada inválido.");
@@ -150,7 +146,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
               volta_id: p.volta_id, inscricao_id: p.inscricao_id, audit_id: p.audit_id, motivo: p.motivo, rechamada_em: p.rechamada_em });
             if (!isDeepStrictEqual(rechamada, p)) throw new ErroSync(409, "A rechamada diverge da fila espelhada.");
           } else if (evento.event_type === "ORDEM_VOLTA_GERADA") {
-            const resultado = ordemSchema.safeParse(evento.payload);
+            const resultado = ordemSchema.safeParse(payload);
             if (!resultado.success) throw new ErroSync(422, "Evento de ordem inválido.");
             const p = resultado.data;
             if (ator.role !== "DIRETOR_CAMPEIRO" || evento.cancha_id !== p.cancha_id) throw new ErroSync(409, "Ator ou cancha fora do escopo.");
@@ -171,89 +167,38 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             await tx.insert(ordem_chamada).values(p.ordem.map((linha) => ({ ...linha, volta_id: p.volta_id })));
             await tx.update(canchas).set({ volta_ativa_id: p.volta_id }).where(eq(canchas.id, cancha.id));
           } else if (evento.event_type === "PORTEIRA_MODALIDADE_ATUALIZADA") {
-            const resultado = porteiraEventoSchema.safeParse(evento.payload);
+            const resultado = porteiraEventoSchema.safeParse(payload);
             if (!resultado.success) throw new ErroSync(422, "Evento de porteira inválido.");
             const { porteira_fechada_em: _derivada, ...p } = resultado.data;
             if (!papeisCadastro.includes(ator.role) || p.registrado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da porteira inválido.");
             const porteira = await aplicarPorteira(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id, situacoes: ["EM_ANDAMENTO"] });
             if (!isDeepStrictEqual(porteira, resultado.data)) throw new ErroSync(409, "A porteira diverge do cadastro espelhado.");
           } else if (evento.event_type === "CAIXA_MOVIMENTO_REGISTRADO") {
-            const payload = caixaSchema.safeParse(evento.payload);
-            if (!payload.success) throw new ErroSync(422, "Evento de caixa inválido.");
+            const caixa = caixaSchema.safeParse(payload);
+            if (!caixa.success) throw new ErroSync(422, "Evento de caixa inválido.");
             if (!["SECRETARIA", "TESOUREIRO"].includes(ator.role)) throw new ErroSync(409, "Ator sem atribuição para o caixa.");
-            if (payload.data.acao === "ABRIR_TURNO") {
+            if (caixa.data.acao === "ABRIR_TURNO") {
               await tx.insert(sessoes_caixa).values({
-                id: payload.data.sessao_id, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id,
-                operador_id: evento.actor_user_id, saldo_inicial_centavos: payload.data.saldo_inicial_centavos, aberto_em: evento.occurred_at,
+                id: caixa.data.sessao_id, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id,
+                operador_id: evento.actor_user_id, saldo_inicial_centavos: caixa.data.saldo_inicial_centavos, aberto_em: evento.occurred_at,
               });
             } else {
-              const [turno] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, payload.data.sessao_id),
+              const [turno] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, caixa.data.sessao_id),
                 eq(sessoes_caixa.tenant_id, evento.tenant_id), eq(sessoes_caixa.rodeio_id, evento.rodeio_id), isNull(sessoes_caixa.fechado_em)));
               if (!turno || (turno.operador_id !== evento.actor_user_id && ator.role !== "TESOUREIRO")) throw new ErroSync(409, "Turno de caixa não está aberto para este operador.");
-              await tx.update(sessoes_caixa).set({ saldo_declarado_fechamento_centavos: payload.data.saldo_declarado_centavos, fechado_em: evento.occurred_at })
+              await tx.update(sessoes_caixa).set({ saldo_declarado_fechamento_centavos: caixa.data.saldo_declarado_centavos, fechado_em: evento.occurred_at })
                 .where(and(eq(sessoes_caixa.id, turno.id), isNull(sessoes_caixa.fechado_em)));
             }
-          } else if (evento.event_type === "PRE_FILA_RESGATADA") {
-            const resultado = resgateSchema.safeParse(evento.payload);
-            if (!resultado.success) throw new ErroSync(422, "Evento de resgate inválido.");
-            const p = resultado.data;
-            if (ator.role !== "SECRETARIA" || p.inscricao.client_mutation_id !== evento.client_mutation_id
-              || p.inscricao.tenant_id !== evento.tenant_id || p.inscricao.rodeio_id !== evento.rodeio_id
-              || !p.inscricao.codigo_formacao.startsWith("SEC-") || p.inscricao.modo_turbo !== 1
-              || p.transacao.tenant_id !== evento.tenant_id || p.transacao.rodeio_id !== evento.rodeio_id
-              || p.transacao.inscricao_id !== p.inscricao.id || p.transacao.operador_id !== evento.actor_user_id
-              || p.transacao.origem !== "SECRETARIA" || p.transacao.tipo !== "INSCRICAO"
-              || p.transacao.status !== "PAGO" || p.inscricao.status_pagamento !== "PAGO"
-              || p.inscricao.valor_pago_centavos !== p.inscricao.valor_devido_centavos
-              || p.transacao.valor_bruto_centavos !== p.inscricao.valor_pago_centavos) throw new ErroSync(409, "Inscrição ou pagamento fora do escopo do evento.");
-            const [prefila] = await tx.select().from(pre_inscricoes_fila).where(and(eq(pre_inscricoes_fila.id, p.prefila_id),
-              eq(pre_inscricoes_fila.tenant_id, evento.tenant_id), eq(pre_inscricoes_fila.rodeio_id, evento.rodeio_id)));
-            if (!prefila || prefila.status !== "AGUARDANDO_BALCAO" || prefila.modalidade_id !== p.inscricao.modalidade_id
-              || prefila.categoria_id !== p.inscricao.categoria_id) throw new ErroSync(409, "Pré-fila indisponível ou fora do escopo.");
-            const [caixa] = p.transacao.sessao_caixa_id ? await tx.select().from(sessoes_caixa).where(and(
-              eq(sessoes_caixa.id, p.transacao.sessao_caixa_id), eq(sessoes_caixa.tenant_id, evento.tenant_id),
-              eq(sessoes_caixa.rodeio_id, evento.rodeio_id), eq(sessoes_caixa.operador_id, evento.actor_user_id), isNull(sessoes_caixa.fechado_em),
-            )) : [];
-            if (!caixa) throw new ErroSync(409, "Caixa indisponível para a inscrição.");
-            if (new Set(p.competidores.map(({ id }) => id)).size !== p.competidores.length
-              || new Set(p.integrantes.map(({ competidor_id }) => competidor_id)).size !== p.integrantes.length
-              || p.integrantes.length !== p.competidores.length
-              || p.integrantes.some((m) => m.inscricao_id !== p.inscricao.id || !p.competidores.some((c) => c.id === m.competidor_id))) {
-              throw new ErroSync(409, "Integrantes da inscrição inconsistentes.");
-            }
-            for (const pessoa of p.competidores) {
-              if (!cpfSchema.safeParse(pessoa.cpf).success) throw new ErroSync(422, "CPF do integrante inválido.");
-              const [existente] = await tx.select().from(competidores).where(eq(competidores.id, pessoa.id));
-              if (existente && !isDeepStrictEqual(existente, pessoa)) throw new ErroSync(409, "Cadastro compartilhado divergente.");
-              if (!existente) await tx.insert(competidores).values(pessoa);
-            }
-            await tx.insert(inscricoes).values(p.inscricao);
-            await tx.insert(inscricao_membros).values(p.integrantes);
-            await tx.insert(transacoes_financeiras).values(p.transacao);
-            await tx.update(pre_inscricoes_fila).set({ status: "RESGATADA", inscricao_gerada_id: p.inscricao.id })
-              .where(and(eq(pre_inscricoes_fila.id, prefila.id), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO")));
-            if (p.ordem.length) {
-              const primeira = p.ordem[0];
-              if (!primeira || p.ordem.some((item) => item.volta_id !== primeira.volta_id)) throw new ErroSync(409, "Ordem de chamada inconsistente.");
-              const [volta] = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).innerJoin(canchas, eq(canchas.id, voltas_baterias.cancha_id))
-                .where(and(eq(voltas_baterias.id, primeira.volta_id), eq(voltas_baterias.tenant_id, evento.tenant_id),
-                  eq(canchas.rodeio_id, evento.rodeio_id), eq(voltas_baterias.modalidade_id, p.inscricao.modalidade_id)));
-              if (!volta) throw new ErroSync(409, "Volta anterior ao encaixe ainda não foi sincronizada.");
-              const anterior = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta.id));
-              const nova = p.ordem.filter((item) => item.inscricao_id === p.inscricao.id);
-              if (nova.length !== 1 || p.ordem.length !== anterior.length + 1) throw new ErroSync(409, "Fila recebida não corresponde à fila espelhada.");
-              for (const item of anterior.sort((a, b) => b.posicao - a.posicao)) {
-                const correspondente = p.ordem.find((linha) => linha.id === item.id);
-                if (!correspondente || !isDeepStrictEqual({ ...item, posicao: correspondente.posicao }, correspondente)
-                  || correspondente.posicao < item.posicao || correspondente.posicao > item.posicao + 1) {
-                  throw new ErroSync(409, "A ordem de chamada divergiu do Hub.");
-                }
-                if (correspondente.posicao !== item.posicao) await tx.update(ordem_chamada).set({ posicao: correspondente.posicao }).where(eq(ordem_chamada.id, item.id));
-              }
-              const [novo] = nova;
-              if (!novo) throw new ErroSync(409, "Inscrição ausente da fila.");
-              await tx.insert(ordem_chamada).values(novo);
-            }
+          } else if (evento.event_type === "INSCRICAO_PRESENCIAL_CRIADA" || evento.event_type === "PRE_FILA_RESGATADA" || evento.event_type === "RECOMPRA_CRIADA") {
+            const resultado = eventoBalcaoSchema.safeParse(evento.payload);
+            if (!resultado.success) throw new ErroSync(422, "Evento de inscrição no balcão inválido.");
+            const { comando, derivados, cadastros } = resultado.data;
+            if (ator.role !== "SECRETARIA" || comando.registrado_em !== evento.occurred_at || tipoEventoBalcao(comando) !== evento.event_type || (evento.cancha_id ?? null) !== (derivados.encaixe?.cancha_id ?? null)
+              || comando.integrantes.length !== cadastros.length || comando.integrantes.some(({ competidor_id }, i) => competidor_id !== cadastros[i]?.competidor.id)) throw new ErroSync(409, "Inscrição no balcão fora do escopo do evento.");
+            const escopo = { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id };
+            const inscricao = await comCadastrosDoHub(tx, { ...escopo, quando: evento.occurred_at }, cadastros, (ids) => aplicarInscricaoBalcao(tx, { ...escopo, client_mutation_id: evento.client_mutation_id },
+              { ...comando, integrantes: comando.integrantes.map((integrante, i) => ({ ...integrante, competidor_id: ids[i] ?? integrante.competidor_id })) }, cadastros));
+            if (!isDeepStrictEqual(inscricao.derivados, derivados)) throw new ErroSync(409, "A inscrição diverge da fila ou dos valores espelhados.");
           } else {
             throw new ErroSync(422, "Tipo de evento ainda não habilitado para sincronização.");
           }
@@ -276,7 +221,8 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
     } catch (erro) {
       if (erro instanceof ErroSync) return reply.code(erro.status).send({ erro: erro.message });
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });
-      if (erro instanceof ErroOrdem) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof ErroOrdem || erro instanceof ErroCadastro) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof ErroInscricao) return reply.code(erro.status === 422 ? 422 : 409).send({ erro: erro.message });
       throw erro;
     }
   });

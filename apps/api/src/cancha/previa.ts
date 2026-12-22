@@ -44,13 +44,16 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
   for (const { linha, inscricao } of fila) {
     const membros = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricao.id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
     if (membros.length !== modalidade.tamanho_equipe || membros.some((m, i) => m.ordem_na_equipe !== i + 1)) return { status: 409, erro: "Equipe com formação inconsistente." } as const;
+    // Quem tem cadastro com ids diferentes no Hub e na nuvem é a mesma pessoa: a evidência usa o vínculo com a equipe, igual nos dois.
+    const { competidor_atual_id: _atual, ...ordem } = linha;
+    const vinculos = new Map(membros.map((m) => [m.competidor_id, m.id]));
     evidencias.push({ inscricao_id: inscricao.id, categoria_id: inscricao.categoria_id, status_pagamento: inscricao.status_pagamento,
       eliminado: inscricao.eliminado, forca_atribuida: inscricao.forca_atribuida, is_recompra: inscricao.is_recompra,
-      inscricao_origem_id: inscricao.inscricao_origem_id, ordem: linha,
-      membros: membros.map((m) => ({ competidor_id: m.competidor_id, ordem_na_equipe: m.ordem_na_equipe })) });
+      inscricao_origem_id: inscricao.inscricao_origem_id, ordem,
+      membros: membros.map((m) => ({ membro_id: m.id, ordem_na_equipe: m.ordem_na_equipe })) });
     const consultar = async (voltaId: string, numero: number): Promise<{ avaliacao: AvaliacaoVolta; conflitos: number }> => {
       const registros = await tx.select().from(julgamentos).where(and(eq(julgamentos.volta_id, voltaId), eq(julgamentos.inscricao_id, inscricao.id))).orderBy(asc(julgamentos.id));
-      evidencias.push({ volta_id: voltaId, inscricao_id: inscricao.id, registros: registros.map((j) => ({ id: j.id, competidor_id: j.competidor_id,
+      evidencias.push({ volta_id: voltaId, inscricao_id: inscricao.id, registros: registros.map((j) => ({ id: j.id, membro_id: vinculos.get(j.competidor_id) ?? null,
         numero_tentativa: j.numero_tentativa, resultado_binario: j.resultado_binario, is_superseded: j.is_superseded,
         superseded_by: j.superseded_by, conflict_review_required: j.conflict_review_required })) });
       const ativos: Armada[] = registros.filter((j) => j.is_superseded === 0).map((j) => ({ competidor_id: j.competidor_id, numero_tentativa: j.numero_tentativa, resultado_binario: resultadoBinarioSchema.parse(j.resultado_binario), is_superseded: 0 }));
@@ -105,9 +108,9 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
       } catch { /* Evidência inválida não é apresentada como resultado homologado. */ }
     }
   }
-  // O campo de apresentação é derivado dos dados já versionados; mantemos o hash v1 compatível com eventos pendentes.
+  // O campo de apresentação é derivado dos dados já versionados e fica fora do hash.
   const dadosVersionados = { ...dados, resultados: resultados.map(({ situacao_forca_sugerida: _situacao, ...item }) => item) };
-  const versao = createHash("sha256").update(serializarPrevia(jsonValueSchema.parse(["gestao-campeira-previa-v1", { dados: dadosVersionados, config, fase: volta.fase, numero_volta: volta.numero_volta, evidencias }]))).digest("hex");
+  const versao = createHash("sha256").update(serializarPrevia(jsonValueSchema.parse(["gestao-campeira-previa-v2", { dados: dadosVersionados, config, fase: volta.fase, numero_volta: volta.numero_volta, evidencias }]))).digest("hex");
   return { status: 200, dados: { ...dados, apuracao_final_sugerida: apuracaoFinal, resultado_homologado: resultadoHomologado, versao } } as const;
 }
 

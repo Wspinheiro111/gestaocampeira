@@ -13,7 +13,6 @@ import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
 import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
-import { registrarResgate } from "./prefila/resgatar.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarOrdem } from "./voltas/ordem.js";
 import { registrarChamada } from "./cancha/chamar.js";
@@ -45,6 +44,7 @@ import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
+import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
 
 const configSchema = z.object({
@@ -151,7 +151,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
-      registrarResgate(api, db, configuracao.portalUrl, configuracao.perfilTermico);
+      registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {

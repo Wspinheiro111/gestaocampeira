@@ -8,6 +8,7 @@ import { resultadoBinarioSchema, revisaoJulgamentoSchema, utcTimestampSchema, uu
 import { audit_logs, canchas, homologacao_pin, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, rodeios, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
+import { atualizarEliminacao } from "./eliminacao.js";
 import { recalcularRevisao } from "./recalcular-revisao.js";
 import type { Placar } from "../realtime/placar.js";
 import { avisarBrete } from "../realtime/brete.js";
@@ -38,6 +39,7 @@ export async function aplicarRevisao(tx: Transacao, entrada: Revisao) {
   await tx.update(julgamentos).set({ is_superseded: 1 }).where(and(eq(julgamentos.id, ativo.id), eq(julgamentos.is_superseded, 0)));
   await tx.insert(julgamentos).values({ ...ativo, id: entrada.substituto_id, client_mutation_id: entrada.client_mutation_id, resultado_binario: entrada.resultado_binario, is_superseded: 0, superseded_by: null, conflict_review_required: 0, juiz_id: entrada.actor_id, device_id: entrada.device_id, hub_event_seq: null, synced_at: null, occurred_at: entrada.revisado_em, created_at: entrada.revisado_em });
   await tx.update(julgamentos).set({ superseded_by: entrada.substituto_id }).where(eq(julgamentos.id, ativo.id));
+  await atualizarEliminacao(tx, { modalidade, volta, inscricao_id: ativo.inscricao_id, quando: entrada.revisado_em });
   if (alvo.conflict_review_required === 1) await tx.update(julgamentos).set({ conflict_review_required: 0 }).where(eq(julgamentos.id, alvo.id));
   await tx.insert(audit_logs).values({ id: entrada.audit_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, entidade_alvo: "julgamentos", registro_id: alvo.id, acao: "REVISAR_JULGAMENTO", usuario_id: entrada.actor_id, pin_verificado: 1, valor_anterior_json: JSON.stringify({ julgamento_ativo_id: ativo.id, resultado_binario: ativo.resultado_binario }), valor_novo_json: JSON.stringify({ julgamento_id: entrada.substituto_id, resultado_binario: entrada.resultado_binario }), motivo: entrada.motivo, device_id: entrada.device_id, created_at: entrada.revisado_em });
   await tx.insert(homologacao_pin).values({ id: entrada.pin_evidencia_id, client_mutation_id: entrada.client_mutation_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, volta_id: alvo.volta_id, usuario_id: entrada.actor_id, audit_log_id: entrada.audit_id, acao: "REVISAR_JULGAMENTO", verificado_em: entrada.revisado_em });

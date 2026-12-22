@@ -9,6 +9,7 @@ import type { Armada } from "@gestao-campeira/engines";
 import { audit_logs, canchas, inscricao_membros, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
+import { atualizarEliminacao } from "./eliminacao.js";
 import { filaAvancouDesde } from "./fila.js";
 import type { Placar } from "../realtime/placar.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
@@ -71,6 +72,7 @@ export async function aplicarDesfazer(tx: Transacao, entrada: Desfazer): Promise
   }
   await tx.update(julgamentos).set({ is_superseded: 1 }).where(and(eq(julgamentos.id, alvo.id), eq(julgamentos.is_superseded, 0)));
   await tx.update(ordem_chamada).set({ status: "NA_BRETE", concluido_em: null, ordem_membro_atual: antes.ordem_membro_atual, competidor_atual_id: antes.competidor_atual_id }).where(eq(ordem_chamada.id, fila.id));
+  await atualizarEliminacao(tx, { modalidade, volta, inscricao_id: alvo.inscricao_id, quando: entrada.desfeito_em });
   await tx.insert(audit_logs).values({ id: entrada.audit_id, tenant_id: entrada.tenant_id, rodeio_id: entrada.rodeio_id, entidade_alvo: "julgamentos", registro_id: alvo.id, acao: "DESFAZER_JULGAMENTO", usuario_id: entrada.actor_id, motivo: "Correção imediata na janela de cinco segundos", device_id: entrada.device_id, valor_anterior_json: JSON.stringify({ resultado_binario: alvo.resultado_binario }), valor_novo_json: JSON.stringify({ is_superseded: 1, ...(entrada.ocorrido_no_dispositivo_em ? { ocorrido_no_dispositivo_em: entrada.ocorrido_no_dispositivo_em } : {}) }), created_at: entrada.desfeito_em });
 }
 

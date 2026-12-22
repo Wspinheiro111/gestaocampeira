@@ -30,6 +30,15 @@ describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
     expect(contem(impressao, "-".repeat(perfil.larguraMm === 58 ? 32 : 48))).toBe(true);
   });
 
+  it("identifica a recompra no comprovante, mesmo emitida no balcão", () => {
+    const impressao = imprimirInscricao(perfil, {
+      ...rodeio, codigo: "SEC-0043", modalidade: "Duelo Individual", integrantes: ["Pedro Souza"], posicao: null, valorCentavos: 15000, pagamento: "DINHEIRO",
+      origemPortal: "https://rodeio.example", slug: "rodeio-da-semana", turbo: true, recompra: true,
+    });
+    expect(contem(impressao, "COMPROVANTE DE RECOMPRA")).toBe(true);
+    expect(contem(impressao, "TURBO")).toBe(false);
+  });
+
   it("gera recibo de racha com assinatura, data e valor por extenso", () => {
     const impressao = imprimirPremiacao(perfil, {
       ...rodeio, codigo: "PR-0042", modalidade: "Laço Dupla", forca: "A", colocacao: "RACHA",

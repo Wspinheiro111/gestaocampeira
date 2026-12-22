@@ -62,7 +62,7 @@ it("exige PIN e prévia atual antes de aplicar corte e criar a próxima classifi
       await consulta.execute("PRAGMA recursive_triggers = OFF");
       await expect(consulta.execute({ sql: "DELETE FROM voltas_baterias WHERE id = ?", args: [volta_id] })).rejects.toThrow();
       await expect(consulta.execute({ sql: "INSERT OR REPLACE INTO voltas_baterias SELECT * FROM voltas_baterias WHERE id = ?", args: [volta_id] })).rejects.toThrow();
-      expect((await banco.select().from(inscricoes).where(eq(inscricoes.id, segunda.inscricao_id)))[0]?.eliminado).toBe(0);
+      expect((await banco.select().from(inscricoes).where(eq(inscricoes.id, segunda.inscricao_id)))[0]?.eliminado).toBe(1);
       const encerradaEm = new Date().toISOString();
       await banco.update(voltas_baterias).set({ status: "ENCERRADA", encerrada_em: encerradaEm }).where(eq(voltas_baterias.id, volta_id));
       const confirmacao = z.object({ versao: z.string(), pronta_para_conferencia: z.boolean() }).parse((await previa()).json());

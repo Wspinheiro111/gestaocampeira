@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { v7 } from "uuid";
 import type { z } from "zod";
 import { calculateAgeOnDate, membrosParaRodeioSchema } from "@gestao-campeira/contracts";
-import type { membroInscricaoSchema } from "@gestao-campeira/contracts";
+import type { CampoCadastro, membroInscricaoSchema } from "@gestao-campeira/contracts";
 import { categorias, competidores, entidades_tradicionalistas, modalidades, openDatabase } from "@gestao-campeira/db";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -61,7 +61,7 @@ export type CadastroConferido = { competidor: Competidor; situacao: "NOVO" | "CO
  * Junta o que foi informado com o cadastro nacional do CPF. Só preenche o que estava em branco: um dado já registrado nunca é trocado aqui.
  * Quando o informado contradiz o registrado, devolve os campos em conflito para a tela pedir conferência.
  */
-export function reconciliarCadastro(existente: Competidor | undefined, membro: Membro, agora: string): CadastroConferido | { conflitos: string[] } {
+export function reconciliarCadastro(existente: Competidor | undefined, membro: Membro, agora: string): CadastroConferido | { conflitos: CampoCadastro[] } {
   const { consentimento } = membro;
   if (!existente) {
     return { situacao: "NOVO", competidor: {
@@ -72,7 +72,7 @@ export function reconciliarCadastro(existente: Competidor | undefined, membro: M
       created_at: agora, updated_at: agora,
     } };
   }
-  const conflitos: string[] = [];
+  const conflitos: CampoCadastro[] = [];
   if (existente.data_nascimento && membro.data_nascimento && existente.data_nascimento !== membro.data_nascimento) conflitos.push("data_nascimento");
   if (existente.genero && membro.genero && existente.genero !== membro.genero) conflitos.push("genero");
   if (existente.responsavel_legal_cpf && consentimento && existente.responsavel_legal_cpf !== consentimento.responsavel_legal_cpf) conflitos.push("responsavel_legal");

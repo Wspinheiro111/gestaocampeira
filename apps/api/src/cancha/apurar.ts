@@ -2,6 +2,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { resultadoBinarioSchema, tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
 import { resolveNextPointer, TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
 import type { Armada } from "@gestao-campeira/engines";
+import { atualizarEliminacao } from "./eliminacao.js";
 import { canchas, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -59,6 +60,7 @@ export async function aplicarJulgamento(tx: Transacao, entrada: Entrada, opcoes:
     await tx.update(ordem_chamada).set({ ordem_membro_atual: proximo.ordem_membro_atual, competidor_atual_id: proximo.competidor_atual_id }).where(eq(ordem_chamada.id, fila.id));
   } else {
     await tx.update(ordem_chamada).set({ status: "CONCLUIDO", concluido_em: entrada.created_at }).where(eq(ordem_chamada.id, fila.id));
+    await atualizarEliminacao(tx, { modalidade, volta, inscricao_id: entrada.inscricao_id, quando: entrada.created_at });
     const [seguinte] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.status, "AGUARDANDO"))).orderBy(asc(ordem_chamada.posicao)).limit(1);
     if (seguinte) {
       if (!seguinte.competidor_atual_id) throw new ErroApuracao("Próxima inscrição não possui integrante válido.");

@@ -73,13 +73,11 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
       const membros = idsInscricoes.length
         ? await tx.select().from(inscricao_membros).where(inArray(inscricao_membros.inscricao_id, idsInscricoes))
         : [];
-      const idsCompetidores = [...new Set(membros.map(({ competidor_id }) => competidor_id))];
       const prefila = await tx.select().from(pre_inscricoes_fila).where(and(eq(pre_inscricoes_fila.rodeio_id, rodeio.id), eq(pre_inscricoes_fila.tenant_id, tenant.id)));
       const cpfs = [...new Set(prefila.flatMap((item) => z.array(membroInscricaoSchema).parse(JSON.parse(item.payload_membros_json)).map((membro) => membro.cpf)))];
-      const pessoas = idsCompetidores.length || cpfs.length
-        ? await tx.select().from(competidores).where(or(idsCompetidores.length ? inArray(competidores.id, idsCompetidores) : undefined,
-          cpfs.length ? inArray(competidores.cpf, cpfs) : undefined))
-        : [];
+      // Quem já se inscreveu em algum rodeio desta entidade vai junto: no balcão, a secretaria completa o cadastro pelo CPF ou nome sem depender da internet.
+      const daEntidade = tx.select({ id: inscricao_membros.competidor_id }).from(inscricao_membros).innerJoin(inscricoes, eq(inscricoes.id, inscricao_membros.inscricao_id)).where(eq(inscricoes.tenant_id, tenant.id));
+      const pessoas = await tx.select().from(competidores).where(or(inArray(competidores.id, daEntidade), cpfs.length ? inArray(competidores.cpf, cpfs) : undefined));
       const modalidadesDoRodeio = await tx.select().from(modalidades).where(and(eq(modalidades.rodeio_id, rodeio.id), eq(modalidades.tenant_id, tenant.id)));
       const idsModalidades = modalidadesDoRodeio.map(({ id }) => id);
       const auditorias = await tx.select().from(audit_logs).where(and(eq(audit_logs.rodeio_id, rodeio.id), eq(audit_logs.tenant_id, tenant.id)));

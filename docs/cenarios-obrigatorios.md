@@ -13,7 +13,7 @@ Onde cada cenário é exercitado. Um teste automatizado verde não aprova equipa
 | 10. PIN no servidor | `apps/api/test/homologar.test.ts`, `apps/api/test/racha.test.ts` | PIN ausente, curto, errado e de outro perfil; auditoria com `pin_verificado = 1`. |
 | 13. Portão pré-voo | `apps/hub-lan/test/cenario-13-pre-voo.test.ts`, `apps/web/test/e2e/pre-voo.mjs` | Recusa 409, os seis testes e a liberação, também pelo navegador com HTTPS. |
 | 15. Idempotência | `apps/api/test/cenario-15-idempotencia.test.ts` | O mesmo lote e o mesmo aviso de Pix três vezes; compara todas as linhas de todas as tabelas. |
-| 18. Atraso anti-gafe | `apps/api/test/placar.test.ts` | Desfazer dentro do atraso, inclusive com reinício do Hub. A página do overlay é da Etapa 5; aqui se prova o evento. |
+| 18. Atraso anti-gafe | `apps/api/test/placar.test.ts`, `apps/web/test/e2e/midia.mjs` | Desfazer dentro do atraso, inclusive com reinício do Hub. Na tela, `apps/web/test/e2e/midia.mjs`: o lançamento desfeito não aparece no telão nem na transmissão. |
 | 20. Isolamento e botão de pânico | `apps/api/test/sessao.test.ts`, `apps/api/test/contingencia.test.ts`, `apps/api/test/contingencia-carga.test.ts` | Entidades separadas; PDF e CSV com 300 inscrições e 1.200 armadas. |
 
 ## Gate da Etapa 2
@@ -25,7 +25,7 @@ Onde cada cenário é exercitado. Um teste automatizado verde não aprova equipa
 | 6. Duelo | `packages/engines/test/cancha.test.ts`, `apps/api/test/balcao.test.ts` |
 | 8. Trava D-5 | `packages/engines/test/financas.test.ts`, `apps/api/test/checkout.test.ts` |
 | 11. Menor de 18 anos | `packages/contracts/test/contracts.test.ts`, `apps/api/test/prefila.test.ts`, `apps/api/test/checkout.test.ts` |
-| 12. Sem dado pessoal em rota pública | `packages/engines/test/secretaria.test.ts`, `apps/api/test/checkout.test.ts`. Falta em `/telao` e `/overlay`, que são da Etapa 5. |
+| 12. Sem dado pessoal em rota pública | `packages/engines/test/secretaria.test.ts`, `apps/api/test/checkout.test.ts`, `apps/web/test/e2e/midia.mjs`, `apps/web/test/e2e/portal.mjs`. Os dois últimos procuram dado pessoal em tudo o que chegou ao navegador. |
 | 16 e 17. Todos erram; refugo | `packages/engines/test/cancha.test.ts` |
 | 19. Racha e piso | `packages/engines/test/financas.test.ts`, `packages/engines/test/fechamento.test.ts`, `apps/api/test/racha.test.ts` |
 

@@ -60,6 +60,7 @@ O envio é um ato de alguém, nunca automático, e só depois que o rodeio acaba
 O pedido segue o formato [Standard Webhooks](https://www.standardwebhooks.com/): `webhook-id`, `webhook-timestamp` e `webhook-signature` (`v1,` seguido do HMAC-SHA256 em base64 de `id.timestamp.corpo`). A chave do HMAC são os bytes do texto em `EXTERNAL_ERP_WEBHOOK_SECRET`; uma biblioteca pronta que espera segredo no formato `whsec_` com base64 precisa receber `whsec_` + o texto em base64.
 
 - O destino é o endereço da entidade (`tenants.webhook_erp_url`) ou, sem ele, `EXTERNAL_ERP_WEBHOOK_URL`. Precisa ser HTTPS. Só o endereço padrão da instalação aceita a própria máquina, para teste.
+- O patrão cadastra o endereço da entidade em **Preparar o rodeio > Fechamento** (`POST /rodeios/:id/erp`), com motivo. Ele só alcança a internet: rede interna é recusada no cadastro e de novo no envio, quando o nome vira endereço IP. Depois de gravado, a tela e a auditoria mostram só o servidor, porque o link pode levar uma chave.
 - Qualquer resposta 2xx conta como recebido. Redirecionamento não é seguido. O limite é de 15 segundos.
 - Se o ERP recusar ou não responder, a rota devolve HTTP 502 e nada é marcado. Repetir com o mesmo `client_mutation_id` manda o mesmo `webhook-id`, para o ERP descartar uma cópia que já tenha recebido.
 - Uma solicitação nova manda a posição atual com outro identificador. O ERP deve ficar com a mais recente (`enviado_em`).
@@ -68,9 +69,7 @@ O pedido segue o formato [Standard Webhooks](https://www.standardwebhooks.com/):
 
 - **Nenhum ERP real foi exercitado.** O teste usa um servidor HTTP local. O formato do conteúdo é nosso; o GestãoCTG ou outro sistema precisa saber lê-lo.
 - O segredo do ERP é um só para a instalação. Entidades diferentes com ERPs diferentes dividem a mesma chave.
-- O endereço da entidade ainda não tem tela nem rota de cadastro. Endereço de rede interna com HTTPS não é bloqueado, então quem cadastra precisa ser de confiança.
 - `PATROCINIO` entra na conta, mas ainda não existe tela nem rota para lançar.
-- A tela do fechamento é da Etapa 5.
 
 ## O que foi testado
 

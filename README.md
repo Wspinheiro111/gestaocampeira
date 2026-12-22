@@ -12,7 +12,7 @@ Leia primeiro `SPEC_GESTAO_CAMPEIRA_v2.1.md`, que manda no produto, e `AGENTS.md
 | 2. Regras e impressão | Concluída. |
 | 3. Nuvem e Hub | Código e testes automatizados no [mapa dos cenários](docs/cenarios-obrigatorios.md). Aguarda revisão. |
 | 4. Telas de campo | Jurado, narrador e secretaria com testes automatizados. Aguarda revisão e uso nos aparelhos reais. |
-| 5. Pré-voo, telão, portal e painel | Só o pré-voo. |
+| 5. Pré-voo, telão, portal e painel | Telas prontas, com testes automatizados em navegador. Aguarda revisão e uso no parque, no OBS e em telão real. |
 | 6. Teste de caos e ponta a ponta | Não iniciada. |
 
 **Não use em rodeio oficial.** Teste automatizado verde não aprova impressora, tablet, rede do parque, certificado HTTPS, cobrança real no Asaas nem segurança. Os textos do termo de inscrição e da autorização do responsável por menor são provisórios e precisam de revisão jurídica.
@@ -38,7 +38,9 @@ O banco local padrão é `data/cloud.db`. As variáveis estão descritas em `.en
 | Hub | `pnpm --filter @gestao-campeira/hub-lan start` |
 | Telas | `pnpm --filter @gestao-campeira/web dev` |
 
-Os testes de navegador são `test:e2e:jurado`, `test:e2e:narrador`, `test:e2e:secretaria` e `test:e2e:prevoo`, no pacote `@gestao-campeira/web`. Todos os gates em banco descartável: `bash validation/run-gates.sh`.
+As telas leem `NEXT_PUBLIC_CLOUD_API_URL` e `NEXT_PUBLIC_HUB_API_URL` no momento da compilação.
+
+Os testes de navegador ficam no pacote `@gestao-campeira/web`: `test:e2e:cadastro`, `test:e2e:prevoo`, `test:e2e:portal`, `test:e2e:prefila`, `test:e2e:secretaria`, `test:e2e:jurado`, `test:e2e:narrador`, `test:e2e:midia` e `test:e2e:painel`. Todos os gates em banco descartável: `bash validation/run-gates.sh`.
 
 ## Pastas
 
@@ -54,7 +56,7 @@ Os testes de navegador são `test:e2e:jurado`, `test:e2e:narrador`, `test:e2e:se
 
 ## Documentação
 
-- **Antes do rodeio:** [cadastro de modalidades](docs/cadastro-modalidades.md), [inscrição online e pagamentos](docs/inscricao-e-pagamentos.md), [pré-voo](docs/preflight-preparacao.md), [conexões locais](docs/conexoes-locais.md).
-- **Durante:** [tela da secretaria](docs/secretaria.md), [balcão e recompra](docs/balcao-e-recompra.md), [impressão](docs/impressao.md), [jurado offline](docs/offline-jurado.md), [cockpit do narrador](docs/cockpit-narrador.md), [placar](docs/placar-reconexao.md), [estado da sincronização](docs/estado-sincronizacao.md), [contingência](docs/contingencia.md).
+- **Antes do rodeio:** [painel](docs/painel.md), [cadastro de modalidades](docs/cadastro-modalidades.md), [página do rodeio e pré-fila](docs/pagina-do-rodeio.md), [inscrição online e pagamentos](docs/inscricao-e-pagamentos.md), [pré-voo](docs/preflight-preparacao.md), [conexões locais](docs/conexoes-locais.md).
+- **Durante:** [tela da secretaria](docs/secretaria.md), [balcão e recompra](docs/balcao-e-recompra.md), [impressão](docs/impressao.md), [jurado offline](docs/offline-jurado.md), [cockpit do narrador](docs/cockpit-narrador.md), [telão e transmissão](docs/telao-e-transmissao.md), [placar](docs/placar-reconexao.md), [estado da sincronização](docs/estado-sincronizacao.md), [contingência](docs/contingencia.md).
 - **Resultado e encerramento:** [finais e premiação](docs/finais-e-premiacao.md), [créditos por chuva](docs/creditos-chuva.md), [encerramento](docs/encerramento-do-rodeio.md), [fechamento financeiro](docs/fechamento-financeiro.md).
 - **Projeto:** [cenários obrigatórios](docs/cenarios-obrigatorios.md), [identidade visual](docs/identidade-visual.md).

@@ -120,7 +120,7 @@ export function registrarEncerramento(api: FastifyInstance, banco: Banco): void 
         await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(resultado), created_at: evento.encerrado_em });
         return { dados: resultado, replay: false };
       }));
-      if (!replay) api.salas.to(`rodeio:${params.data.id}`).emit("rodeio:situacao", { rodeio_id: params.data.id, status: dados.status });
+      if (!replay) { api.salas.to(`rodeio:${params.data.id}`).emit("rodeio:situacao", { rodeio_id: params.data.id, status: dados.status }); await api.midia.avisarRodeio(params.data.id); }
       return reply.header("cache-control", "no-store").send(dados);
     } catch (erro) {
       if (erro instanceof ErroEncerramento) return reply.code(409).send({ erro: erro.message });

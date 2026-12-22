@@ -29,6 +29,7 @@ import { aplicarPorteira } from "../rodeios/porteira.js";
 import { aplicarInscricaoBalcao, eventoBalcaoSchema, tipoEventoBalcao } from "../inscricoes/balcao.js";
 import { ErroInscricao } from "../inscricoes/equipe.js";
 import { aplicarDecisaoOnline, eventoOnlineSchema, REGRAS_ONLINE } from "../inscricoes/online.js";
+import { avisarLote } from "../midia/sincronia.js";
 import { comCadastrosDoHub, ErroCadastro, traduzirCompetidores } from "./cadastros.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -60,6 +61,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
     const lote = loteSchema.safeParse(request.body);
     if (!hub.success || !lote.success) return reply.code(422).send({ erro: "Lote de sincronização inválido." });
 
+    const aplicados: z.infer<typeof eventoSchema>[] = [];
     try {
       const recebidos = await banco.transaction(async (tx) => {
         let sequencia = await ultimaSequencia(tx, credencial.tenantId, hub.data);
@@ -252,9 +254,11 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
           });
           sequencia = evento.seq;
           respostas.push(ack);
+          aplicados.push(evento);
         }
         return respostas;
       });
+      await avisarLote(api, banco, aplicados);
       return reply.header("cache-control", "no-store").send({ recebidos });
     } catch (erro) {
       if (erro instanceof ErroSync) return reply.code(erro.status).send({ erro: erro.message });

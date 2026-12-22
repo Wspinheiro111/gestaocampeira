@@ -606,3 +606,62 @@ export const documentoImpressoSchema = z.strictObject({ tipo: z.enum(["INSCRICAO
 export const imprimirSchema = documentoImpressoSchema.extend({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200) });
 /** ENVIADO: a impressora aceitou os dados, o que não prova papel impresso. PREVIA: não há impressora ligada ao Hub, use o PDF. INCERTO: confira o papel antes de pedir outra via. */
 export const impressaoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ...documentoImpressoSchema.shape, estado: z.enum(["EM_ENVIO", "ENVIADO", "PREVIA", "INCERTO"]), criado_em: utcTimestampSchema, atualizado_em: utcTimestampSchema });
+
+/** Fase da volta como o banco guarda. */
+export const faseVoltaSchema = z.enum(["CLASSIFICATORIA", "FORCA_FINAL", "MATA_MATA", "DESEMPATE"]);
+export const AVISO_PARCIAL = "Parcial. O resultado só vale depois da homologação da Comissão Julgadora.";
+/*
+ * Retratos públicos de telão, transmissão e portal. São objetos fechados: um campo novo do banco nunca aparece sozinho em tela pública.
+ * Só entram armadas que já passaram do intervalo anti-gafe. Eliminação, força e campeão só entram depois da assinatura por PIN.
+ */
+const armadaMidiaSchema = z.strictObject({ numero: positiveCount, resultado: resultadoBinarioSchema, revisada: z.boolean() });
+const equipeMidiaSchema = z.strictObject({
+  inscricao_id: uuidV7Schema, codigo: nomeSchema, nome_equipe: z.string().nullable(), entidade: z.string().nullable(),
+  integrantes: z.array(publicCompetidorDTOSchema).min(1).max(10),
+});
+export type EquipeMidia = z.infer<typeof equipeMidiaSchema>;
+const voltaMidiaSchema = z.strictObject({
+  id: uuidV7Schema, modalidade_id: uuidV7Schema, modalidade: nomeSchema, numero: positiveCount, voltas_classificatorias: positiveCount, fase: faseVoltaSchema, forca: z.string().nullable(),
+  situacao: z.enum(["EM_ANDAMENTO", "AGUARDANDO_HOMOLOGACAO", "HOMOLOGADA"]),
+  homologada_em: utcTimestampSchema.nullable(), acordo_racha: z.boolean(), total_equipes: count, equipes_concluidas: count,
+});
+const breteMidiaSchema = z.strictObject({
+  equipe: equipeMidiaSchema, membro_atual: positiveCount.nullable(), positivas: count, armadas_feitas: count, armadas_total: positiveCount,
+  integrantes: z.array(z.strictObject({ competidor_id: uuidV7Schema, limite: positiveCount, armadas: z.array(armadaMidiaSchema) })).min(1).max(10),
+});
+const ultimaMidiaSchema = armadaMidiaSchema.extend({ julgamento_id: uuidV7Schema, codigo: nomeSchema, competidor: publicCompetidorDTOSchema, positivas_equipe: count });
+const linhaClassificacaoSchema = z.strictObject({
+  equipe: equipeMidiaSchema, positivas: count, armadas_feitas: count, armadas_total: positiveCount, acumulado: count.nullable(),
+  /** Nulo enquanto a volta não foi homologada. */
+  resultado: z.enum(["SEGUE", "ELIMINADA", "CAMPEA"]).nullable(), forca: z.string().nullable(),
+});
+export type LinhaClassificacao = z.infer<typeof linhaClassificacaoSchema>;
+export const cotaPatrocinioSchema = z.enum(["MASTER", "OURO", "PRATA", "APOIO"]);
+/** `logo` nula: o endereço cadastrado não serve para tela pública, e a tela mostra o nome da empresa. Endereço que começa com `/api/` é servido por esta API. */
+const patrocinadorMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, cota: cotaPatrocinioSchema, logo: z.string().min(1).nullable(), banner: z.string().min(1).nullable(), peso: positiveCount });
+export type PatrocinadorMidia = z.infer<typeof patrocinadorMidiaSchema>;
+const rodeioMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, entidade: nomeSchema, cidade_uf: nomeSchema, data_inicio: dateCivilSchema, status: statusRodeioSchema.exclude(["RASCUNHO"]) });
+const canchaMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, codigo: nomeSchema });
+
+/** `/overlay`: o mínimo para a faixa da transmissão. */
+export const retratoOverlaySchema = z.strictObject({
+  gerado_em: utcTimestampSchema, rodeio: rodeioMidiaSchema, cancha: canchaMidiaSchema, intervalo_rotacao_segundos: positiveCount,
+  volta: voltaMidiaSchema.nullable(), brete: breteMidiaSchema.nullable(), ultimas: z.array(ultimaMidiaSchema).max(5), campeas: z.array(equipeMidiaSchema), patrocinadores: z.array(patrocinadorMidiaSchema),
+});
+export type RetratoOverlay = z.infer<typeof retratoOverlaySchema>;
+/** `/telao`: acrescenta a fila e a classificação. `total_na_classificacao` diz quantas equipes existem quando a lista vem cortada. */
+export const retratoTelaoSchema = retratoOverlaySchema.extend({ proximas: z.array(equipeMidiaSchema).max(5), classificacao: z.array(linhaClassificacaoSchema), total_na_classificacao: count });
+export type RetratoTelao = z.infer<typeof retratoTelaoSchema>;
+
+/** `em_conferencia`: há algo a corrigir na volta e nenhum número é publicado até a mesa conferir. */
+const canchaPortalSchema = retratoTelaoSchema.pick({ cancha: true, volta: true, brete: true, proximas: true, classificacao: true, total_na_classificacao: true }).extend({ em_conferencia: z.boolean() });
+const resultadoPortalSchema = z.strictObject({ modalidade_id: uuidV7Schema, modalidade: nomeSchema, forca: z.string().nullable(), colocacao: positiveCount, acordo_racha: z.boolean(), equipe: equipeMidiaSchema });
+/** Placar do portal. `dados_ate` é o último envio do Hub que chegou à nuvem: sem internet no parque, a tela precisa dizer que está atrasada. */
+export const placarPortalSchema = z.strictObject({
+  gerado_em: utcTimestampSchema, dados_ate: utcTimestampSchema.nullable(), rodeio: rodeioMidiaSchema,
+  canchas: z.array(canchaPortalSchema), resultados: z.array(resultadoPortalSchema), patrocinadores: z.array(patrocinadorMidiaSchema),
+});
+export type PlacarPortal = z.infer<typeof placarPortalSchema>;
+/** Aviso do canal público `/midia`: só diz que há retrato novo. `revisado` acende o selo de correção. */
+export const avisoMidiaSchema = z.strictObject({ cancha_id: uuidV7Schema, revisado: z.boolean() });
+export type AvisoMidia = z.infer<typeof avisoMidiaSchema>;

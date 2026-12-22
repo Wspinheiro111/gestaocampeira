@@ -59,6 +59,8 @@ import { registrarCreditos } from "./financeiro/creditos.js";
 import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
 import { registrarFechamento, registrarFechamentoNuvem } from "./financeiro/rotas-fechamento.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
+import { criarCanalMidia } from "./midia/canal.js";
+import { registrarMidia } from "./midia/rotas.js";
 import { ErroDocumento } from "./impressoes/documentos.js";
 import { registrarImpressoes } from "./impressoes/rotas.js";
 import type { EnviarImpressora } from "./impressoes/rotas.js";
@@ -143,6 +145,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     const sincronizacao = configuracao.servico === "HUB" ? criarSincronizacao(api, db, nuvemConfigurada) : null;
     api.decorate("sincronizacao", sincronizacao);
     const io = criarSalas(api, db, configuracao.webOrigin, sincronizacao ? async (socket, rodeioId) => { socket.emit("sistema:sync_status", await sincronizacao.ler(rodeioId)); } : undefined);
+    criarCanalMidia(api, db);
     const placar = criarPlacar(api, db);
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
     registrarAutenticacao(api, db);
@@ -153,6 +156,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarCreditos(api, db, configuracao.jwtSecret, configuracao.servico);
     const erp = configuracao.servico === "NUVEM" && configuracao.erp ? criarErp(configuracao.erp) : undefined;
     registrarFechamento(api, db, configuracao.servico, erp);
+    registrarMidia(api, db, configuracao.servico);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);

@@ -63,7 +63,7 @@ export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
       return { status: 201, dados, replay: false } as const;
     })).catch((erro: unknown) => { if (erro instanceof ErroOrdem) return { status: 409, erro: erro.message } as const; throw erro; });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
-    if (!resultado.replay) api.salas.to(`cancha:${entrada.cancha_id}`).emit("ordem:gerada", resultado.dados);
+    if (!resultado.replay) { api.salas.to(`cancha:${entrada.cancha_id}`).emit("ordem:gerada", resultado.dados); api.midia.avisar(entrada.cancha_id); }
     return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
   });
 }

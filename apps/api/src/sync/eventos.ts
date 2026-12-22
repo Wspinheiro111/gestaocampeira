@@ -23,7 +23,7 @@ import { aplicarPagamentoPremio, ErroPremio, PAPEIS_CAIXA, pagamentoPremioEvento
 import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
-import { PAPEIS_CADASTRO } from "../rodeios/cadastro.js";
+import { PAPEIS_CADASTRO } from "../rodeios/mutacao.js";
 import { aplicarEncerramento, encerramentoEventoSchema, ErroEncerramento, PAPEIS_ENCERRAMENTO } from "../rodeios/encerrar.js";
 import { aplicarPorteira } from "../rodeios/porteira.js";
 import { aplicarInscricaoBalcao, eventoBalcaoSchema, tipoEventoBalcao } from "../inscricoes/balcao.js";

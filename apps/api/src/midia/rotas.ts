@@ -99,9 +99,10 @@ export function registrarMidia(api: FastifyInstance, banco: Banco, servico: Serv
     } catch (erro) { return emConferencia(reply, erro); }
   });
 
+  // Vale também para rodeio em rascunho: é a imagem que o próprio painel mostra depois de enviar.
   api.get("/api/v1/midia/patrocinadores/:id/:tipo", LIMITE_LAN, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema, tipo: z.enum(["logo", "banner"]) }).safeParse(request.params);
-    const [linha] = params.success ? await banco.select({ item: patrocinadores_midia, status: rodeios.status }).from(patrocinadores_midia).innerJoin(rodeios, eq(rodeios.id, patrocinadores_midia.rodeio_id)).innerJoin(tenants, eq(tenants.id, patrocinadores_midia.tenant_id))
+    const [linha] = params.success ? await banco.select({ item: patrocinadores_midia }).from(patrocinadores_midia).innerJoin(tenants, eq(tenants.id, patrocinadores_midia.tenant_id))
       .where(and(eq(patrocinadores_midia.id, params.data.id), eq(patrocinadores_midia.ativo, 1), eq(tenants.ativo, 1))) : [];
     const valor = !linha || !params.success ? null : params.data.tipo === "logo" ? linha.item.logo_url : linha.item.banner_telao_url;
     const imagem = valor ? lerImagemEmbutida(valor) : null;

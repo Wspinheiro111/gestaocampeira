@@ -175,6 +175,81 @@ export const porteiraEventoSchema = z.strictObject({ modalidade_id: uuidV7Schema
 export type PorteiraEvento = z.infer<typeof porteiraEventoSchema>;
 
 export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
+const versaoLinhaSchema = z.string().regex(/^[0-9a-f]{16}$/, "Versão inválida.");
+const textoCadastro = (maximo: number) => z.string().trim().min(1, "Preencha este campo.").max(maximo, `Use até ${maximo} caracteres.`);
+export const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
+/** Vira o endereço público `/r/[slug]`: sem acento, sem espaço e sem nada que precise ser codificado no link. */
+export const slugRodeioSchema = z.string().trim().min(3, "Use pelo menos 3 caracteres.").max(80, "Use até 80 caracteres.").regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use só letras minúsculas sem acento, números e hífens.");
+/** O intervalo de conferência nunca é zero: ele dá tempo de desfazer um toque errado antes de ir ao ar. */
+export const midiaCadastroSchema = z.strictObject({
+  intervaloRotacaoSegundos: z.number().int().min(3, "Use de 3 a 120 segundos.").max(120, "Use de 3 a 120 segundos."),
+  broadcastDelayMs: z.number().int().min(1000, "Use de 1 a 30 segundos.").max(30_000, "Use de 1 a 30 segundos."),
+  mostrarPatrocinadoresOverlay: z.boolean(),
+});
+const DURACAO_MAXIMA_DIAS = 30;
+export const rodeioCadastroSchema = z.strictObject({
+  nome: textoCadastro(120), slug: slugRodeioSchema, local_parque: textoCadastro(120), cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
+  data_inicio: dateCivilSchema, data_fim: dateCivilSchema, aceitar_cartao_online: flagSchema,
+  cartao_cutoff_dias_antes: z.number().int().min(5, "O cartão fecha no mínimo 5 dias antes do início.").max(60, "Use até 60 dias."), midia: midiaCadastroSchema,
+}).superRefine((v, ctx) => {
+  const dias = (Date.parse(v.data_fim) - Date.parse(v.data_inicio)) / 86_400_000;
+  if (dias < 0) ctx.addIssue({ code: "custom", path: ["data_fim"], message: "O fim não pode ser antes do início." });
+  else if (dias >= DURACAO_MAXIMA_DIAS) ctx.addIssue({ code: "custom", path: ["data_fim"], message: `O rodeio pode durar até ${DURACAO_MAXIMA_DIAS} dias.` });
+});
+export type RodeioCadastro = z.infer<typeof rodeioCadastroSchema>;
+export const criarRodeioSchema = z.strictObject({ client_mutation_id: uuidV7Schema, rodeio: rodeioCadastroSchema });
+export const editarRodeioSchema = criarRodeioSchema.extend({ versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema.optional() });
+export const abrirInscricoesSchema = z.strictObject({ client_mutation_id: uuidV7Schema, versao_esperada: utcTimestampSchema });
+/** Leitura do cadastro. Não reaplica as travas: um registro antigo precisa abrir para ser corrigido. */
+export const rodeioConfiguradoSchema = z.strictObject({
+  id: uuidV7Schema, nome: z.string(), slug: z.string(), local_parque: z.string(), cidade: z.string(), uf: z.string(), data_inicio: z.string(), data_fim: z.string(),
+  regulamento_base: z.string(), modelo_cobranca: modeloCobrancaSchema, piso_minimo_centavos: centavosSchema, aceitar_cartao_online: flagSchema, cartao_cutoff_dias_antes: z.number().int(),
+  status: statusRodeioSchema, midia: configMidiaSchema, updated_at: utcTimestampSchema,
+});
+export type RodeioConfigurado = z.infer<typeof rodeioConfiguradoSchema>;
+
+/** Imagem já reduzida pelo navegador: endereço HTTPS ou o próprio arquivo embutido, que funciona no parque sem internet. */
+const imagemSchema = (maximo: number) => z.string().trim().min(1, "Escolha uma imagem.").max(maximo, "A imagem ficou grande demais. Envie uma menor.").nullable();
+export const LIMITE_LOGO = 120_000, LIMITE_BANNER = 260_000;
+export const cotaPatrocinioSchema = z.enum(["MASTER", "OURO", "PRATA", "APOIO"]);
+export const patrocinadorCadastroSchema = z.strictObject({
+  nome_empresa: textoCadastro(80), cota: cotaPatrocinioSchema, peso_rotacao: z.number().int().min(1, "Use de 1 a 10.").max(10, "Use de 1 a 10."),
+  exibir_telao: flagSchema, exibir_overlay: flagSchema, exibir_mobile: flagSchema, valor_cota_centavos: centavosSchema, ativo: flagSchema,
+});
+/** Sem o campo, a imagem gravada fica como está; nulo retira. */
+const imagensPatrocinador = { logo: imagemSchema(LIMITE_LOGO).optional(), banner: imagemSchema(LIMITE_BANNER).optional() };
+export const criarPatrocinadorSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrocinador: patrocinadorCadastroSchema, ...imagensPatrocinador });
+export const editarPatrocinadorSchema = criarPatrocinadorSchema.extend({ versao_esperada: versaoLinhaSchema });
+export const patrocinadorRodeioSchema = patrocinadorCadastroSchema.extend({ id: uuidV7Schema, nome_empresa: z.string(), peso_rotacao: z.number().int(), logo: z.string().nullable(), banner: z.string().nullable(), versao: versaoLinhaSchema });
+export type PatrocinadorRodeio = z.infer<typeof patrocinadorRodeioSchema>;
+
+export const configuracaoRodeioSchema = z.strictObject({
+  rodeio: rodeioConfiguradoSchema, patrocinadores: z.array(patrocinadorRodeioSchema), inscricoes: count,
+  /** Só o servidor: o link do ERP costuma trazer uma chave. */
+  erp_servidor: z.string().nullable(),
+  /** O que falta para abrir as inscrições. Vazio quando já pode abrir, ou quando já abriu. */
+  pendencias: z.array(z.string()),
+});
+export type ConfiguracaoRodeio = z.infer<typeof configuracaoRodeioSchema>;
+
+/** Quem trabalha no rodeio. O perfil de suporte da plataforma não é criado nem visto por aqui. */
+export const papelEquipeSchema = roleSchema.exclude(["SUPER_ADMIN"]);
+export const emailSchema = z.string().trim().toLowerCase().pipe(z.email("E-mail inválido.").max(254, "Use até 254 caracteres."));
+const PIN_OBVIO = new Set(["012345", "123456", "234567", "345678", "456789", "567890", "987654", "876543", "765432", "654321", "543210", "121212", "123123", "112233"]);
+export const pinNovoSchema = pinSchema.refine((pin) => new Set(pin).size > 1 && !PIN_OBVIO.has(pin), "Este PIN é fácil de adivinhar. Escolha outro.");
+/** O bcrypt só considera os primeiros 72 bytes: passar disso daria a impressão de uma senha mais forte do que a gravada. */
+export const senhaNovaSchema = z.string().min(10, "Use pelo menos 10 caracteres.").refine((senha) => new TextEncoder().encode(senha).length <= 72, "Use uma senha mais curta.");
+export const membroEquipeCadastroSchema = z.strictObject({ nome: textoCadastro(120), email: emailSchema.nullable(), papel: papelEquipeSchema, ativo: flagSchema });
+export const criarMembroEquipeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, membro: membroEquipeCadastroSchema.omit({ ativo: true }) });
+export const editarMembroEquipeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, membro: membroEquipeCadastroSchema, versao_esperada: versaoLinhaSchema, motivo: motivoCadastroSchema.optional() });
+export const definirPinSchema = z.strictObject({ client_mutation_id: uuidV7Schema, pin: pinNovoSchema.nullable() });
+export const definirSenhaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, senha: senhaNovaSchema.nullable() });
+export const membroEquipeSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), email: z.string().nullable(), papel: papelEquipeSchema, ativo: flagSchema, tem_pin: z.boolean(), tem_senha: z.boolean(), versao: versaoLinhaSchema });
+export type MembroEquipe = z.infer<typeof membroEquipeSchema>;
+export const equipeRodeioSchema = z.strictObject({ equipe: z.array(membroEquipeSchema), eu: uuidV7Schema, pode_editar: z.boolean() });
+export type EquipeRodeio = z.infer<typeof equipeRodeioSchema>;
+
+export const enderecoErpSchema = z.strictObject({ client_mutation_id: uuidV7Schema, url: z.string().trim().max(2_000).nullable(), motivo: motivoCadastroSchema });
 export const canchaEventTypeSchema = z.enum([
   "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
 ]);
@@ -636,7 +711,6 @@ const linhaClassificacaoSchema = z.strictObject({
   resultado: z.enum(["SEGUE", "ELIMINADA", "CAMPEA"]).nullable(), forca: z.string().nullable(),
 });
 export type LinhaClassificacao = z.infer<typeof linhaClassificacaoSchema>;
-export const cotaPatrocinioSchema = z.enum(["MASTER", "OURO", "PRATA", "APOIO"]);
 /** `logo` nula: o endereço cadastrado não serve para tela pública, e a tela mostra o nome da empresa. Endereço que começa com `/api/` é servido por esta API. */
 const patrocinadorMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, cota: cotaPatrocinioSchema, logo: z.string().min(1).nullable(), banner: z.string().min(1).nullable(), peso: positiveCount });
 export type PatrocinadorMidia = z.infer<typeof patrocinadorMidiaSchema>;

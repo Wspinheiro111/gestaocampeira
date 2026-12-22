@@ -45,7 +45,11 @@ import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "
 import { registrarEstadoJurado, registrarEstadoNarrador } from "./cancha/estado-jurado.js";
 import { registrarEncerramento } from "./rodeios/encerrar.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
-import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
+import { registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
+import { PAPEIS_CADASTRO } from "./rodeios/mutacao.js";
+import { registrarEquipe } from "./rodeios/equipe.js";
+import { registrarOrganizacao } from "./rodeios/organizacao.js";
+import { registrarPatrocinadores } from "./rodeios/patrocinadores.js";
 import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 import { registrarRecompraPublica } from "./prefila/recompra.js";
@@ -217,6 +221,9 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       });
       const pagamentos = configuracao.pagamentos ? criarPagamentos(configuracao.pagamentos) : undefined;
       registrarCadastro(api, db);
+      registrarOrganizacao(api, db);
+      registrarPatrocinadores(api, db);
+      registrarEquipe(api, db, configuracao.jwtSecret);
       registrarCheckout(api, db, pagamentos);
       registrarWebhooks(api, db, pagamentos);
       registrarFechamentoNuvem(api, db, erp);

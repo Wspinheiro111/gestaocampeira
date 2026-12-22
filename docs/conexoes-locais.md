@@ -8,4 +8,14 @@ Dentro de uma transação, todas as consultas devem usar o objeto `tx` recebido 
 
 Os testes abrem várias conexões e caminhos alternativos, verificam todos os parâmetros após transações sucessivas e exercitam gatilhos recursivos, erro no commit, rollback e escrita concorrente em outro processo. As migrations e os testes também conferem os gatilhos com `recursive_triggers` desligado explicitamente, para garantir que uma proteção não dependa apenas do parâmetro de conexão.
 
+## Quando outro programa segura o banco
+
+Um editor de SQLite com alteração pendente, uma migração ou outro processo pode manter a trava de escrita por mais de cinco segundos. Nesse caso o SQLite recusa a operação com `SQLITE_BUSY` e **deixa a instrução recusada em andamento na conexão**. Enquanto o coletor de lixo não a descarta, todo `COMMIT` seguinte falha com "SQL statements in progress", mesmo com o banco já livre. O defeito foi reproduzido em 22/12/2026: sem a correção, o Hub continuava recusando gravações depois que o outro programa terminava.
+
+O cliente local agora marca a conexão que recebeu essa recusa e a troca por uma nova, com os parâmetros reaplicados e conferidos, antes da próxima operação. A troca acontece com a fila do arquivo na mão, então nenhuma transação aberta é cortada.
+
+Na API, as gravações da operação repetem a transação inteira até seis vezes, consultando o recibo a cada uma. Se o banco continuar preso, a resposta é HTTP 503 com `Retry-After: 1`, nunca erro interno, e o aparelho pode repetir a mesma solicitação. Durante cada espera de cinco segundos o processo do Hub fica parado, porque a biblioteca local é síncrona. Por isso, **não abra o arquivo do Hub em outro programa com o rodeio em andamento**.
+
+O teste de `packages/db/test/conexoes-locais.test.ts` prende o banco por seis segundos a partir de outro processo, nas duas formas de gravar. `apps/api/test/caixa-ocupado.test.ts` faz o mesmo com o Hub real ao abrir o caixa e ao sortear a ordem.
+
 O cliente LibSQL usa um pool para reutilizar conexões concluídas. O projeto mantém um patch localizado na versão fixada da biblioteca para executar o commit e o rollback de limpeza pelo comando nativo, sem deixar uma instrução de controle pendente após um commit recusado. Testes no Linux verificam os descritores após 300 transações e dez falhas de commit; outros testes verificam que uma falha não deixa uma visão antiga dos dados e que as configurações são reaplicadas. O patch deve ser reavaliado a cada atualização do cliente.

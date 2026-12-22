@@ -41,6 +41,17 @@ O Hub leva, no início da operação, os cadastros de quem já se inscreveu em q
 
 O código gerado pelo celular depois do início chega ao Hub no ciclo seguinte de sincronização. Sem internet no parque, ele não chega: a secretaria inscreve a equipe pelos dados. Pagamento online que cai depois do início aparece em `online-pendentes` e exige decisão, descrita em [Inscrição online e pagamentos](inscricao-e-pagamentos.md).
 
+## Turno de caixa
+
+| Rota (`/api/v1/financeiro/caixa`) | Quem | O que faz |
+| :--- | :--- | :--- |
+| `POST /abrir` | Secretaria, tesoureiro | Abre o turno do próprio operador. Só um aberto por pessoa. |
+| `GET /:id` | Dono do turno ou tesoureiro | Totais por forma de pagamento, esperado e diferença. |
+| `POST /:id/fechar` | Dono do turno ou tesoureiro | Registra o valor contado e encerra. Não reabre. |
+| `GET /:id/comprovante` | Dono do turno ou tesoureiro | Comprovante térmico da SPEC 8.3. Só depois de fechado; pode ser reimpresso. |
+
+O esperado é o saldo inicial mais o que entrou e saiu **em dinheiro**. Pix, cartão e crédito por chuva aparecem no comprovante, mas não mudam a gaveta. Quem paga prêmio em dinheiro sem ter saldo fecha com esperado negativo, e o comprovante mostra o valor assim. A impressão em papel ainda não foi verificada em impressora real.
+
 ## Eliminação e recompra
 
 Em `ELIMINACAO_DIRETA`, a equipe que não alcança o mínimo da volta fica eliminada assim que a última armada é registrada. Desfazer ou revisar a armada recalcula na hora, nos dois sentidos.

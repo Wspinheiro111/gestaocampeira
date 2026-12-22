@@ -9,6 +9,6 @@ try {
   await db.transaction(async (tx) => {
     await tx.run(sql`UPDATE valor SET numero = numero + 1`);
     process.send?.("bloqueado");
-    await aguardar(250);
+    await aguardar(Number(process.env.GESTAO_CAMPEIRA_TEST_ESPERA ?? 250));
   });
 } finally { client.close(); }

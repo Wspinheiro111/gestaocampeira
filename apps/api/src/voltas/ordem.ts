@@ -7,6 +7,7 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import { canchas, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { repetirTransacao } from "../db/transacao.js";
 import { listarPendentes } from "../inscricoes/online.js";
 import { ErroOrdem, obterEntradas } from "./candidatas.js";
 
@@ -26,7 +27,7 @@ export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
     if (modalidade.tenant_id !== sessao.tenantId) return reply.code(404).send({ erro: "Modalidade não encontrada." });
     const entrada = corpo.data;
     const hash = createHash("sha256").update(JSON.stringify(["gerar-ordem", modalidade.id, sessao.actorId, entrada])).digest("hex");
-    const resultado = await banco.transaction(async (tx) => {
+    const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
       if (recibo) {
         if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
@@ -60,7 +61,7 @@ export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
       await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: modalidade.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "ORDEM_VOLTA_GERADA", payload_json: JSON.stringify(payload), occurred_at: agora });
       await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });
       return { status: 201, dados, replay: false } as const;
-    }).catch((erro: unknown) => { if (erro instanceof ErroOrdem) return { status: 409, erro: erro.message } as const; throw erro; });
+    })).catch((erro: unknown) => { if (erro instanceof ErroOrdem) return { status: 409, erro: erro.message } as const; throw erro; });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     if (!resultado.replay) api.salas.to(`cancha:${entrada.cancha_id}`).emit("ordem:gerada", resultado.dados);
     return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);

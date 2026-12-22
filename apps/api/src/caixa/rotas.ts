@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { centavosSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa, transacoes_financeiras } from "@gestao-campeira/db";
-import { exigirSessao } from "../auth/sessao.js";
+import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
+import { imprimirCaixa } from "@gestao-campeira/thermal";
+import type { PerfilBobina } from "@gestao-campeira/thermal";
+import { ErroDeSessao, exigirSessao } from "../auth/sessao.js";
+import { repetirTransacao } from "../db/transacao.js";
 import { SITUACOES_CAIXA } from "../financeiro/premios.js";
 import { conferirTurno } from "./turno.js";
 
@@ -23,27 +26,49 @@ const fechamento = z.strictObject({
   saldo_declarado_centavos: centavosSchema,
 });
 
-export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
-  api.get("/api/v1/financeiro/caixa/:id", async (request, reply) => {
-    const params = parametros.safeParse(request.params);
-    if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
+export function registrarCaixa(api: FastifyInstance, banco: Banco, perfil: PerfilBobina): void {
+  /** O turno do próprio operador; o tesoureiro vê o de todos. */
+  async function lerTurno(request: FastifyRequest, id: string) {
     try { await request.jwtVerify(); }
-    catch { return reply.code(401).send({ erro: "Sessão inválida ou expirada." }); }
-    const [turno] = await banco.select().from(sessoes_caixa).where(eq(sessoes_caixa.id, params.data.id));
-    if (!turno) return reply.code(404).send({ erro: "Turno de caixa não encontrado." });
+    catch { throw new ErroDeSessao(401, "Sessão inválida ou expirada."); }
+    const [linha] = await banco.select({ turno: sessoes_caixa, operador: usuarios.nome, evento: rodeios.nome, entidade: tenants.nome_entidade }).from(sessoes_caixa)
+      .innerJoin(usuarios, eq(usuarios.id, sessoes_caixa.operador_id)).innerJoin(rodeios, eq(rodeios.id, sessoes_caixa.rodeio_id)).innerJoin(tenants, eq(tenants.id, sessoes_caixa.tenant_id))
+      .where(eq(sessoes_caixa.id, id));
+    if (!linha) throw new ErroDeSessao(404, "Turno de caixa não encontrado.");
+    const { turno, ...identificacao } = linha;
     const sessao = await exigirSessao(banco, request, ["SECRETARIA", "TESOUREIRO"], turno.rodeio_id);
-    if (sessao.tenantId !== turno.tenant_id) return reply.code(404).send({ erro: "Turno de caixa não encontrado." });
-    if (sessao.papel === "SECRETARIA" && sessao.actorId !== turno.operador_id) return reply.code(403).send({ erro: "Este turno pertence a outro operador." });
-
+    if (sessao.tenantId !== turno.tenant_id) throw new ErroDeSessao(404, "Turno de caixa não encontrado.");
+    if (sessao.papel === "SECRETARIA" && sessao.actorId !== turno.operador_id) throw new ErroDeSessao(403, "Este turno pertence a outro operador.");
     const transacoes = await banco.select().from(transacoes_financeiras).where(and(
       eq(transacoes_financeiras.tenant_id, sessao.tenantId), eq(transacoes_financeiras.rodeio_id, turno.rodeio_id),
       eq(transacoes_financeiras.sessao_caixa_id, turno.id), eq(transacoes_financeiras.status, "PAGO"),
     ));
+    return { turno, identificacao, conferencia: conferirTurno(turno, transacoes) };
+  }
+
+  api.get("/api/v1/financeiro/caixa/:id", async (request, reply) => {
+    const params = parametros.safeParse(request.params);
+    if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
+    const { turno, conferencia } = await lerTurno(request, params.data.id);
     reply.header("cache-control", "no-store");
     return {
       sessao_id: turno.id, operador_id: turno.operador_id, aberto_em: turno.aberto_em, fechado_em: turno.fechado_em,
-      saldo_inicial_centavos: turno.saldo_inicial_centavos, ...conferirTurno(turno, transacoes),
+      saldo_inicial_centavos: turno.saldo_inicial_centavos, ...conferencia,
     };
+  });
+
+  /** Comprovante da SPEC 8.3. Só depois de fechado, quando os números não mudam mais; pode ser reimpresso. */
+  api.get("/api/v1/financeiro/caixa/:id/comprovante", async (request, reply) => {
+    const params = parametros.safeParse(request.params);
+    if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
+    const { turno, identificacao, conferencia: { totais_centavos: totais, esperado_centavos, declarado_centavos } } = await lerTurno(request, params.data.id);
+    if (!turno.fechado_em || declarado_centavos === null) return reply.code(409).send({ erro: "Feche o turno antes de imprimir o comprovante." });
+    const comprovante = imprimirCaixa(perfil, {
+      ...identificacao, abertoEm: turno.aberto_em, fechadoEm: turno.fechado_em, saldoInicialCentavos: turno.saldo_inicial_centavos,
+      totaisCentavos: { DINHEIRO: totais.DINHEIRO, PIX: totais.PIX, CARTAO: totais.CARTAO_CREDITO + totais.CARTAO_DEBITO }, creditoCentavos: totais.CREDITO,
+      esperadoCentavos: esperado_centavos, declaradoCentavos: declarado_centavos,
+    });
+    return reply.header("cache-control", "no-store").send({ comprovante_base64: Buffer.from(comprovante).toString("base64") });
   });
 
   api.post("/api/v1/financeiro/caixa/abrir", async (request, reply) => {
@@ -52,7 +77,7 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
     const entrada = corpo.data;
     const sessao = await exigirSessao(banco, request, ["SECRETARIA", "TESOUREIRO"], entrada.rodeio_id);
     const hash = createHash("sha256").update(JSON.stringify(["abrir-caixa", sessao.actorId, entrada])).digest("hex");
-    const resultado = await banco.transaction(async (tx) => {
+    const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
       if (recibo) {
         if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
@@ -82,7 +107,7 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
         result_json: JSON.stringify(dados), created_at: agora,
       });
       return { status: 201, dados } as const;
-    });
+    }));
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
   });
@@ -103,7 +128,7 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
     const sessao = await exigirSessao(banco, request, ["SECRETARIA", "TESOUREIRO"], caixa.rodeio);
     if (sessao.tenantId !== caixa.tenant) return reply.code(404).send({ erro: "Turno de caixa não encontrado." });
     const hash = createHash("sha256").update(JSON.stringify(["fechar-caixa", params.data.id, sessao.actorId, entrada])).digest("hex");
-    const resultado = await banco.transaction(async (tx) => {
+    const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
       if (recibo) {
         if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
@@ -129,7 +154,7 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
         result_json: JSON.stringify(dados), created_at: agora,
       });
       return { status: 200, dados } as const;
-    });
+    }));
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
   });

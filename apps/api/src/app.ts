@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import Fastify, { LogController } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { canchas, databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
+import { bancoOcupado, canchas, databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarSincronizacao } from "./realtime/sincronizacao.js";
@@ -129,6 +129,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
           && erro.statusCode >= 400 && erro.statusCode < 500) {
         return reply.code(erro.statusCode).send({ erro: erro.statusCode === 429 ? "Muitas tentativas. Aguarde um minuto." : "Requisição inválida." });
       }
+      // Outro processo segura o banco (um editor de SQLite, por exemplo). Nada foi gravado e o aparelho pode repetir a mesma solicitação.
+      if (bancoOcupado(erro)) return reply.header("retry-after", "1").code(503).send({ erro: "Banco ocupado; tente novamente." });
       request.log.error({ id: request.id }, "Falha ao processar requisição");
       return reply.code(500).send({ erro: "Falha ao processar a requisição." });
     });
@@ -150,7 +152,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
       registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
-      registrarCaixa(api, db);
+      registrarCaixa(api, db, configuracao.perfilTermico);
       registrarOrdem(api, db);
       registrarChamada(api, db);
       registrarJulgamentos(api, db, placar);

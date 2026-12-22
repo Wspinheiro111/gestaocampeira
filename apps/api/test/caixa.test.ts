@@ -74,6 +74,8 @@ it("abre e fecha caixa no Hub com reenvio idempotente e evento transacional", as
     const comprovante = z.object({ comprovante_base64: z.string() }).parse(inscricao);
     expect(Buffer.from(comprovante.comprovante_base64, "base64").includes(Buffer.from("https://rodeio.example/r/38-rodeio-santo-angelo"))).toBe(true);
     expect(await (await inscrever()).json()).toEqual(inscricao);
+    const comprovar = () => fetch(`${base}/api/v1/financeiro/caixa/${dados.sessao_id}/comprovante`, { headers: { authorization: `Bearer ${token}` } });
+    expect((await comprovar()).status).toBe(409);
     const fechamento = { client_mutation_id: v7(), device_id: "balcao-1", saldo_declarado_centavos: 9900 };
     const encerrado = await post(`${dados.sessao_id}/fechar`, fechamento);
     expect(encerrado.status).toBe(200);
@@ -83,6 +85,10 @@ it("abre e fecha caixa no Hub com reenvio idempotente e evento transacional", as
     const resumo = await fetch(`${base}/api/v1/financeiro/caixa/${dados.sessao_id}`, { headers: { authorization: `Bearer ${token}` } });
     expect(resumo.status).toBe(200);
     expect(await resumo.json()).toMatchObject({ totais_centavos: { DINHEIRO: 0, PIX: 26000 }, esperado_centavos: 10000, declarado_centavos: 9900, diferenca_centavos: -100 });
+    const impresso = await comprovar();
+    expect(impresso.status).toBe(200);
+    const bobina = Buffer.from(z.object({ comprovante_base64: z.string() }).parse(await impresso.json()).comprovante_base64, "base64");
+    for (const parte of ["FECHAMENTO DE TURNO", "Saldo inicial: R$ 100,00", "Pix: R$ 260,00", "Esperado: R$ 100,00", "Declarado: R$ 99,00", "a: -R$ 1,00"]) expect(bobina.includes(Buffer.from(parte)), parte).toBe(true);
     const { client: consulta, db: banco } = await openDatabase({ url: databaseUrl });
     try {
       expect(await banco.select().from(sessoes_caixa)).toHaveLength(1);

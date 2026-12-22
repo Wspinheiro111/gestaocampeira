@@ -5,6 +5,7 @@ import type { PerfilBobina } from "../src/index.js";
 
 const rodeio = { entidade: "CTG do Laço", evento: "Rodeio da Semana" };
 const data = "2026-12-08T15:00:00.000Z";
+const turno = { operador: "Secretaria", abertoEm: "2026-12-08T11:00:00.000Z", fechadoEm: data };
 const perfis: PerfilBobina[] = [
   { larguraMm: 58, codificacao: "cp850" }, { larguraMm: 58, codificacao: "cp860" },
   { larguraMm: 80, codificacao: "cp850" }, { larguraMm: 80, codificacao: "cp860" },
@@ -69,12 +70,19 @@ describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
 
   it("compara declarado e esperado e inclui a referência do pré-voo", () => {
     const caixa = imprimirCaixa(perfil, {
-      ...rodeio, operador: "Secretaria", totaisCentavos: { DINHEIRO: 5050, PIX: 999, CARTAO: 1000 },
-      esperadoCentavos: 5050, declaradoCentavos: 5000,
+      ...rodeio, ...turno, saldoInicialCentavos: 1000, totaisCentavos: { DINHEIRO: 5050, PIX: 999, CARTAO: 1000 },
+      esperadoCentavos: 6050, declaradoCentavos: 6000,
     });
-    for (const parte of ["Secretaria", "Dinheiro: R$ 50,50", "Pix: R$ 9,99", "Esperado: R$ 50,50", "Declarado: R$ 50,00", "-R$ 0,50"]) {
-      expect(contem(caixa, parte)).toBe(true);
+    for (const parte of ["Secretaria", "Abertura: 08/12/2026, 08:00:00", "Fechamento: 08/12/2026, 12:00:00", "Dinheiro: R$ 50,50", "Pix: R$ 9,99", "o: R$ 10,00", "Saldo inicial: R$ 10,00", "Esperado: R$ 60,50", "Declarado: R$ 60,00", "a: -R$ 0,50", "Assinatura do operador"]) {
+      expect(contem(caixa, parte), parte).toBe(true);
     }
+    expect(contem(caixa, "dito por chuva")).toBe(false);
+    // Prêmio pago em dinheiro com a gaveta vazia: o turno fecha negativo e o comprovante precisa mostrar isso.
+    const negativo = imprimirCaixa(perfil, {
+      ...rodeio, ...turno, saldoInicialCentavos: 0, totaisCentavos: { DINHEIRO: -30000, PIX: 0, CARTAO: 0 }, creditoCentavos: 12000,
+      esperadoCentavos: -30000, declaradoCentavos: 0,
+    });
+    for (const parte of ["Dinheiro: -R$ 300,00", "dito por chuva: R$ 120,00", "Esperado: -R$ 300,00", "a: R$ 300,00"]) expect(contem(negativo, parte), parte).toBe(true);
     const preVoo = imprimirPreVoo(perfil, { ...rodeio, referencia: "PV-007", solicitadoEm: data });
     expect(contem(preVoo, "PV-007")).toBe(true);
     expect(contem(preVoo, `Bobina: ${perfil.larguraMm} mm`)).toBe(true);
@@ -84,9 +92,13 @@ describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
 it("valida centavos e neutraliza controles em textos de entrada", () => {
   const perfil: PerfilBobina = { larguraMm: 58, codificacao: "cp860" };
   expect(() => imprimirCaixa(perfil, {
-    ...rodeio, operador: "Secretaria", totaisCentavos: { DINHEIRO: 0, PIX: 0, CARTAO: 0 },
+    ...rodeio, ...turno, saldoInicialCentavos: 0, totaisCentavos: { DINHEIRO: 0, PIX: 0, CARTAO: 0 },
     esperadoCentavos: 1.5, declaradoCentavos: 1,
   })).toThrow(/inteiro em centavos/);
+  expect(() => imprimirCaixa(perfil, {
+    ...rodeio, ...turno, saldoInicialCentavos: 100, totaisCentavos: { DINHEIRO: 50, PIX: 0, CARTAO: 0 },
+    esperadoCentavos: 149, declaradoCentavos: 150,
+  })).toThrow(/não confere/);
   const inscricao = { ...rodeio, codigo: "SEC-0045", modalidade: "Laço Dupla", integrantes: ["João da Silva"], posicao: null, valorCentavos: 26000, origemPortal: "https://rodeio.example", slug: "rodeio-da-semana" };
   for (const conta of [
     { pagamento: "PIX", creditoCentavos: 26001 }, { pagamento: "PIX", creditoCentavos: 26000 }, { pagamento: "CRÉDITO", creditoCentavos: 25999 }, { pagamento: "CRÉDITO" }, { pagamento: "DINHEIRO", creditoCentavos: 1000, saldoCreditoCentavos: 1 },

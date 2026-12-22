@@ -7,6 +7,25 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { openDatabase } from "../src/client.js";
+import { bancoOcupado } from "../src/cliente-local.js";
+
+/** Outro programa com uma transação de escrita aberta. Devolve o controle quando a trava já existe. */
+async function prenderEmOutroProcesso(url: string, espera = 250) {
+  const filho = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./fixtures/trava-escrita.mts", import.meta.url))], {
+    env: { ...process.env, GESTAO_CAMPEIRA_TEST_DB: url, GESTAO_CAMPEIRA_TEST_ESPERA: String(espera) }, stdio: ["ignore", "ignore", "pipe", "ipc"],
+  });
+  let stderr = "";
+  filho.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+  const terminou = new Promise<number | null>((resolve, reject) => { filho.once("error", reject); filho.once("exit", resolve); });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      filho.once("message", (mensagem) => mensagem === "bloqueado" ? resolve() : reject(new Error("Sinal inesperado do processo de teste.")));
+      filho.once("error", reject);
+      filho.once("exit", (codigo) => reject(new Error(`Processo encerrou antes da trava: ${codigo}; ${stderr}`)));
+    });
+  } catch (erro) { if (filho.exitCode === null) filho.kill(); throw erro; }
+  return { terminar: async () => { expect(await terminou, stderr).toBe(0); } };
+}
 
 it("rejeita link simbólico quebrado sem criar um banco no destino", async () => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-link-quebrado-"));
@@ -62,21 +81,9 @@ it("reaplica PRAGMAs em cada conexão e preserva concorrência e rollback", asyn
     ]);
     expect((await primeiro.client.execute("SELECT numero FROM valor")).rows[0]?.[0]).toBe(2);
     await primeiro.client.execute("UPDATE valor SET numero = 0");
-    const filho = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./fixtures/trava-escrita.mts", import.meta.url))], {
-      env: { ...process.env, GESTAO_CAMPEIRA_TEST_DB: pathToFileURL(caminho).href }, stdio: ["ignore", "ignore", "pipe", "ipc"],
-    });
-    let stderr = "";
-    filho.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-    const terminou = new Promise<number | null>((resolve, reject) => { filho.once("error", reject); filho.once("exit", resolve); });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        filho.once("message", (mensagem) => mensagem === "bloqueado" ? resolve() : reject(new Error("Sinal inesperado do processo de teste.")));
-        filho.once("error", reject);
-        filho.once("exit", (codigo) => reject(new Error(`Processo encerrou antes da trava: ${codigo}; ${stderr}`)));
-      });
-      await segundo.db.transaction((tx) => tx.run(sql`UPDATE valor SET numero = numero + 1`));
-      expect(await terminou, stderr).toBe(0);
-    } finally { if (filho.exitCode === null) filho.kill(); }
+    const trava = await prenderEmOutroProcesso(pathToFileURL(caminho).href);
+    await segundo.db.transaction((tx) => tx.run(sql`UPDATE valor SET numero = numero + 1`));
+    await trava.terminar();
     expect((await primeiro.client.execute("SELECT numero FROM valor")).rows[0]?.[0]).toBe(2);
     await primeiro.client.execute("UPDATE valor SET numero = 0");
     await Promise.all(Array.from({ length: 40 }, (_, i) => (i % 2 ? primeiro.db : segundo.db).transaction((tx) => tx.run(sql`UPDATE valor SET numero = numero + 1`))));
@@ -102,3 +109,27 @@ it("reaplica PRAGMAs em cada conexão e preserva concorrência e rollback", asyn
     finally { reaberto.client.close(); }
   } finally { primeiro.client.close(); segundo.client.close(); await rm(pasta, { recursive: true, force: true }); }
 }, 30_000);
+
+it("volta a gravar depois que outro programa segura o banco além da espera do SQLite", async () => {
+  const pasta = await mkdtemp(join(tmpdir(), "camp-ocupado-"));
+  const url = pathToFileURL(join(pasta, "local.db")).href;
+  const { client, db } = await openDatabase({ url });
+  const somar = () => db.transaction((tx) => tx.run(sql`UPDATE valor SET numero = numero + 1`));
+  const ler = async () => (await client.execute("SELECT numero FROM valor")).rows[0]?.[0];
+  try {
+    await client.executeMultiple("CREATE TABLE valor (numero INTEGER NOT NULL); INSERT INTO valor VALUES (0);");
+    // Cada volta deixa uma recusa de natureza diferente: a abertura da transação e a gravação fora dela.
+    for (const [indice, gravar] of [somar, () => client.execute("UPDATE valor SET numero = numero + 1")].entries()) {
+      const trava = await prenderEmOutroProcesso(url, 6000);
+      const recusa: unknown = await gravar().then(() => null, (erro: unknown) => erro);
+      expect(bancoOcupado(recusa)).toBe(true);
+      await trava.terminar();
+      await somar();
+      await client.execute("UPDATE valor SET numero = numero + 1");
+      // Uma soma do outro programa e as duas de agora. A recusada não entrou.
+      expect(await ler()).toBe(3 * (indice + 1));
+      expect((await client.execute("PRAGMA recursive_triggers")).rows[0]?.[0]).toBe(1);
+      expect((await client.execute("PRAGMA synchronous")).rows[0]?.[0]).toBe(2);
+    }
+  } finally { client.close(); await rm(pasta, { recursive: true, force: true }); }
+}, 40_000);

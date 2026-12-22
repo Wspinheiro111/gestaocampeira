@@ -108,22 +108,39 @@ export function imprimirPremiacao(perfil: PerfilBobina, premio: IdentidadeRodeio
 
 export function imprimirCaixa(perfil: PerfilBobina, turno: IdentidadeRodeio & {
   operador: string;
+  abertoEm: string;
+  fechadoEm: string;
+  saldoInicialCentavos: number;
+  /** Entradas menos saídas do turno. Quem paga prêmio em dinheiro pode fechar com total negativo. */
   totaisCentavos: Record<"DINHEIRO" | "PIX" | "CARTAO", number>;
+  /** Crédito por chuva usado no balcão. Não é dinheiro e só aparece quando houve. */
+  creditoCentavos?: number;
   esperadoCentavos: number;
   declaradoCentavos: number;
 }): Uint8Array {
-  const esperado = valorPago(turno.esperadoCentavos);
+  const esperado = centavosInteiros(turno.esperadoCentavos);
   const declarado = valorPago(turno.declaradoCentavos);
+  const inicial = valorPago(turno.saldoInicialCentavos), credito = centavosInteiros(turno.creditoCentavos ?? 0);
+  const dinheiro = centavosInteiros(turno.totaisCentavos.DINHEIRO);
+  if (inicial + dinheiro !== esperado) throw new RangeError("O esperado do turno não confere com a abertura e o dinheiro recebido.");
   return renderizarDocumento(perfil, [
     ...cabecalho(turno, "FECHAMENTO DE TURNO"),
     texto(`Operador: ${turno.operador}`),
-    texto(`Dinheiro: ${formatarReais(centavosInteiros(turno.totaisCentavos.DINHEIRO))}`),
+    texto(`Abertura: ${horaDeBrasilia(turno.abertoEm)}`),
+    texto(`Fechamento: ${horaDeBrasilia(turno.fechadoEm)}`),
+    texto(`Dinheiro: ${formatarReais(dinheiro)}`),
     texto(`Pix: ${formatarReais(centavosInteiros(turno.totaisCentavos.PIX))}`),
     texto(`Cartão: ${formatarReais(centavosInteiros(turno.totaisCentavos.CARTAO))}`),
+    ...credito !== 0n ? [texto(`Crédito por chuva: ${formatarReais(credito)}`)] : [],
     separador,
+    texto(`Saldo inicial: ${formatarReais(inicial)}`),
     texto(`Esperado: ${formatarReais(esperado)}`),
     texto(`Declarado: ${formatarReais(declarado)}`),
     texto(`Diferença: ${formatarReais(declarado - esperado)}`),
+    separador,
+    texto(""),
+    texto("________________________"),
+    texto("Assinatura do operador"),
   ]);
 }
 

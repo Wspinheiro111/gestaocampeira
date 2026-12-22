@@ -32,9 +32,21 @@ function obterFila(caminho: string): FilaArquivo {
   fila.referencias++;
   return fila;
 }
+/** Outra conexão segura o banco. Nada foi gravado e a operação pode ser repetida. */
+export function bancoOcupado(erro: unknown): boolean {
+  let atual: unknown = erro;
+  for (let i = 0; i < 6 && typeof atual === "object" && atual !== null; i++) {
+    if ("code" in atual && typeof atual.code === "string" && /^SQLITE_(BUSY|LOCKED)/u.test(atual.code)) return true;
+    atual = "cause" in atual ? atual.cause : null;
+  }
+  return false;
+}
 export class ClienteLocal implements Client {
   private fila: FilaArquivo;
   private configurada = false;
+  // O SQLite deixa em andamento a instrução recusada por banco ocupado. Enquanto o coletor de lixo não a descarta, todo COMMIT
+  // seguinte nessa conexão falha, mesmo com o banco já livre. Por isso ela é trocada antes do próximo uso.
+  private presa = false;
   private encerrada = false;
   constructor(private readonly original: Client, caminho: string) { this.fila = obterFila(caminho); }
 
@@ -47,7 +59,14 @@ export class ClienteLocal implements Client {
       await this.preparar(true);
     } finally { liberar(); }
   }
+  private readonly conferirErro = (erro: unknown): void => { this.configurada = false; if (bancoOcupado(erro)) this.presa = true; };
   private async preparar(forcar = false): Promise<void> {
+    if (this.presa && !this.encerrada) {
+      // Quem chama já segura a fila do arquivo, então nenhuma transação deste cliente usa a conexão antiga.
+      await this.original.reconnect();
+      this.presa = false;
+      this.configurada = false;
+    }
     if (this.configurada && !forcar) return;
     this.configurada = false;
     for (const comando of ["PRAGMA query_only = OFF", "PRAGMA foreign_keys = ON", "PRAGMA synchronous = FULL", "PRAGMA busy_timeout = 5000", "PRAGMA recursive_triggers = ON"]) await this.original.execute(comando);
@@ -62,6 +81,7 @@ export class ClienteLocal implements Client {
   private async executar<T>(acao: () => Promise<T>): Promise<T> {
     const liberar = await this.fila.adquirir();
     try { await this.preparar(); return await acao(); }
+    catch (erro) { if (bancoOcupado(erro)) this.conferirErro(erro); throw erro; }
     finally { liberar(); }
   }
   execute(stmt: InStatement): Promise<ResultSet>;
@@ -97,8 +117,8 @@ export class ClienteLocal implements Client {
       }
       const transacao = await this.original.transaction(mode);
       this.configurada = false;
-      return new TransacaoLocal(transacao, liberar, () => { this.configurada = false; });
-    } catch (erro) { this.configurada = false; liberar(); throw erro; }
+      return new TransacaoLocal(transacao, liberar, this.conferirErro);
+    } catch (erro) { this.conferirErro(erro); liberar(); throw erro; }
   }
   close(): void {
     if (this.encerrada) return;
@@ -121,24 +141,20 @@ export class ClienteLocal implements Client {
 }
 
 class TransacaoLocal implements Transaction {
-  constructor(private readonly original: Transaction, private readonly liberar: () => void, private readonly invalidarConfiguracao: () => void) {}
-  execute(stmt: InStatement): Promise<ResultSet> { return this.original.execute(stmt); }
-  batch(stmts: InStatement[]): Promise<ResultSet[]> { return this.original.batch(stmts); }
-  executeMultiple(sql: string): Promise<void> { return this.original.executeMultiple(sql); }
+  constructor(private readonly original: Transaction, private readonly liberar: () => void, private readonly conferirErro: (erro: unknown) => void) {}
+  private async observar<T>(acao: () => Promise<T>): Promise<T> {
+    try { return await acao(); }
+    catch (erro) { this.conferirErro(erro); throw erro; }
+  }
+  execute(stmt: InStatement): Promise<ResultSet> { return this.observar(() => this.original.execute(stmt)); }
+  batch(stmts: InStatement[]): Promise<ResultSet[]> { return this.observar(() => this.original.batch(stmts)); }
+  executeMultiple(sql: string): Promise<void> { return this.observar(() => this.original.executeMultiple(sql)); }
   async commit(): Promise<void> {
-    try { await this.original.commit(); }
-    catch (erro) {
-      this.invalidarConfiguracao();
-      throw erro;
-    }
+    try { await this.observar(() => this.original.commit()); }
     finally { if (this.original.closed) this.liberar(); }
   }
   async rollback(): Promise<void> {
-    try { await this.original.rollback(); }
-    catch (erro) {
-      this.invalidarConfiguracao();
-      throw erro;
-    }
+    try { await this.observar(() => this.original.rollback()); }
     finally { try { if (!this.original.closed) this.original.close(); } finally { this.liberar(); } }
   }
   close(): void { try { this.original.close(); } finally { this.liberar(); } }

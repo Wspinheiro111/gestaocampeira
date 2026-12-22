@@ -53,6 +53,7 @@ import { criarErp, erpSchema } from "./adapters/erp.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
+import { registrarConsultaBalcao } from "./inscricoes/consulta-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
 import { registrarCreditos } from "./financeiro/creditos.js";
 import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
@@ -183,6 +184,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
+      registrarConsultaBalcao(api, db, entrada.enviarImpressora !== undefined);
       await registrarImpressoes(api, db, configuracao.portalUrl, configuracao.perfilTermico, entrada.enviarImpressora);
       registrarDecisoesOnline(api, db);
       registrarEncerramento(api, db);

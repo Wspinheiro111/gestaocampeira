@@ -17,13 +17,14 @@ import { aplicarInscricaoBalcao, conferirElegibilidade, creditosDaEquipe, integr
 import type { ComandoBalcao } from "./balcao.js";
 import { consentimentoDe, membroDoCadastro, resolverEquipe, simplificarTexto } from "./cadastro-balcao.js";
 import type { CadastroBalcao, CadastroPendente } from "./cadastro-balcao.js";
+import { vincularCavalos } from "./cavalo.js";
 import { ErroInscricao, gravarCadastro } from "./equipe.js";
 import type { Transacao } from "./equipe.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Escopo = { tenant_id: string; rodeio_id: string };
 type Pedido = z.infer<typeof consultaBalcaoSchema>;
-type Montagem = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id"> & { integrantes: Omit<ComandoBalcao["integrantes"][number], "id">[]; cadastros: (CadastroBalcao | CadastroPendente)[] };
+type Montagem = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id" | "cavalos_vinculados"> & { integrantes: Omit<ComandoBalcao["integrantes"][number], "id">[]; cadastros: (CadastroBalcao | CadastroPendente)[] };
 const rodeioSchema = z.strictObject({ id: uuidV7Schema });
 const recompraSchema = rodeioSchema.extend({ inscId: uuidV7Schema });
 const resultadoSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: z.number().int().positive().nullable(), comprovante_base64: z.string().optional() });
@@ -43,7 +44,7 @@ async function montarRecompra(tx: Transacao, escopo: Escopo, inscricaoId: string
   const membros = await integrantesDe(tx, origem);
   const pessoas = new Map((await tx.select().from(competidores).where(inArray(competidores.id, membros.map(({ competidor_id }) => competidor_id)))).map((pessoa) => [pessoa.id, pessoa]));
   return {
-    modalidade_id: escolhida.modalidade_id, categoria_id: escolhida.categoria_id, prefila_id: prefilaId, inscricao_origem_id: origem,
+    modalidade_id: escolhida.modalidade_id, categoria_id: escolhida.categoria_id, prefila_id: prefilaId, inscricao_origem_id: origem, cavalos_vinculados: [],
     integrantes: membros.map(({ competidor_id, nome_cavalo_opcional, chave_cavalo_compartilhado }) => ({ competidor_id, nome_cavalo_opcional, chave_cavalo_compartilhado })),
     cadastros: membros.map(({ competidor_id }) => {
       const competidor = pessoas.get(competidor_id);
@@ -61,7 +62,10 @@ async function montar(tx: Transacao, escopo: Escopo, pedido: Pedido, conferencia
     const [prefila] = await tx.select().from(pre_inscricoes_fila).where(and(eq(pre_inscricoes_fila.tenant_id, escopo.tenant_id), eq(pre_inscricoes_fila.rodeio_id, escopo.rodeio_id),
       eq(pre_inscricoes_fila.codigo_curto, pedido.codigo_curto), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO")));
     if (!prefila || prefila.expira_em <= agora) throw new ErroInscricao(404, "Código de pré-fila indisponível.");
-    if (prefila.inscricao_origem_id) return montarRecompra(tx, escopo, prefila.inscricao_origem_id, prefila.id);
+    if (prefila.inscricao_origem_id) {
+      if (pedido.cavalos_compartilhados) throw new ErroInscricao(409, "A recompra repete a equipe e os cavalos da primeira inscrição.");
+      return montarRecompra(tx, escopo, prefila.inscricao_origem_id, prefila.id);
+    }
     equipe = { modalidade_id: prefila.modalidade_id, categoria_id: prefila.categoria_id, prefila_id: prefila.id };
     membros = z.array(membroInscricaoSchema).parse(JSON.parse(prefila.payload_membros_json));
   } else {
@@ -69,8 +73,9 @@ async function montar(tx: Transacao, escopo: Escopo, pedido: Pedido, conferencia
     membros = pedido.membros;
   }
   const cadastros = await resolverEquipe(tx, membros, conferencias, agora);
-  return { ...equipe, inscricao_origem_id: null, cadastros, integrantes: cadastros.map(({ competidor, membro }) => ({
-    competidor_id: competidor.id, nome_cavalo_opcional: membro.nome_cavalo_opcional ?? null, chave_cavalo_compartilhado: membro.chave_cavalo_compartilhado ?? null })) };
+  const { chaves, vinculados } = await vincularCavalos(tx, { ...escopo, modalidade_id: equipe.modalidade_id }, cadastros.map(({ competidor, membro }) => ({ cpf: competidor.cpf, nome: competidor.nome, chave: membro.chave_cavalo_compartilhado ?? null })), pedido.cavalos_compartilhados ?? []);
+  return { ...equipe, inscricao_origem_id: null, cadastros, cavalos_vinculados: vinculados,
+    integrantes: cadastros.map(({ competidor, membro }, i) => ({ competidor_id: competidor.id, nome_cavalo_opcional: membro.nome_cavalo_opcional ?? null, chave_cavalo_compartilhado: chaves[i] ?? null })) };
 }
 
 export function responderErro(reply: FastifyReply, erro: unknown): FastifyReply {
@@ -126,11 +131,11 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Confira os dados da inscrição." });
     const { conferencias, ...dados } = corpo.data;
     if ("codigo_curto" in dados) {
-      const { codigo_curto, ...pagamento } = dados;
-      return receber(request, reply, params.data.id, "inscricao-turbo", { codigo_curto }, { ...pagamento, conferencias });
+      const { codigo_curto, cavalos_compartilhados, ...pagamento } = dados;
+      return receber(request, reply, params.data.id, "inscricao-turbo", { codigo_curto, cavalos_compartilhados }, { ...pagamento, conferencias });
     }
-    const { modalidade_id, categoria_id, membros, ...pagamento } = dados;
-    return receber(request, reply, params.data.id, "inscricao-turbo", { modalidade_id, categoria_id, membros }, { ...pagamento, conferencias });
+    const { modalidade_id, categoria_id, membros, cavalos_compartilhados, ...pagamento } = dados;
+    return receber(request, reply, params.data.id, "inscricao-turbo", { modalidade_id, categoria_id, membros, cavalos_compartilhados }, { ...pagamento, conferencias });
   });
 
   api.post("/api/v1/rodeios/:id/inscricoes/:inscId/recompra", async (request, reply) => {

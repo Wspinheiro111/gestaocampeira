@@ -252,14 +252,18 @@ const pagamentoBalcao = {
 const temPagamento = ({ metodo, creditos }: { metodo?: unknown; creditos?: unknown }) => metodo !== undefined || creditos !== undefined;
 const conferencias = z.array(z.strictObject({ cpf: cpfSchema, decisao: decisaoCadastroSchema })).min(1).max(10)
   .refine((itens) => new Set(itens.map(({ cpf }) => cpf)).size === itens.length, "Informe uma decisão por integrante.").optional();
-const equipeBalcao = { modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10) };
+/** Laçadores diferentes montando o mesmo cavalo: a fila passa a respeitar o descanso dele. O parceiro pode ser da própria equipe ou já estar inscrito na modalidade. */
+const cavalosCompartilhados = z.array(z.strictObject({ cpf: cpfSchema, com_cpf: cpfSchema }).refine(({ cpf, com_cpf }) => cpf !== com_cpf, "Escolha outra pessoa para dividir o cavalo.")).min(1).max(10)
+  .refine((pares) => new Set(pares.map(({ cpf }) => cpf)).size === pares.length, "Informe um parceiro de cavalo por integrante.").optional();
+const equipeBalcao = { modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), cavalos_compartilhados: cavalosCompartilhados };
+const codigoBalcao = { codigo_curto: codigoCurtoSchema, cavalos_compartilhados: cavalosCompartilhados };
 /** Modo Turbo: código da pré-fila ou equipe digitada, nunca os dois. */
 export const inscricaoBalcaoSchema = z.union([
-  z.strictObject({ ...pagamentoBalcao, codigo_curto: codigoCurtoSchema, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
+  z.strictObject({ ...pagamentoBalcao, ...codigoBalcao, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
   z.strictObject({ ...pagamentoBalcao, ...equipeBalcao, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
 ]);
 export const recompraBalcaoSchema = z.strictObject(pagamentoBalcao).refine(temPagamento, "Informe a forma de pagamento.");
-export const consultaBalcaoSchema = z.union([z.strictObject({ codigo_curto: codigoCurtoSchema }), z.strictObject(equipeBalcao), z.strictObject({ inscricao_id: uuidV7Schema })]);
+export const consultaBalcaoSchema = z.union([z.strictObject(codigoBalcao), z.strictObject(equipeBalcao), z.strictObject({ inscricao_id: uuidV7Schema })]);
 /** Código de recompra pedido pelo celular. O CPF prova que a pessoa é da equipe; quem erra não descobre se o código existe. */
 export const recompraPublicaSchema = mutationSchema.extend({ codigo_formacao: z.string().trim().toUpperCase().regex(/^(ON|SEC)-\d{4,9}$/), cpf: cpfSchema, termo_aceite_versao: z.string().trim().min(1).max(40) }).strict();
 export const preFilaRespostaSchema = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: utcTimestampSchema });
@@ -300,6 +304,20 @@ export const buscaCompetidorSchema = z.strictObject({ busca: z.string().trim().m
 export const competidorBalcaoSchema = z.strictObject({
   cpf: cpfSchema, nome: z.string(), data_nascimento: dateCivilSchema.nullable(), genero: generoSchema.nullable(), entidade_padrao_id: uuidV7Schema.nullable(), responsavel_registrado: z.boolean(),
 });
+/** O que a tela da secretaria precisa ao abrir: quem está no balcão, o turno de caixa que ficou aberto e se há impressora ligada ao Hub. */
+export const balcaoSchema = z.strictObject({
+  rodeio: z.strictObject({ nome: z.string(), slug: z.string(), status: z.string(), data_inicio: dateCivilSchema }), operador: z.string(),
+  turno: z.strictObject({ sessao_id: uuidV7Schema, aberto_em: utcTimestampSchema, saldo_inicial_centavos: centavosSchema }).nullable(), impressora: z.boolean(),
+  entidades: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), cidade_uf: z.string() })),
+});
+export type Balcao = z.infer<typeof balcaoSchema>;
+/** Sem busca, as últimas inscrições recebidas pelo próprio operador. Com busca: código da inscrição, CPF completo ou parte do nome. */
+export const buscaInscricaoSchema = z.strictObject({ busca: z.string().trim().min(1).max(120).optional() });
+export const inscricaoEncontradaSchema = z.strictObject({
+  inscricao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade: z.string(), categoria: z.string().nullable(), integrantes: z.array(z.string()), status_pagamento: statusPagamentoSchema, valor_pago_centavos: centavosSchema,
+  criada_em: utcTimestampSchema, is_recompra: z.boolean(), eliminada: z.boolean(), fila: z.strictObject({ numero_volta: positiveCount, posicao: positiveCount, status: z.string() }).nullable(),
+});
+export type InscricaoEncontrada = z.infer<typeof inscricaoEncontradaSchema>;
 export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1).max(200), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
 const membroFilaSchema = z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, ordem: positiveCount });
 const itemFilaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo: nomeSchema, posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),

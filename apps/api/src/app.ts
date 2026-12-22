@@ -40,6 +40,8 @@ import { registrarAutorizacaoImpressora, registrarImpressaoOperador } from "./pr
 import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "./preflight/autorizacao-tablet.js";
 import { registrarEstadoJurado, registrarEstadoNarrador } from "./cancha/estado-jurado.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
+import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
+import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
 const configSchema = z.object({
@@ -114,6 +116,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
+    registrarConsultaModalidades(api, db);
+    registrarPorteira(api, db, configuracao.servico);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
@@ -151,12 +155,20 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       });
       api.get("/api/v1/rodeios/:id/canchas", async (request, reply) => {
         const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
-        if (!params.success) return reply.code(422).send({ erro: "Rodeio inválido." });
+        const consulta = z.strictObject({ todas: z.literal("1").optional() }).safeParse(request.query);
+        if (!params.success || !consulta.success) return reply.code(422).send({ erro: "Rodeio inválido." });
+        if (consulta.data.todas) {
+          const sessao = await exigirSessao(db, request, PAPEIS_CADASTRO, params.data.id);
+          const todas = await db.select({ id: canchas.id, nome: canchas.nome, codigo: canchas.codigo, ativa: canchas.ativa }).from(canchas)
+            .where(and(eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, params.data.id))).orderBy(canchas.nome);
+          return reply.header("cache-control", "no-store").send({ canchas: todas });
+        }
         const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA", "JUIZ", "JUIZ_CHEFE"], params.data.id);
         const itens = await db.select({ id: canchas.id, nome: canchas.nome, codigo: canchas.codigo }).from(canchas)
           .where(and(eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, params.data.id), eq(canchas.ativa, 1))).orderBy(canchas.nome);
         return reply.header("cache-control", "no-store").send({ canchas: itens });
       });
+      registrarCadastro(api, db);
       registrarPreFilaPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
       registrarEventos(api, db, configuracao.hubSyncCredentials);

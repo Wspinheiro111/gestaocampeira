@@ -86,9 +86,97 @@ export const tiroDeLacoConfigSchema = z.object({
   if (p.tipo === "PERCENTUAL_ARRECADADO" && (p.percentual_pote === undefined || !p.distribuicao_percentual || Math.abs(Object.values(p.distribuicao_percentual).reduce((a, b) => a + b, 0) - 100) > 1e-8)) issue(["premiacao"], "Informe o pote e uma distribuição de 100%.");
 });
 export type TiroDeLacoConfig = z.infer<typeof tiroDeLacoConfigSchema>;
+/** Armadas que a equipe inteira lança em uma volta. Sem distribuição por integrante, armadas_por_volta vale para cada laçador. */
+export function armadasDaEquipePorVolta(regras: Pick<TiroDeLacoConfig, "armadas_por_volta" | "armadas_por_integrante">, tamanhoEquipe: number): number {
+  return regras.armadas_por_integrante ? regras.armadas_por_volta : regras.armadas_por_volta * tamanhoEquipe;
+}
+
+const nomeCadastroSchema = z.string().trim().min(1, "Informe o nome.").max(80, "Use até 80 caracteres.");
+export const motivoCadastroSchema = z.string().trim().min(10, "Descreva o motivo com pelo menos 10 caracteres.").max(1000);
+export const canchaCadastroSchema = z.strictObject({
+  nome: nomeCadastroSchema,
+  codigo: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,6}$/, "Use de 1 a 6 letras ou números, como C1 ou VP."),
+});
+export const criarCanchaSchema = canchaCadastroSchema.extend({ client_mutation_id: uuidV7Schema });
+// A cancha não guarda data de alteração: a edição informa o que foi lido, para não apagar a mudança de outra pessoa.
+export const editarCanchaSchema = canchaCadastroSchema.extend({
+  client_mutation_id: uuidV7Schema, ativa: flagSchema, motivo: motivoCadastroSchema.optional(),
+  esperada: z.strictObject({ nome: z.string(), codigo: z.string(), ativa: flagSchema }),
+});
+const idadeSchema = z.number().int().min(0).max(120);
+export const categoriaCadastroSchema = z.strictObject({
+  id: uuidV7Schema.optional(), nome: nomeCadastroSchema,
+  idade_min: idadeSchema.nullable(), idade_max: idadeSchema.nullable(), genero: z.enum(["M", "F"]).nullable(),
+  exige_responsavel_menor: flagSchema, distancia_raia_metros: z.number().finite().positive().max(500).nullable(), valor_override_centavos: centavosSchema.nullable(),
+}).refine((v) => v.idade_min === null || v.idade_max === null || v.idade_min <= v.idade_max, { path: ["idade_max"], message: "A idade máxima deve ser igual ou maior que a mínima." });
+export type CategoriaCadastro = z.infer<typeof categoriaCadastroSchema>;
+
+const modalidadeBaseSchema = z.strictObject({
+  nome: nomeCadastroSchema, cancha_padrao_id: uuidV7Schema.nullable(), tipo_motor: tipoMotorSchema, tamanho_equipe: z.number().int().min(1).max(10),
+  valor_online_centavos: centavosSchema, valor_balcao_centavos: centavosSchema,
+  permite_recompra: flagSchema, max_recompras: count.max(10), valor_recompra_centavos: centavosSchema.nullable(),
+  permite_inscricao_porteira_aberta: flagSchema, intervalo_minimo_descanso: count.max(500), ordem_exibicao: count.max(9999),
+  regras: tiroDeLacoConfigSchema, categorias: z.array(categoriaCadastroSchema).max(40),
+});
+/** Recusa no cadastro o que só travaria no dia da prova: regra inalcançável, contraditória ou sem apuração disponível. */
+function conferirModalidade(v: z.infer<typeof modalidadeBaseSchema>, ctx: z.RefinementCtx): void {
+  const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  const { regras } = v;
+  if (v.tipo_motor !== "TIRO_DE_LACO" && v.tipo_motor !== "VACA_PARADA") issue(["tipo_motor"], "A apuração desta prova ainda não está disponível no sistema.");
+  if (v.tipo_motor === "VACA_PARADA" && v.tamanho_equipe !== 1) issue(["tamanho_equipe"], "A Vaca Parada em equipe ainda não está disponível no sistema; cadastre a prova individual.");
+  if (regras.desempate !== "MATA_MATA_MORTE_SUBITA") issue(["regras", "desempate"], "O desempate por redução de raia ainda não está disponível no sistema.");
+  const limites = regras.armadas_por_integrante;
+  if (limites && limites.length !== v.tamanho_equipe) issue(["regras", "armadas_por_integrante"], "Informe as armadas de cada integrante da equipe.");
+  const porVolta = armadasDaEquipePorVolta(regras, v.tamanho_equipe);
+  const total = porVolta * regras.voltas_classificatorias;
+  for (const [i, forca] of regras.forcas.entries()) {
+    if (forca.max_armadas > total) issue(["regras", "forcas", i, "max_armadas"], `A equipe lança ${total} armadas na classificatória; ajuste a faixa da força ${forca.nome}.`);
+  }
+  const eliminacao = regras.eliminacao_direta;
+  if (eliminacao) {
+    const maximo = (criterio: z.infer<typeof criterioPositivasSchema> | undefined) =>
+      criterio === "POR_LACADOR" ? Math.min(...(limites ?? [regras.armadas_por_volta])) : porVolta;
+    if (eliminacao.min_armadas_por_volta_para_seguir > maximo(eliminacao.criterio_positivas)) issue(["regras", "eliminacao_direta", "min_armadas_por_volta_para_seguir"], "O mínimo para seguir é maior que as armadas da volta.");
+    for (const [i, regra] of (eliminacao.regras_por_volta ?? []).entries()) {
+      if (regra.min_armadas_para_seguir > maximo(regra.criterio_positivas ?? eliminacao.criterio_positivas)) issue(["regras", "eliminacao_direta", "regras_por_volta", i, "min_armadas_para_seguir"], "O mínimo para seguir é maior que as armadas da volta.");
+    }
+    if (eliminacao.volta_corte_recompra > regras.voltas_classificatorias) issue(["regras", "eliminacao_direta", "volta_corte_recompra"], "O corte da recompra passa da última volta classificatória.");
+  }
+  if (v.permite_recompra) {
+    if (!eliminacao) issue(["permite_recompra"], "A recompra só existe em provas de eliminação direta.");
+    else if (eliminacao.volta_corte_recompra < 1) issue(["regras", "eliminacao_direta", "volta_corte_recompra"], "Informe até qual volta a recompra é aceita.");
+    if (v.max_recompras < 1) issue(["max_recompras"], "Informe quantas recompras cada inscrição pode fazer.");
+    if (v.valor_recompra_centavos === null) issue(["valor_recompra_centavos"], "Informe o valor da recompra.");
+  } else {
+    if (v.max_recompras !== 0) issue(["max_recompras"], "Sem recompra, o limite deve ser zero.");
+    if (v.valor_recompra_centavos !== null) issue(["valor_recompra_centavos"], "Sem recompra, não informe valor.");
+    if (eliminacao && eliminacao.volta_corte_recompra !== 0) issue(["regras", "eliminacao_direta", "volta_corte_recompra"], "Sem recompra, o corte deve ser zero.");
+  }
+  const repetidos = (valores: string[]) => new Set(valores).size !== valores.length;
+  if (repetidos(v.categorias.map(({ nome }) => nome.toLocaleLowerCase("pt-BR")))) issue(["categorias"], "Há categorias com o mesmo nome.");
+  if (repetidos(v.categorias.flatMap(({ id }) => id ? [id] : []))) issue(["categorias"], "A mesma categoria foi enviada duas vezes.");
+}
+export const modalidadeCadastroSchema = modalidadeBaseSchema.superRefine(conferirModalidade);
+export type ModalidadeCadastro = z.infer<typeof modalidadeCadastroSchema>;
+export const criarModalidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, modalidade: modalidadeCadastroSchema });
+export const editarModalidadeSchema = criarModalidadeSchema.extend({ versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema.optional() });
+export const excluirModalidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema });
+export const canchaRodeioSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), codigo: z.string(), ativa: flagSchema });
+/** Leitura do cadastro. Não reaplica as travas de coerência: um registro antigo precisa abrir para ser corrigido. */
+export const modalidadeRodeioSchema = modalidadeBaseSchema.extend({
+  id: uuidV7Schema, nome: z.string(), porteira_fechada_em: utcTimestampSchema.nullable(), updated_at: utcTimestampSchema,
+  categorias: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), idade_min: z.number().int().nullable(), idade_max: z.number().int().nullable(), genero: z.enum(["M", "F"]).nullable(),
+    exige_responsavel_menor: flagSchema, distancia_raia_metros: z.number().nullable(), valor_override_centavos: centavosSchema.nullable() })),
+  inscricoes: count, prefilas_ativas: count,
+});
+export type ModalidadeRodeio = z.infer<typeof modalidadeRodeioSchema>;
+export const porteiraSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), acao: z.enum(["FECHAR", "REABRIR"]), motivo: motivoCadastroSchema });
+export const porteiraEventoSchema = z.strictObject({ modalidade_id: uuidV7Schema, audit_id: uuidV7Schema, acao: z.enum(["FECHAR", "REABRIR"]), motivo: motivoCadastroSchema, porteira_fechada_em: utcTimestampSchema.nullable(), registrado_em: utcTimestampSchema });
+export type PorteiraEvento = z.infer<typeof porteiraEventoSchema>;
+
 export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.

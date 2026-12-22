@@ -4,7 +4,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { canchaEventEnvelopeSchema, centavosSchema, cpfSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { canchaEventEnvelopeSchema, centavosSchema, cpfSchema, porteiraEventoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import {
   canchas, competidores, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, mutation_receipts,
@@ -20,11 +20,14 @@ import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar
 import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
 import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
+import { PAPEIS_CADASTRO } from "../rodeios/cadastro.js";
+import { aplicarPorteira } from "../rodeios/porteira.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const eventoSchema = canchaEventEnvelopeSchema.extend({ seq: z.number().int().positive().safe() });
 const loteSchema = z.array(eventoSchema).min(1).max(100);
 const papeisFila: readonly string[] = PAPEIS_FILA;
+const papeisCadastro: readonly string[] = PAPEIS_CADASTRO;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -167,6 +170,13 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             else await tx.insert(voltas_baterias).values({ id: p.volta_id, tenant_id: evento.tenant_id, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: 1, status: "EM_ANDAMENTO", seed_sorteio: p.seed, iniciada_em: evento.occurred_at, created_at: evento.occurred_at });
             await tx.insert(ordem_chamada).values(p.ordem.map((linha) => ({ ...linha, volta_id: p.volta_id })));
             await tx.update(canchas).set({ volta_ativa_id: p.volta_id }).where(eq(canchas.id, cancha.id));
+          } else if (evento.event_type === "PORTEIRA_MODALIDADE_ATUALIZADA") {
+            const resultado = porteiraEventoSchema.safeParse(evento.payload);
+            if (!resultado.success) throw new ErroSync(422, "Evento de porteira inválido.");
+            const { porteira_fechada_em: _derivada, ...p } = resultado.data;
+            if (!papeisCadastro.includes(ator.role) || p.registrado_em !== evento.occurred_at) throw new ErroSync(409, "Ator ou horário da porteira inválido.");
+            const porteira = await aplicarPorteira(tx, { ...p, tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id, situacoes: ["EM_ANDAMENTO"] });
+            if (!isDeepStrictEqual(porteira, resultado.data)) throw new ErroSync(409, "A porteira diverge do cadastro espelhado.");
           } else if (evento.event_type === "CAIXA_MOVIMENTO_REGISTRADO") {
             const payload = caixaSchema.safeParse(evento.payload);
             if (!payload.success) throw new ErroSync(422, "Evento de caixa inválido.");

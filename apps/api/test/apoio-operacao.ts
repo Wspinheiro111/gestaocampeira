@@ -1,5 +1,6 @@
 import { asc, eq, inArray } from "drizzle-orm";
 import { audit_logs, canchas, creditos_competidores, homologacao_pin, inscricao_membros, inscricoes, local_event_store, modalidades, openDatabase, ordem_chamada, pre_inscricoes_fila, premiacoes_homologadas, rodeios, transacoes_financeiras, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { cobrancaPublicaSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
 import { v7 } from "uuid";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -25,6 +26,19 @@ export async function avisarPagamento(cloud: Cloud, transacaoId: string, valor_c
   const resposta = await cloud.inject({ method: "POST", url: "/api/v1/financeiro/webhooks/sandbox", headers: { "content-type": "application/json", [CABECALHO_SANDBOX]: assinarSandbox(corpo, segredoWebhook) }, payload: corpo });
   expect(resposta.statusCode, resposta.body).toBe(200);
   return resposta.json().situacao;
+}
+
+export type Compra = { inscricao_id: string; transacao_id: string; codigo: string; valor: number };
+
+/** Compra pelo checkout público; o pagamento só entra quando o provedor avisar. */
+export async function comprar(cloud: Cloud, db: Banco["db"], membro: { cpf: string; nome: string; data_nascimento: string; genero: string }, modalidade_id = INDIVIDUAL): Promise<Compra> {
+  const resposta = await cloud.inject({ method: "POST", url: `/api/v1/publico/rodeios/${SLUG}/checkout`, payload: {
+    client_mutation_id: v7(), modalidade_id, membros: [membro], metodo: "PIX", pagador: { nome: membro.nome, cpf: membro.cpf }, termo_aceite_versao: TERMO_INSCRICAO.versao, ciente_sem_reembolso: true } });
+  expect(resposta.statusCode, resposta.body).toBe(201);
+  const { inscricao_id, codigo_formacao } = cobrancaPublicaSchema.parse(resposta.json());
+  const [transacao] = await db.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.inscricao_id, inscricao_id));
+  if (!transacao) throw new Error("Cobrança ausente.");
+  return { inscricao_id, codigo: codigo_formacao, transacao_id: transacao.id, valor: transacao.valor_bruto_centavos };
 }
 
 /**

@@ -178,13 +178,13 @@ it("recusa aviso sem assinatura, ilegível ou de provedor não configurado", asy
   expect(await situacao(aviso(v7(), 10_599))).toEqual({ recebido: true, situacao: "DESCONHECIDO" });
 });
 
-it("separa para conferência valor divergente e pagamento após o rodeio", async () => {
+it("separa para conferência o valor divergente e registra sem inscrever o pagamento após o rodeio", async () => {
   const cobranca = await criar();
   const { original } = await estado(cobranca.inscricao_id);
   expect(await situacao(aviso(original.id, 10_000))).toEqual({ recebido: true, situacao: "CONFERIR" });
   expect(await estado(cobranca.inscricao_id)).toMatchObject({ inscricao: { status_pagamento: "PENDENTE" }, original: { status: "PENDENTE" } });
   await banco.db.update(rodeios).set({ status: "ENCERRADO" }).where(eq(rodeios.id, rodeioId));
-  expect(await situacao(aviso(original.id, cobranca.valor_total_centavos))).toEqual({ recebido: true, situacao: "CONFERIR" });
+  expect(await situacao(aviso(original.id, cobranca.valor_total_centavos))).toEqual({ recebido: true, situacao: "APLICADO" });
   // O dinheiro entrou e precisa aparecer no caixa, mas a equipe não vira paga sozinha.
   expect(await estado(cobranca.inscricao_id)).toMatchObject({ inscricao: { status_pagamento: "PENDENTE" }, original: { status: "PAGO" } });
 });

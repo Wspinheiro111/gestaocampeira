@@ -31,7 +31,7 @@ Se o CPF já tem cadastro com nascimento, gênero ou responsável diferente, o p
 | :--- | :--- | :--- |
 | Pago, valor correto | Lançamento e inscrição ficam pagos (`APLICADO`) | Só o lançamento fica pago (`AGUARDANDO_HUB`) |
 | Pago, valor diferente | Nada muda (`CONFERIR`) | Nada muda (`CONFERIR`) |
-| Pago depois do rodeio encerrado | Só o lançamento fica pago (`CONFERIR`) | Igual |
+| Pago depois do rodeio encerrado | Só o lançamento fica pago (`APLICADO`), e o fechamento lista a devolução devida | Igual |
 | Estorno total | Novo lançamento `ESTORNO`; o original fica `ESTORNADO`, e a inscrição também | Só os lançamentos (`AGUARDANDO_HUB`) |
 | Estorno parcial, contestação de cartão, baixa manual em dinheiro, segunda cobrança para a mesma inscrição | `CONFERIR` | `CONFERIR` |
 | Cobrança cancelada | Cobrança e inscrição canceladas | Só a cobrança (`AGUARDANDO_HUB`) |
@@ -78,8 +78,8 @@ No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `ht
 - As taxas em `.env.example` são exemplos. Use as do contrato da entidade.
 - O QR Code do Pix no Asaas continua pagável depois do vencimento. Por isso o pagamento tardio é tratado como caso normal, não como erro.
 - **Atualize a nuvem antes do Hub.** O evento `INSCRICAO_ONLINE_DECIDIDA` é novo; uma nuvem antiga o recusa e a fila do Hub para até ela ser atualizada.
-- Um segundo pagamento para inscrição já cancelada ou devolvida não abre decisão nova. Ele fica no lançamento e deve aparecer como valor a devolver no fechamento financeiro.
-- `CONFERIR` exige decisão da tesouraria. O aviso fica registrado, mas a tela de conferência ainda não existe.
+- Um segundo pagamento para inscrição já cancelada ou devolvida não abre decisão nova. Ele fica no lançamento e aparece como valor a devolver no [fechamento financeiro](fechamento-financeiro.md).
+- `CONFERIR` exige que a tesouraria olhe no painel do provedor e dê baixa com motivo, pelo [fechamento financeiro](fechamento-financeiro.md). A rota existe; a tela é da Etapa 5.
 
 ## O que foi testado
 

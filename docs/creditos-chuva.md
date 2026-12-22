@@ -31,7 +31,7 @@ Quando o rodeio é cancelado pelo tempo, a entidade não devolve dinheiro: trans
 
 **Depois do cancelamento** o caixa continua abrindo e fechando turno, e os prêmios já assinados continuam podendo ser pagos.
 
-**Estorno que chega depois da conversão.** O crédito pode já ter sido usado. O sistema registra a saída do dinheiro, não mexe na inscrição nem no crédito, e deixa o aviso como `CONFERIR` para a tesouraria resolver com o competidor.
+**Estorno que chega depois da conversão.** O crédito pode já ter sido usado. O sistema registra a saída do dinheiro, não mexe na inscrição nem no crédito, e deixa o aviso como `CONFERIR` para a tesouraria resolver com o competidor e dar baixa no [fechamento financeiro](fechamento-financeiro.md).
 
 ## Usar o crédito em outra inscrição
 

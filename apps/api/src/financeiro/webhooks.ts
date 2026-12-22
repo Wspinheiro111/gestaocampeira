@@ -51,7 +51,8 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     await tx.update(transacoes_financeiras).set({ status: "PAGO", gateway_payment_id: aviso.gateway_payment_id, taxa_gateway_centavos: transacao.valor_bruto_centavos - recebido, taxa_plataforma_centavos: recebido - entidade, valor_liquido_ctg_centavos: entidade }).where(eq(transacoes_financeiras.id, transacao.id));
     await encerrar();
     await avisarHub();
-    if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "CONFERIR", detalhe: "Pagamento recebido depois do encerramento do rodeio." };
+    // O fechamento financeiro lista o valor como devolução devida até o estorno chegar.
+    if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "APLICADO", detalhe: "Pagamento recebido depois do encerramento do rodeio; a inscrição não entra na prova." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Pagamento recebido com o rodeio em andamento; a secretaria decide a inclusão na prova." };
     await tx.update(inscricoes).set({ status_pagamento: "PAGO", valor_pago_centavos: sql`${inscricoes.valor_devido_centavos}`, updated_at: recebidoEm }).where(and(daInscricao, eq(inscricoes.status_pagamento, "PENDENTE")));
     return { situacao: "APLICADO", detalhe: "Inscrição paga." };
@@ -71,8 +72,8 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     const [inscricao] = await tx.select({ status: inscricoes.status_pagamento }).from(inscricoes).where(daInscricao);
     // O crédito já pode ter sido usado: a inscrição fica como está e a tesouraria acerta com quem recebeu o dinheiro de volta.
     if (inscricao?.status === "CONVERTIDO_CREDITO") return { situacao: "CONFERIR", detalhe: "Estorno de uma inscrição já convertida em crédito; confira se os integrantes usaram o crédito." };
-    if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return inscricao?.status === "PAGO"
-      ? { situacao: "CONFERIR", detalhe: "Estorno de uma equipe que competiu, recebido depois do encerramento do rodeio." } : { situacao: "APLICADO", detalhe: "Devolução do pagamento registrada." };
+    if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "APLICADO", detalhe: inscricao?.status === "PAGO"
+      ? "Estorno de uma equipe que competiu, recebido depois do encerramento do rodeio." : "Devolução do pagamento registrada." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Estorno com o rodeio em andamento; a comissão decide a situação da equipe." };
     await tx.update(inscricoes).set({ status_pagamento: "ESTORNADO", valor_pago_centavos: 0, updated_at: recebidoEm }).where(daInscricao);
     return { situacao: "APLICADO", detalhe: "Inscrição estornada." };

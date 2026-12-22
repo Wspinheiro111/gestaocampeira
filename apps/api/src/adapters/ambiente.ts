@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { erpSchema } from "./erp.js";
 import type { pagamentosSchema } from "./index.js";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
@@ -27,6 +28,14 @@ export function lerPagamentos(env: Ambiente): z.input<typeof pagamentosSchema> |
   }
   if (provedor === "ASAAS") return { provedor, apiUrl: exigir("ASAAS_API_URL"), chaveApi: exigir("ASAAS_API_KEY"), tokenWebhook: exigir("ASAAS_WEBHOOK_TOKEN"), taxas };
   throw new Error("PAYMENT_PROVIDER deve ser SANDBOX ou ASAAS.");
+}
+
+/** Sem segredo não há envio ao ERP. Endereço sem segredo impede a API de subir, porque o ERP não teria como conferir quem mandou. */
+export function lerErp(env: Ambiente): z.input<typeof erpSchema> | undefined {
+  const urlPadrao = env.EXTERNAL_ERP_WEBHOOK_URL?.trim() || undefined, segredo = env.EXTERNAL_ERP_WEBHOOK_SECRET?.trim();
+  if (segredo) return { urlPadrao, segredo };
+  if (urlPadrao) throw new Error("Defina EXTERNAL_ERP_WEBHOOK_SECRET para enviar o fechamento ao ERP.");
+  return undefined;
 }
 
 /** Lista separada por vírgulas; aceita IP, faixa CIDR e os nomes loopback, linklocal e uniquelocal. */

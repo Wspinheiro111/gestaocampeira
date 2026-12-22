@@ -1,3 +1,4 @@
+export * from "./fechamento.js";
 export * from "./finance.js";
 export * from "./lgpd.js";
 export * from "./modelos.js";

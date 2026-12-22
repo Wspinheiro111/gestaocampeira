@@ -48,12 +48,14 @@ import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from
 import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 import { registrarRecompraPublica } from "./prefila/recompra.js";
+import { criarErp, erpSchema } from "./adapters/erp.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
 import { registrarCreditos } from "./financeiro/creditos.js";
 import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
+import { registrarFechamento, registrarFechamentoNuvem } from "./financeiro/rotas-fechamento.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
 
 const configSchema = z.object({
@@ -86,6 +88,8 @@ const configSchema = z.object({
     return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && valor === url.origin;
   }).optional(),
   pagamentos: pagamentosSchema.optional(),
+  /** Só a nuvem envia: é ela que recebe tudo o que entra online depois do encerramento. */
+  erp: erpSchema.optional(),
   // Endereços do proxy HTTPS. Sem isso, todos os aparelhos chegam com o IP do proxy e dividem o mesmo limite de tentativas.
   proxiesConfiaveis: z.array(z.string().trim().min(1)).default([]),
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
@@ -140,6 +144,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarPorteira(api, db, configuracao.servico);
     registrarPremios(api, db, configuracao.perfilTermico);
     registrarCreditos(api, db, configuracao.jwtSecret, configuracao.servico);
+    const erp = configuracao.servico === "NUVEM" && configuracao.erp ? criarErp(configuracao.erp) : undefined;
+    registrarFechamento(api, db, configuracao.servico, erp);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
@@ -199,6 +205,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarCadastro(api, db);
       registrarCheckout(api, db, pagamentos);
       registrarWebhooks(api, db, pagamentos);
+      registrarFechamentoNuvem(api, db, erp);
       registrarPreFilaPublica(api, db);
       registrarRecompraPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);

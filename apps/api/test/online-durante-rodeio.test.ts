@@ -5,8 +5,8 @@ import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { prepararBancos } from "./apoio-bancos.js";
-import { avisarPagamento, CANCHA, DUELO, INDIVIDUAL, iniciarOperacao, RODEIO, SLUG } from "./apoio-operacao.js";
-import type { Banco, Operacao } from "./apoio-operacao.js";
+import { avisarPagamento, CANCHA, comprar, DUELO, INDIVIDUAL, iniciarOperacao, RODEIO, SLUG } from "./apoio-operacao.js";
+import type { Banco, Compra, Operacao } from "./apoio-operacao.js";
 
 let modelo: Awaited<ReturnType<typeof prepararBancos>>;
 let operacao: Operacao | undefined;
@@ -21,17 +21,6 @@ const termo_aceite_versao = TERMO_INSCRICAO.versao;
 const rotaPendentes = `rodeios/${RODEIO}/inscricoes/online-pendentes`;
 const rotaDecisao = (inscricaoId: string) => `rodeios/${RODEIO}/inscricoes/${inscricaoId}/decisao-online`;
 type Cloud = Operacao["cloud"];
-type Compra = { inscricao_id: string; transacao_id: string; codigo: string; valor: number };
-
-async function comprar(cloud: Cloud, db: Banco["db"], membro: typeof MARIA, modalidade_id = INDIVIDUAL): Promise<Compra> {
-  const resposta = await cloud.inject({ method: "POST", url: `/api/v1/publico/rodeios/${SLUG}/checkout`, payload: {
-    client_mutation_id: v7(), modalidade_id, membros: [membro], metodo: "PIX", pagador: { nome: membro.nome, cpf: membro.cpf }, termo_aceite_versao, ciente_sem_reembolso: true } });
-  expect(resposta.statusCode, resposta.body).toBe(201);
-  const { inscricao_id, codigo_formacao } = cobrancaPublicaSchema.parse(resposta.json());
-  const [transacao] = await db.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.inscricao_id, inscricao_id));
-  if (!transacao) throw new Error("Cobrança ausente.");
-  return { inscricao_id, codigo: codigo_formacao, transacao_id: transacao.id, valor: transacao.valor_bruto_centavos };
-}
 const situacaoPublica = async (cloud: Cloud, { inscricao_id }: Compra) => cobrancaPublicaSchema.parse((await cloud.inject({ method: "GET", url: `/api/v1/publico/rodeios/${SLUG}/cobrancas/${inscricao_id}` })).json()).situacao;
 const listar = async ({ get }: Operacao) => {
   const resposta = await get(rotaPendentes, "SECRETARIA");

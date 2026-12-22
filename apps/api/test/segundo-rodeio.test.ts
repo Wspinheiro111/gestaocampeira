@@ -158,6 +158,8 @@ it("gasta no rodeio seguinte, no mesmo Hub, o crédito do rodeio cancelado por c
 
   // Crédito aparece separado no turno e não aumenta o dinheiro esperado na gaveta.
   expect((await get(`financeiro/caixa/${sessao_caixa_id}`, "SECRETARIA")).json()).toMatchObject({ totais_centavos: { DINHEIRO: 2000, PIX: 1999, CARTAO_CREDITO: 0, CARTAO_DEBITO: 6000, CREDITO: 56001 }, esperado_centavos: 2000 });
+  // Nem o saldo do fechamento: o dinheiro do crédito entrou no rodeio da chuva.
+  expect((await get(`relatorios/rodeios/${SEGUNDO}/fechamento-financeiro`, "PATRAO")).json()).toMatchObject({ situacao: "PARCIAL", balcao: { total_centavos: 9999 }, creditos: { usados_centavos: 56001, gerados_centavos: 0 }, saldo: { realizado_centavos: 9999 } });
 
   // Dois guichês tentam gastar o mesmo crédito ao mesmo tempo: só um consegue.
   const ultimo = todos.filter(({ competidor_id, valor_centavos }) => competidor_id === bia.id && valor_centavos === 12000).at(-1);

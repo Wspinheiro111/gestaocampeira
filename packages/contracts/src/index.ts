@@ -431,6 +431,52 @@ export const previaEncerramentoSchema = z.strictObject({ rodeio_id: uuidV7Schema
 export type PreviaEncerramento = z.infer<typeof previaEncerramentoSchema>;
 export const encerrarOperacaoSchema = mutationSchema.extend({ device_id: z.string().trim().min(1).max(200), motivo: motivoCadastroSchema, versao_previa: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export const resultadoEncerramentoSchema = z.strictObject({ rodeio_id: uuidV7Schema, status: z.literal("ENCERRADO"), encerrado_em: utcTimestampSchema });
+export const tipoTransacaoSchema = z.enum(["INSCRICAO", "RECOMPRA", "PREMIO_PAGO", "PATROCINIO", "ESTORNO", "CREDITO_CHUVA"]);
+export const origemTransacaoSchema = z.enum(["ONLINE", "SECRETARIA"]);
+/** Lançamento com o que o fechamento precisa saber da inscrição. */
+export const lancamentoFinanceiroSchema = z.object({
+  tipo: tipoTransacaoSchema, origem: origemTransacaoSchema, metodo: metodoPagamentoSchema, status: statusPagamentoSchema,
+  valor_bruto_centavos: centavosSchema, taxa_plataforma_centavos: centavosSchema, taxa_gateway_centavos: centavosSchema, valor_liquido_ctg_centavos: centavosSchema,
+  modalidade_id: uuidV7Schema.nullable(), status_inscricao: statusPagamentoSchema.nullable(),
+});
+export type LancamentoFinanceiro = z.infer<typeof lancamentoFinanceiroSchema>;
+/** Saldo pode ficar negativo; os demais valores do fechamento, não. */
+const saldoSchema = z.number().int().safe();
+const parcelaOnlineSchema = z.strictObject({ quantidade: count, bruto_centavos: centavosSchema, taxa_gateway_centavos: centavosSchema, taxa_plataforma_centavos: centavosSchema, liquido_centavos: centavosSchema });
+/**
+ * Prestação de contas do rodeio. PARCIAL: ainda pode mudar, porque o rodeio não acabou ou porque o Hub não conhece o que chega à nuvem depois do encerramento.
+ * CONFERIR: o rodeio acabou, mas há assunto para resolver em `avisos`. FECHADO: acabou e nada ficou pendente.
+ */
+export const fechamentoFinanceiroSchema = z.strictObject({
+  rodeio: z.strictObject({ id: uuidV7Schema, nome: nomeSchema, entidade: nomeSchema, cnpj: z.string().nullable(), data_inicio: dateCivilSchema, data_fim: dateCivilSchema, status: statusRodeioSchema }),
+  gerado_em: utcTimestampSchema, fonte: z.enum(["HUB", "NUVEM"]), situacao: z.enum(["PARCIAL", "CONFERIR", "FECHADO"]),
+  /** Só na nuvem: último registro recebido do Hub deste rodeio. Nulo quando nenhum Hub enviou nada. */
+  dados_do_hub_ate: utcTimestampSchema.nullable(),
+  online: z.strictObject({ recebido: parcelaOnlineSchema, estornado: parcelaOnlineSchema, liquido_centavos: saldoSchema }),
+  /** Dinheiro que entrou na secretaria. Pagamento com crédito não entra aqui: ele já foi recebido em outro rodeio. */
+  balcao: z.strictObject({ quantidade: count, metodos_centavos: z.strictObject({ DINHEIRO: saldoSchema, PIX: saldoSchema, CARTAO_CREDITO: saldoSchema, CARTAO_DEBITO: saldoSchema }), total_centavos: saldoSchema }),
+  patrocinio_centavos: centavosSchema,
+  creditos: z.strictObject({ usados_centavos: centavosSchema, gerados_centavos: centavosSchema }),
+  piso: z.strictObject({ modelo_cobranca: modeloCobrancaSchema, aplicavel: z.boolean(), minimo_centavos: centavosSchema, split_online_centavos: centavosSchema, complementar_centavos: centavosSchema }),
+  premios: z.strictObject({ homologados_centavos: centavosSchema, pagos_centavos: centavosSchema, a_pagar_centavos: centavosSchema }),
+  /** Realizado: o que entrou menos o que já saiu. Previsto: o realizado menos os compromissos que ainda faltam cumprir. */
+  saldo: z.strictObject({ realizado_centavos: saldoSchema, premios_a_pagar_centavos: centavosSchema, piso_complementar_centavos: centavosSchema, a_devolver_centavos: centavosSchema, previsto_centavos: saldoSchema }),
+  modalidades: z.array(z.strictObject({ modalidade_id: uuidV7Schema, nome: nomeSchema, inscricoes: count, recompras: count, online_centavos: saldoSchema, balcao_centavos: saldoSchema, creditos_usados_centavos: centavosSchema, premios_centavos: centavosSchema })),
+  turnos: z.array(z.strictObject({ sessao_id: uuidV7Schema, operador: nomeSchema, aberto_em: utcTimestampSchema, fechado_em: utcTimestampSchema.nullable(), saldo_inicial_centavos: centavosSchema, esperado_centavos: saldoSchema, declarado_centavos: centavosSchema.nullable(), diferenca_centavos: saldoSchema.nullable() })),
+  avisos: z.array(z.strictObject({
+    codigo: z.enum(["PAGAMENTO_SEM_DECISAO", "PAGAMENTO_A_DEVOLVER", "ESTORNO_SEM_DECISAO", "ESTORNO_EQUIPE_COMPETIU", "PROVEDOR_CONFERIR", "PREMIO_A_PAGAR", "TURNO_ABERTO", "DIFERENCA_CAIXA"]),
+    /** Falso quando é só informação e não há o que resolver. */
+    exige_acao: z.boolean(), mensagem: z.string().min(1), valor_centavos: saldoSchema.nullable(), inscricoes: z.array(z.string().min(1)),
+    /** Só no aviso do provedor: é o que a tesouraria informa para dar baixa depois de conferir. */
+    aviso_provedor_id: uuidV7Schema.nullable(),
+  })),
+  erp: z.strictObject({ configurado: z.boolean(), enviado_em: utcTimestampSchema.nullable() }),
+});
+export type FechamentoFinanceiro = z.infer<typeof fechamentoFinanceiroSchema>;
+export const enviarErpSchema = mutationSchema;
+export const conferirAvisoSchema = mutationSchema.extend({ motivo: motivoCadastroSchema }).strict();
+export const resultadoConferenciaSchema = z.strictObject({ aviso_provedor_id: uuidV7Schema, conferido_em: utcTimestampSchema });
+export const resultadoErpSchema = z.strictObject({ rodeio_id: uuidV7Schema, situacao: z.enum(["CONFERIR", "FECHADO"]), enviado_em: utcTimestampSchema });
 /** Como o Hub enxerga uma armada enviada por um aparelho; permite retomar decisões cuja resposta se perdeu. */
 export const situacaoArmadaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, situacao: z.enum(["REGISTRADA", "CONFLITO_PENDENTE", "DESCONSIDERADA", "DESCONHECIDA"]), resultado_ativo: resultadoBinarioSchema.nullable() });
 export type SituacaoArmada = z.infer<typeof situacaoArmadaSchema>;

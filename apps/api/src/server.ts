@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lerPagamentos, lerProxies } from "./adapters/ambiente.js";
+import { lerErp, lerPagamentos, lerProxies } from "./adapters/ambiente.js";
 import { criarApi } from "./app.js";
 
 const portas = z.coerce.number().int().min(1).max(65_535);
@@ -10,6 +10,7 @@ const api = await criarApi({
   hubSyncCredentials: process.env.HUB_SYNC_CREDENTIALS ? JSON.parse(process.env.HUB_SYNC_CREDENTIALS) : [],
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
   pagamentos: lerPagamentos(process.env),
+  erp: lerErp(process.env),
   proxiesConfiaveis: lerProxies(process.env),
   log: true,
 });

@@ -92,3 +92,5 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:midia
       - name: Validar página pública do rodeio com nuvem e Hub reais
         run: pnpm --filter @gestao-campeira/web test:e2e:portal
+      - name: Validar pré-fila do celular, com o peso da página
+        run: pnpm --filter @gestao-campeira/web test:e2e:prefila

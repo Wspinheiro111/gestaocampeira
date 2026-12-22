@@ -110,3 +110,5 @@ jobs:
         run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
       - name: Validar painel do rodeio com nuvem e Hub reais
         run: pnpm --filter @gestao-campeira/web test:e2e:painel
+      - name: Validar painel de antes do rodeio, do cadastro à página pública
+        run: pnpm --filter @gestao-campeira/web test:e2e:cadastro

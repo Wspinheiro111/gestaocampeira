@@ -77,7 +77,9 @@ export default function PreVoo() {
       const login = await requisitar("/api/v1/auth/login", undefined, { email, senha, ...(entidade.trim() ? { tenant_slug: entidade.trim() } : {}) });
       if (!ehRegistro(login) || typeof login.token !== "string") throw new Error("Resposta de acesso inválida.");
       const lista = lerLista(await requisitar("/api/v1/rodeios", login.token));
-      setSenha(""); setRodeios(lista); setId(lista[0]?.id ?? ""); tokenAtual.current = login.token; setToken(login.token);
+      // Link que veio com o rodeio marcado abre nele. Se ele não é desta entidade, a pessoa escolhe: outro rodeio no lugar enganaria.
+      const pedido = new URLSearchParams(window.location.search).get("rodeio");
+      setSenha(""); setRodeios(lista); setId((pedido ? lista.find((item) => item.id === pedido) : lista[0])?.id ?? ""); tokenAtual.current = login.token; setToken(login.token);
     } catch (e) { setSenha(""); setErro(e instanceof Error ? e.message : "Não foi possível entrar."); }
     finally { setOcupado(false); }
   }

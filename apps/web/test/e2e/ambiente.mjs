@@ -56,9 +56,9 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     }
     const naNuvem = (caminho, opcoes) => chamar(origemNuvem, caminho, opcoes), noHub = (caminho, opcoes) => chamar(origemHub, caminho, opcoes);
     const entrarNoHub = async pin => (await noHub("/auth/login-pin", { dados: { rodeio_id: RODEIO, pin } })).token;
-    /** Passa a autoridade de escrita para o Hub, como no início real do rodeio. */
-    async function iniciarRodeio() {
-      const { token } = await naNuvem("/auth/login", { dados: { email: "patrao@sentinela.com.br", senha: "campeira123" } });
+    /** Passa a autoridade de escrita para o Hub, como no início real do rodeio. O serviço aceita poucas entradas por minuto: quem já tem acesso pode passar o seu. */
+    async function iniciarRodeio(acesso) {
+      const token = acesso ?? (await naNuvem("/auth/login", { dados: { email: "patrao@sentinela.com.br", senha: "campeira123" } })).token;
       await naNuvem(`/rodeios/${RODEIO}/iniciar-operacao`, { token, dados: { client_mutation_id: v7() } });
       await subirHub(); await noHub(`/sync/bootstrap/${RODEIO}`, { token: credencial, dados: { client_mutation_id: v7() } });
     }

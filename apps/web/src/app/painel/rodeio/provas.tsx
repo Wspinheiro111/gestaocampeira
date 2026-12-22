@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { z } from "zod";
-import { porteiraEventoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { uuidV7Schema } from "@gestao-campeira/contracts";
 import type { PainelRodeio, ProvaPainel, VoltaPainel } from "@gestao-campeira/contracts";
 import { identificar } from "../../../lib/balcao-secretaria";
 import { acaoDoPasso, aceitaRacha, canchasLivres, equipes, ocupacaoDaCancha, passoDaProva, passoDaVolta, podeFazer, quando, quemFaz, tituloVolta } from "../../../lib/painel";
 import type { Passo } from "../../../lib/painel";
 import { usarTerminal } from "../../terminal";
-import { Assinatura } from "../assinatura";
+import { Porteira } from "../porteira";
 
 export type Tela = "conferencia" | "racha" | "premiacao";
 type Abrir = (volta: string, tela: Tela) => void;
@@ -39,21 +39,6 @@ function Sorteio({ prova, volta, painel, aoMudar, aoAvisar }: { prova: ProvaPain
     }}>Sortear agora</button><button type="button" className="link" disabled={ocupado} onClick={() => setAberto(false)}>Voltar</button></div></div>;
 }
 
-function Porteira({ prova, andamento, aoMudar, aoAvisar }: { prova: ProvaPainel; andamento: boolean } & Pick<Partes, "aoMudar" | "aoAvisar">) {
-  const { sessao, dispositivo, ocupado, enviar } = usarTerminal();
-  const [aberto, setAberto] = useState(false), [recusa, setRecusa] = useState("");
-  const { porteira_aberta: aberta } = prova, acao = aberta ? "FECHAR" : "REABRIR";
-  return <div className="porteira-prova"><p><span className={aberta ? "etiqueta etiqueta-ok" : "etiqueta"}>{aberta ? "Porteira aberta" : "Porteira fechada"}</span>
-    {andamento && podeFazer(sessao.papel, "PORTEIRA") && !aberto && <button type="button" className="link" disabled={ocupado} aria-label={`${aberta ? "Fechar" : "Reabrir"} a porteira de ${prova.nome}`} onClick={() => { setRecusa(""); setAberto(true); }}>{aberta ? "Fechar porteira…" : "Reabrir porteira…"}</button>}</p>
-    {aberto && <Assinatura semPin focar botao={aberta ? "Fechar a porteira" : "Reabrir a porteira"} exemplo={aberta ? "Prazo de inscrição encerrado" : "Equipe na fila antes do prazo"} recusa={recusa} aoVoltar={() => setAberto(false)}
-      aoAssinar={({ motivo }) => { setRecusa(""); enviar({ caminho: `/api/v1/modalidades/${prova.modalidade_id}/porteira`, descricao: "mudança da porteira", corpo: { ...identificar(dispositivo), acao, motivo }, resposta: porteiraEventoSchema }, (resposta) => {
-        aoMudar();
-        if (resposta.tipo === "RECUSADO") { setRecusa(resposta.mensagem); return; }
-        setAberto(false); aoAvisar(`${prova.nome}: porteira ${acao === "FECHAR" ? "fechada. A secretaria não recebe mais inscrição nem recompra desta prova." : "reaberta."}`);
-      }); }}><p>{aberta ? "Com a porteira fechada, a secretaria não recebe inscrição nem recompra desta prova. As voltas em andamento seguem normalmente." : "A secretaria volta a receber inscrições e recompras desta prova."}</p></Assinatura>}
-  </div>;
-}
-
 const BOTAO = { CONFERIR: "Conferir", ACOMPANHAR: "Ver as armadas", PREMIAR: "Assinar a premiação" } as const;
 function Volta({ volta, prova, painel, aoAbrir, aoMudar, aoAvisar }: { volta: VoltaPainel; prova: ProvaPainel } & Partes) {
   const { sessao: { papel } } = usarTerminal();
@@ -78,7 +63,7 @@ function Prova({ prova, ...partes }: { prova: ProvaPainel } & Partes) {
   const inicio = prova.voltas.length ? null : passoDaProva(prova, partes.painel);
   // Fica à vista o que está vivo e o desfecho da disputa; as voltas já superadas ficam recolhidas.
   const vivas = prova.voltas.filter(({ status, desfecho }) => status !== "HOMOLOGADA" || desfecho), passadas = prova.voltas.filter((volta) => !vivas.includes(volta));
-  return <li className="prova-painel" id={`prova-${prova.modalidade_id}`}><div className="prova-topo"><h3>{prova.nome}</h3><p>{equipes(prova.inscricoes)} na prova</p><Porteira prova={prova} andamento={partes.painel.rodeio.status === "EM_ANDAMENTO"} aoMudar={partes.aoMudar} aoAvisar={partes.aoAvisar} /></div>
+  return <li className="prova-painel" id={`prova-${prova.modalidade_id}`}><div className="prova-topo"><h3>{prova.nome}</h3><p>{equipes(prova.inscricoes)} na prova</p><Porteira prova={{ id: prova.modalidade_id, nome: prova.nome }} aberta={prova.porteira_aberta} muda={partes.painel.rodeio.status === "EM_ANDAMENTO"} aoMudar={partes.aoMudar} aoAvisar={partes.aoAvisar} /></div>
     <ul>
       {inicio && <li className={inicio.tipo === "NADA" ? "volta" : "volta volta-espera"}><div className="volta-texto"><h4>Primeira volta</h4><p>{inicio.texto}</p>{inicio.tipo === "SORTEAR" && !podeFazer(papel, "SORTEAR") && <p className="dica">Quem sorteia: {quemFaz("SORTEAR")}.</p>}</div>
         {inicio.tipo === "SORTEAR" && podeFazer(papel, "SORTEAR") && <div className="botoes"><Sorteio prova={prova} {...partes} /></div>}</li>}

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { modalidadeRodeioSchema, pinNovoSchema, rodeioConfiguradoSchema } from "@gestao-campeira/contracts";
+import { modalidadeRodeioSchema, patrocinadorRodeioSchema, pinNovoSchema, rodeioConfiguradoSchema } from "@gestao-campeira/contracts";
 import type { MembroEquipe, ModalidadeCadastro } from "@gestao-campeira/contracts";
 import { MODELOS_MODALIDADE } from "@gestao-campeira/engines";
 import { v7 } from "uuid";
-import { armadasDosIntegrantes, avisoDasForcas, errosDosCampos, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoRodeio, lerProva, lerRodeio, linksDoDia, mudarModo, mudarPremio, passosDoPreparo, precosZerados, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
+import { armadasDosIntegrantes, avisoDasForcas, errosDosCampos, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
 import { caberNoLimite } from "../src/lib/imagem";
 import type { Desenhar } from "../src/lib/imagem";
 
@@ -61,6 +61,10 @@ describe("provas", () => {
       premiacao: { tipo: "PERCENTUAL_ARRECADADO", percentual_pote: 62.5, distribuicao_percentual: { "1": 60, "2": 40 } } } };
     expect(lerProva(formularioDaProva(prova))).toEqual({ dados: prova, erros: {} });
   });
+  it("prova em branco só fica pronta quando a comissão preenche as regras", () => {
+    const { dados, erros } = lerProva({ ...provaEmBranco(), ordem: "1", cancha: "" });
+    expect(dados).toBeNull(); expect(erros).toMatchObject({ nome: "Informe o nome.", tamanho_equipe: "Escolha uma das opções.", "regras.premiacao.valores_fixos_centavos.1": "Digite o valor em reais, como 150 ou 150,00." });
+  });
   it("campo em branco nunca vira zero", () => {
     const { dados, erros } = lerProva({ ...formularioDaProva(modelo("LACO_DUPLA")), online: "", balcao: "12.5", descanso: "", ordem: "x" });
     expect(dados).toBeNull();
@@ -98,6 +102,23 @@ describe("provas", () => {
   });
 });
 
+describe("patrocinadores", () => {
+  const gravada = patrocinadorRodeioSchema.parse({ id: v7(), nome_empresa: "Selaria Missioneira", logo: null, banner: null, cota: "OURO", peso_rotacao: 3, exibir_telao: 1, exibir_overlay: 0, exibir_mobile: 1, valor_cota_centavos: 150_050, ativo: 1, versao: "0".repeat(16) });
+  it("lê o formulário e devolve o que está gravado, sem mandar a imagem que não mudou", () => {
+    const { id: _id, versao: _v, logo: _l, banner: _b, ...patrocinador } = gravada;
+    expect(lerPatrocinador(formularioDoPatrocinador(gravada))).toEqual({ dados: { patrocinador }, erros: {} });
+    expect(ondeAparece(gravada)).toBe("telão e página do rodeio");
+  });
+  it("distingue retirar a imagem de não mexer nela", () => {
+    expect(lerPatrocinador({ ...formularioDoPatrocinador(gravada), logo: null }).dados).toMatchObject({ logo: null });
+    expect(lerPatrocinador(formularioDoPatrocinador(gravada)).dados).not.toHaveProperty("logo");
+  });
+  it("não aceita cadastro em branco nem peso fora do rodízio", () => {
+    const { dados, erros } = lerPatrocinador({ ...formularioDoPatrocinador(null), peso: "11" });
+    expect(dados).toBeNull(); expect(Object.keys(erros).sort()).toEqual(["patrocinador.nome_empresa", "patrocinador.peso_rotacao", "patrocinador.valor_cota_centavos"]);
+  });
+});
+
 describe("equipe e preparação", () => {
   const pessoa = (papel: MembroEquipe["papel"], mudancas: Partial<MembroEquipe> = {}): MembroEquipe => ({ id: v7(), nome: "Fulano", email: null, papel, ativo: 1, tem_pin: true, tem_senha: false, versao: "0".repeat(16), ...mudancas });
   it("diz quem falta para a prova não parar", () => {
@@ -105,6 +126,12 @@ describe("equipe e preparação", () => {
     const equipe = [pessoa("DIRETOR_CAMPEIRO"), pessoa("SECRETARIA"), pessoa("JUIZ"), pessoa("NARRADOR", { tem_pin: false }), pessoa("NARRADOR", { ativo: 0 })];
     expect(faltasDaEquipe(equipe, 2)).toEqual(["Há 1 jurado com PIN para 2 canchas. Com provas ao mesmo tempo, cada cancha precisa do seu.", "Falta um narrador com PIN para chamar as equipes."]);
     expect(faltasDaEquipe([...equipe, pessoa("NARRADOR")], 1)).toEqual([]);
+  });
+  it("exige a função e só pede motivo quando muda o que a pessoa pode fazer", () => {
+    expect(lerMembro({ ...formularioDoMembro(null), nome: "Ana Prado" }).erros).toEqual({ papel: "Escolha uma das opções." });
+    const ana: MembroEquipe = { id: v7(), nome: "Ana Prado", email: null, papel: "NARRADOR", ativo: 1, tem_pin: true, tem_senha: false, versao: "0".repeat(16) };
+    expect(lerMembro({ ...formularioDoMembro(ana), email: "  " }).dados).toEqual({ nome: "Ana Prado", email: null, papel: "NARRADOR", ativo: 1 });
+    expect(membroExigeMotivo(ana, { papel: "NARRADOR", ativo: 1 })).toBe(false); expect(membroExigeMotivo(ana, { papel: "JUIZ", ativo: 1 })).toBe(true); expect(membroExigeMotivo(ana, { papel: "NARRADOR", ativo: 0 })).toBe(true);
   });
   it("sorteia um PIN que o cadastro aceita", () => {
     const sequencia = [4_294_500_000, 111111, 123456, 42]; let vez = 0;

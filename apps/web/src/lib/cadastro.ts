@@ -1,5 +1,5 @@
-import { armadasDaEquipePorVolta, dateCivilSchema, modalidadeCadastroSchema, pinNovoSchema, rodeioCadastroSchema } from "@gestao-campeira/contracts";
-import type { EquipeRodeio, MembroEquipe, ModalidadeCadastro, ModalidadeRodeio, RodeioCadastro, RodeioConfigurado, TiroDeLacoConfig } from "@gestao-campeira/contracts";
+import { armadasDaEquipePorVolta, criarPatrocinadorSchema, dateCivilSchema, membroEquipeCadastroSchema, modalidadeCadastroSchema, pinNovoSchema, rodeioCadastroSchema } from "@gestao-campeira/contracts";
+import type { EquipeRodeio, MembroEquipe, ModalidadeCadastro, ModalidadeRodeio, PatrocinadorRodeio, RodeioCadastro, RodeioConfigurado, TiroDeLacoConfig } from "@gestao-campeira/contracts";
 import { z } from "zod";
 import { centavosDe, dataBrasileira, faixaDaCategoria, reais } from "./balcao-secretaria";
 import type { CampoRecusado } from "./balcao-secretaria";
@@ -13,10 +13,11 @@ export type Conferida<T> = { dados: T; erros: Erros } | { dados: null; erros: Er
 const EXEMPLO_DATA = "Digite a data completa, como 15/03/2027.";
 /** Só troca as mensagens prontas da biblioteca. O que o contrato explica continua com as palavras dele. */
 const textos: z.core.$ZodErrorMap = (falha) => {
-  const campo = String(falha.path?.at(-1) ?? "");
+  const caminho = (falha.path ?? []).map(String);
   if (falha.code === "too_big") return `Use até ${String(falha.maximum)}.`;
   if (falha.code === "too_small") return falha.inclusive === false || Number(falha.minimum) === 1 ? "Use um número maior que zero." : `Use pelo menos ${String(falha.minimum)}.`;
-  if (campo.endsWith("_centavos")) return "Digite o valor em reais, como 150 ou 150,00.";
+  if (caminho.some((parte) => parte.endsWith("_centavos"))) return "Digite o valor em reais, como 150 ou 150,00.";
+  if (falha.code === "invalid_value" || caminho.at(-1) === "tamanho_equipe") return "Escolha uma das opções.";
   return falha.code === "invalid_type" && falha.expected === "number" ? "Digite um número inteiro." : "Confira este campo.";
 };
 /** O serviço responde com o caminho do pedido inteiro; a tela usa o do formulário. Vale a primeira mensagem de cada campo. */
@@ -120,6 +121,13 @@ export function formularioDaProva(prova: ModalidadeCadastro | ModalidadeRodeio):
   };
 }
 
+/** Prova fora dos modelos. Nada vem presumido: número de armadas, voltas, forças e preços são escolha de quem organiza. */
+export const provaEmBranco = (): FormularioProva => ({
+  nome: "", cancha: "", tipo_motor: "TIRO_DE_LACO", tamanho: "", online: "", balcao: "", recompra: false, max_recompras: "1", valor_recompra: "", corte_recompra: "1", porteira_aberta: true, descanso: "", ordem: "",
+  modo: "ACUMULATIVO_FORCAS", armadas: "", por_integrante: false, armadas_integrante: [], voltas: "", forcas: [{ nome: "A", min: "", max: "" }], minimo: "", criterio: "", regras_volta: [], desempate: "MATA_MATA_MORTE_SUBITA", racha: false,
+  premio: "VALOR_FIXO", pote: "", premios: [{ colocacao: "1", valor: "" }], categorias: [],
+});
+
 const comCriterio = (criterio: Criterio) => criterio ? { criterio_positivas: criterio } : {};
 /** Uma linha por integrante, acompanhando o tamanho da equipe. */
 export function armadasDosIntegrantes({ tamanho, armadas_integrante: armadas }: Pick<FormularioProva, "tamanho" | "armadas_integrante">): string[] {
@@ -204,6 +212,21 @@ export const temInscritos = ({ inscricoes, prefilas_ativas }: Pick<ModalidadeRod
 /** Quem já se inscreveu aceitou uma regra e um preço. */
 export const provaExigeMotivo = (atual: ModalidadeRodeio, nova: ModalidadeCadastro) => temInscritos(atual) && !iguais(condicoes(atual), condicoes(nova));
 
+// ---- Patrocinadores
+export const COTAS = [["MASTER", "Máster"], ["OURO", "Ouro"], ["PRATA", "Prata"], ["APOIO", "Apoio"]] as const satisfies readonly (readonly [PatrocinadorRodeio["cota"], string])[];
+/** Imagem sem valor é a que já está gravada; nulo retira; texto é a nova, já reduzida. */
+export type FormularioPatrocinador = { nome: string; cota: PatrocinadorRodeio["cota"]; peso: string; telao: boolean; transmissao: boolean; celular: boolean; valor: string; ativo: boolean; logo?: string | null; banner?: string | null };
+const cadastroPatrocinadorSchema = criarPatrocinadorSchema.omit({ client_mutation_id: true });
+export const formularioDoPatrocinador = (gravado: PatrocinadorRodeio | null): FormularioPatrocinador => gravado
+  ? { nome: gravado.nome_empresa, cota: gravado.cota, peso: String(gravado.peso_rotacao), telao: gravado.exibir_telao === 1, transmissao: gravado.exibir_overlay === 1, celular: gravado.exibir_mobile === 1, valor: textoDeCentavos(gravado.valor_cota_centavos), ativo: gravado.ativo === 1 }
+  : { nome: "", cota: "APOIO", peso: "1", telao: true, transmissao: true, celular: true, valor: "", ativo: true };
+export function lerPatrocinador({ nome, cota, peso, telao, transmissao, celular, valor, ativo, logo, banner }: FormularioPatrocinador): Conferida<z.infer<typeof cadastroPatrocinadorSchema>> {
+  return conferir(cadastroPatrocinadorSchema, { patrocinador: { nome_empresa: nome, cota, peso_rotacao: inteiro(peso), exibir_telao: flag(telao), exibir_overlay: flag(transmissao), exibir_mobile: flag(celular), valor_cota_centavos: dinheiro(valor), ativo: flag(ativo) },
+    ...(logo === undefined ? {} : { logo }), ...(banner === undefined ? {} : { banner }) });
+}
+/** Onde a marca aparece, para conferir sem abrir o cadastro. */
+export const ondeAparece = ({ exibir_telao, exibir_overlay, exibir_mobile }: Pick<PatrocinadorRodeio, "exibir_telao" | "exibir_overlay" | "exibir_mobile">) => listar([...(exibir_telao ? ["telão"] : []), ...(exibir_overlay ? ["transmissão"] : []), ...(exibir_mobile ? ["página do rodeio"] : [])]);
+
 // ---- Equipe
 export const FUNCOES: readonly { papel: MembroEquipe["papel"]; nome: string; faz: string; entrada: "PIN" | "AMBOS" }[] = [
   { papel: "PATRAO", nome: "Patrão", faz: "Cadastra tudo, cuida da equipe e do fechamento financeiro.", entrada: "AMBOS" },
@@ -215,6 +238,11 @@ export const FUNCOES: readonly { papel: MembroEquipe["papel"]; nome: string; faz
   { papel: "NARRADOR", nome: "Narrador", faz: "Chama as equipes e toca a fila da cancha.", entrada: "PIN" },
   { papel: "MIDIA", nome: "Mídia", faz: "Cuida do telão e da transmissão, que abrem por link, sem PIN.", entrada: "PIN" },
 ];
+export type FormularioMembro = { nome: string; email: string; papel: MembroEquipe["papel"] | ""; ativo: boolean };
+export const formularioDoMembro = (gravado: MembroEquipe | null): FormularioMembro => ({ nome: gravado?.nome ?? "", email: gravado?.email ?? "", papel: gravado?.papel ?? "", ativo: gravado ? gravado.ativo === 1 : true });
+export const lerMembro = ({ nome, email, papel, ativo }: FormularioMembro) => conferir(membroEquipeCadastroSchema, { nome, email: email.trim() || null, papel, ativo: flag(ativo) });
+/** Mudar o que a pessoa pode fazer, ou tirar o acesso dela, precisa de explicação. */
+export const membroExigeMotivo = (atual: MembroEquipe, novo: Pick<MembroEquipe, "papel" | "ativo">) => atual.papel !== novo.papel || atual.ativo !== novo.ativo;
 /** Sem estas pessoas com PIN, a prova para no meio. O PIN só chega ao Hub junto com o início do rodeio. */
 export function faltasDaEquipe(equipe: EquipeRodeio["equipe"], canchasAtivas: number): string[] {
   const prontas = (papel: Papel) => equipe.filter((pessoa) => pessoa.papel === papel && pessoa.ativo === 1 && pessoa.tem_pin).length, jurados = Math.max(1, canchasAtivas);

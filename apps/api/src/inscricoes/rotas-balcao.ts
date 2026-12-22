@@ -72,7 +72,7 @@ async function montar(tx: Transacao, escopo: Escopo, pedido: Pedido, conferencia
     competidor_id: competidor.id, nome_cavalo_opcional: membro.nome_cavalo_opcional ?? null, chave_cavalo_compartilhado: membro.chave_cavalo_compartilhado ?? null })) };
 }
 
-function responderErro(reply: FastifyReply, erro: unknown): FastifyReply {
+export function responderErro(reply: FastifyReply, erro: unknown): FastifyReply {
   if (erro instanceof ErroConferencia) return reply.code(erro.status).send({ erro: erro.message, conferir: erro.conferir });
   if (erro instanceof ErroInscricao) return reply.code(erro.status).send({ erro: erro.message });
   if (erro instanceof BancoOcupado) return reply.header("retry-after", "1").code(503).send({ erro: "Banco ocupado; tente novamente." });

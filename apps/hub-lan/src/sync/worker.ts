@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { ErroEntradas, receberEntradas } from "@gestao-campeira/api/entradas";
 import { canchaEventEnvelopeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { local_event_store, openDatabase } from "@gestao-campeira/db";
 
@@ -26,6 +27,7 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let emAndamento: Promise<number> | undefined;
   let iniciado = false;
+  let falhaDeLeitura: string | undefined;
 
   async function processar(): Promise<number> {
     const candidatos = await db.select().from(local_event_store)
@@ -96,13 +98,26 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync) {
     }
   }
 
+  /** Pré-filas e pagamentos que nasceram na nuvem. Uma falha aqui nunca segura o envio dos eventos, e o log só repete quando o motivo muda. */
+  async function receber(): Promise<void> {
+    try {
+      await receberEntradas(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal });
+      falhaDeLeitura = undefined;
+    } catch (erro) {
+      if (encerramento.signal.aborted) return;
+      const motivo = erro instanceof ErroEntradas ? erro.message : "Falha de conexão ou resposta inválida da nuvem.";
+      if (motivo !== falhaDeLeitura) console.error(`Leitura de pré-filas e pagamentos online interrompida: ${motivo}`);
+      falhaDeLeitura = motivo;
+    }
+  }
+
   function andamento(seq: number) {
     return and(eq(local_event_store.seq, seq), inArray(local_event_store.sync_status, ["PENDING", "FAILED"]));
   }
 
   function executarUmaVez(): Promise<number> {
     if (encerramento.signal.aborted) throw new Error("O sincronizador está encerrado.");
-    if (!emAndamento) emAndamento = processar().finally(() => { emAndamento = undefined; });
+    if (!emAndamento) emAndamento = processar().finally(receber).finally(() => { emAndamento = undefined; });
     return emAndamento;
   }
 

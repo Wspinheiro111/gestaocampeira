@@ -13,6 +13,7 @@ import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
 import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
+import { registrarEntradas } from "./sync/entradas.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarOrdem } from "./voltas/ordem.js";
 import { registrarChamada } from "./cancha/chamar.js";
@@ -42,9 +43,11 @@ import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
 import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
+import { registrarRecompraPublica } from "./prefila/recompra.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
+import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
 
 const configSchema = z.object({
@@ -152,6 +155,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
+      registrarDecisoesOnline(api, db);
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {
@@ -180,8 +184,10 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarCheckout(api, db, pagamentos);
       registrarWebhooks(api, db, pagamentos);
       registrarPreFilaPublica(api, db);
+      registrarRecompraPublica(api, db);
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
       registrarEventos(api, db, configuracao.hubSyncCredentials);
+      registrarEntradas(api, db, configuracao.hubSyncCredentials);
       registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
       registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
       registrarSessaoJurado(api, db, configuracao.hubSyncCredentials);

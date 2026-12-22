@@ -7,6 +7,7 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import { canchas, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { listarPendentes } from "../inscricoes/online.js";
 import { ErroOrdem, obterEntradas } from "./candidatas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -38,6 +39,9 @@ export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
       const [proxima] = entrada.volta_id ? await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.id, entrada.volta_id), eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, sessao.tenantId), eq(voltas_baterias.cancha_id, entrada.cancha_id))) : [];
       if (!rodeio || rodeio.status !== "EM_ANDAMENTO" || !cancha || cancha.ativa !== 1 || cancha.volta_ativa_id || ativa || (entrada.volta_id ? !proxima : !!existente))
         return { status: 409, erro: "Rodeio, cancha ou volta indisponível para o sorteio." } as const;
+      // Depois do sorteio, quem pagou só entra por encaixe e quem teve estorno não sai mais. Por isso a decisão vem antes, e só no Hub.
+      const pendentes = proxima ? [] : await listarPendentes(tx, { tenant_id: sessao.tenantId, rodeio_id: modalidade.rodeio_id }, { modalidade_id: modalidade.id });
+      if (pendentes.length) return { status: 409, erro: `Decida antes os pagamentos online pendentes desta modalidade: ${pendentes.map(({ inscricao }) => inscricao.codigo_formacao).join(", ")}.` } as const;
       const entradas = await obterEntradas(tx, modalidade, proxima);
       const seed = randomInt(0, 2147483647);
       let sorteio: typeof entradas;

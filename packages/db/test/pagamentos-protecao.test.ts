@@ -72,3 +72,23 @@ it("não deixa trocar o vínculo de cadastro nem o aceite da pré-fila", async (
   await recusa("DELETE FROM competidores_vinculos_hub", [], "exclusao fisica proibida");
   await recusa("UPDATE pre_inscricoes_fila SET termo_aceite_ip = '1.2.3.4' WHERE codigo_curto = 'A7K2'", [], "sao imutaveis");
 });
+
+it("mantém o diário do Hub em ordem, dentro do rodeio e sem edição", async () => {
+  const inserir = "INSERT INTO entradas_hub (tenant_id, rodeio_id, tipo, registro_id, criado_em) VALUES (?, ?, ?, ?, ?)";
+  const [prefila] = (await client.execute("SELECT id FROM pre_inscricoes_fila WHERE codigo_curto = 'A7K2'")).rows;
+  for (const [tipo, registro] of [["PAGAMENTO", inscricoes[0] ?? ""], ["PRE_FILA", String(prefila?.id)], ["PAGAMENTO", inscricoes[0] ?? ""]] as const) await client.execute({ sql: inserir, args: [tenant, rodeio, tipo, registro, agora] });
+  expect((await client.execute("SELECT seq, tipo FROM entradas_hub ORDER BY seq")).rows.map(({ seq, tipo }) => [Number(seq), tipo])).toEqual([[1, "PAGAMENTO"], [2, "PRE_FILA"], [3, "PAGAMENTO"]]);
+  await recusa(inserir, [tenant, rascunho, "PAGAMENTO", inscricoes[0] ?? "", agora], "fora da entidade ou do rodeio");
+  await recusa(inserir, [novo(30), rodeio, "PAGAMENTO", inscricoes[0] ?? "", agora], "fora da entidade ou do rodeio");
+  await recusa(inserir, [tenant, rodeio, "PRE_FILA", inscricoes[0] ?? "", agora], "fora da entidade ou do rodeio");
+  await recusa(inserir, [tenant, rodeio, "OUTRO", inscricoes[0] ?? "", agora], "ck_entradas_hub_tipo");
+  await recusa("INSERT OR REPLACE INTO entradas_hub (seq, tenant_id, rodeio_id, tipo, registro_id, criado_em) VALUES (1, ?, ?, 'PAGAMENTO', ?, ?)", [tenant, rodeio, inscricoes[1] ?? "", agora], "ja registrada");
+  await recusa("UPDATE entradas_hub SET registro_id = ? WHERE seq = 1", [inscricoes[1] ?? ""], "imutavel");
+  await recusa("DELETE FROM entradas_hub WHERE seq = 3", [], "exclusao fisica proibida");
+
+  await client.execute({ sql: "INSERT INTO entradas_hub_cursores (rodeio_id, seq, atualizado_em) VALUES (?, 2, ?)", args: [rodeio, agora] });
+  await client.execute("UPDATE entradas_hub_cursores SET seq = 3");
+  await recusa("UPDATE entradas_hub_cursores SET seq = 1", [], "nao pode voltar");
+  await recusa("INSERT OR REPLACE INTO entradas_hub_cursores (rodeio_id, seq, atualizado_em) VALUES (?, 1, ?)", [rodeio, agora], "nao pode voltar");
+  await recusa("DELETE FROM entradas_hub_cursores", [], "exclusao fisica proibida");
+});

@@ -8,6 +8,7 @@ import { AssinaturaInvalida, AvisoIlegivel } from "../adapters/pagamento.js";
 import type { AvisoPagamento } from "../adapters/pagamento.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
+import { anotarEntrada } from "../sync/entradas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Situacao = "APLICADO" | "AGUARDANDO_HUB" | "IGNORADO" | "CONFERIR" | "DESCONHECIDO";
@@ -32,7 +33,9 @@ type Localizada = NonNullable<Awaited<ReturnType<typeof localizarTransacao>>>;
 /** Durante o rodeio só o Hub altera a inscrição; a nuvem registra o dinheiro e deixa a inclusão na prova para a secretaria. */
 async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autoridade }: Localizada, aviso: AvisoPagamento, recebidoEm: string): Promise<Conclusao> {
   if (!transacao.inscricao_id) throw new Error("Cobrança online sem inscrição.");
-  const daInscricao = eq(inscricoes.id, transacao.inscricao_id);
+  const inscricaoId = transacao.inscricao_id;
+  const daInscricao = eq(inscricoes.id, inscricaoId);
+  const avisarHub = () => anotarEntrada(tx, { tenant_id: transacao.tenant_id, rodeio_id: transacao.rodeio_id, tipo: "PAGAMENTO", registro_id: inscricaoId, criado_em: recebidoEm });
   const encerrar = async () => { if (cobranca.status !== "ENCERRADA") await tx.update(cobrancas_online).set({ status: "ENCERRADA", reservada_ate: null, updated_at: recebidoEm }).where(eq(cobrancas_online.transacao_id, transacao.id)); };
   if (aviso.sentido === "INFORMATIVO") return { situacao: "IGNORADO", detalhe: "Aviso sem efeito na inscrição." };
   if (transacao.gateway_payment_id !== null && transacao.gateway_payment_id !== aviso.gateway_payment_id) return { situacao: "CONFERIR", detalhe: "O provedor tem outra cobrança para a mesma inscrição; confira se houve pagamento em dobro." };
@@ -47,6 +50,7 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     const entidade = Math.min(transacao.valor_liquido_ctg_centavos, recebido);
     await tx.update(transacoes_financeiras).set({ status: "PAGO", gateway_payment_id: aviso.gateway_payment_id, taxa_gateway_centavos: transacao.valor_bruto_centavos - recebido, taxa_plataforma_centavos: recebido - entidade, valor_liquido_ctg_centavos: entidade }).where(eq(transacoes_financeiras.id, transacao.id));
     await encerrar();
+    await avisarHub();
     if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "CONFERIR", detalhe: "Pagamento recebido depois do encerramento do rodeio." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Pagamento recebido com o rodeio em andamento; a secretaria decide a inclusão na prova." };
     await tx.update(inscricoes).set({ status_pagamento: "PAGO", valor_pago_centavos: sql`${inscricoes.valor_devido_centavos}`, updated_at: recebidoEm }).where(and(daInscricao, eq(inscricoes.status_pagamento, "PENDENTE")));
@@ -63,6 +67,7 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
       gateway_payment_id: `${transacao.gateway_payment_id}:estorno`, status: "PAGO", created_at: recebidoEm,
     });
     await tx.update(transacoes_financeiras).set({ status: "ESTORNADO" }).where(eq(transacoes_financeiras.id, transacao.id));
+    await avisarHub();
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Estorno com o rodeio em andamento; a comissão decide a situação da equipe." };
     await tx.update(inscricoes).set({ status_pagamento: "ESTORNADO", valor_pago_centavos: 0, updated_at: recebidoEm }).where(daInscricao);
     return { situacao: "APLICADO", detalhe: "Inscrição estornada." };
@@ -72,6 +77,7 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
   if (transacao.status !== "PENDENTE") return { situacao: "CONFERIR", detalhe: `Cancelamento informado para uma cobrança ${estado(transacao.status)}.` };
   await tx.update(transacoes_financeiras).set({ status: "CANCELADO", gateway_payment_id: aviso.gateway_payment_id }).where(eq(transacoes_financeiras.id, transacao.id));
   await encerrar();
+  await avisarHub();
   if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Cobrança cancelada com o rodeio em andamento." };
   await tx.update(inscricoes).set({ status_pagamento: "CANCELADO", updated_at: recebidoEm }).where(and(daInscricao, eq(inscricoes.status_pagamento, "PENDENTE")));
   return { situacao: "APLICADO", detalhe: "Cobrança cancelada." };

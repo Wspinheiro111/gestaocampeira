@@ -41,7 +41,7 @@ def run():
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
         total_tabelas = 25 + sum(f'CREATE TABLE `{nome}`' in SQL.read_text() for nome in (
-            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway'))
+            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores'))
         ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):
@@ -194,6 +194,23 @@ def run():
             db.execute(recompra_sql, (uid(925),uid(1),uid(4),uid(7),'C7K2','[]',uid(93),NOW,NOW))
             fail('origem do codigo de recompra imutavel', 'UPDATE pre_inscricoes_fila SET inscricao_origem_id=? WHERE id=?', (uid(10),uid(925)))
             fail('aceite da pre-fila imutavel', "UPDATE pre_inscricoes_fila SET termo_aceite_versao='9' WHERE id=?", (uid(925),))
+        if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='entradas_hub'").fetchone()[0]:
+            entrada_sql = 'INSERT INTO entradas_hub (tenant_id,rodeio_id,tipo,registro_id,criado_em) VALUES (?,?,?,?,?)'
+            fail('entrada do Hub em outra entidade rejeitada', entrada_sql, (uid(2),uid(4),'PRE_FILA',uid(925),NOW))
+            fail('entrada do Hub de registro alheio rejeitada', entrada_sql, (uid(1),uid(4),'PAGAMENTO',uid(104),NOW))
+            fail('entrada do Hub de tipo desconhecido rejeitada', entrada_sql, (uid(1),uid(4),'OUTRO',uid(925),NOW))
+            db.execute(entrada_sql, (uid(1),uid(4),'PRE_FILA',uid(925),NOW))
+            db.execute(entrada_sql, (uid(1),uid(4),'PAGAMENTO',uid(93),NOW))
+            ok('entradas do Hub numeradas em sequencia', [linha[0] for linha in db.execute('SELECT seq FROM entradas_hub ORDER BY seq')] == [1, 2])
+            fail('entrada do Hub sem REPLACE', 'INSERT OR REPLACE INTO entradas_hub (seq,tenant_id,rodeio_id,tipo,registro_id,criado_em) VALUES (?,?,?,?,?,?)', (1,uid(1),uid(4),'PAGAMENTO',uid(93),NOW))
+            fail('entrada do Hub imutavel', 'UPDATE entradas_hub SET registro_id=? WHERE seq=1', (uid(93),))
+            fail('entrada do Hub sem exclusao', 'DELETE FROM entradas_hub WHERE seq=1')
+            cursor_sql = 'INSERT INTO entradas_hub_cursores (rodeio_id,seq,atualizado_em) VALUES (?,?,?)'
+            db.execute(cursor_sql, (uid(4),1,NOW))
+            db.execute('UPDATE entradas_hub_cursores SET seq=2 WHERE rodeio_id=?', (uid(4),))
+            fail('cursor de entradas nao volta', 'UPDATE entradas_hub_cursores SET seq=1 WHERE rodeio_id=?', (uid(4),))
+            fail('cursor de entradas sem REPLACE', cursor_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), (uid(4),1,NOW))
+            fail('cursor de entradas sem exclusao', 'DELETE FROM entradas_hub_cursores WHERE rodeio_id=?', (uid(4),))
         ok('foreign_key_check sem violações',db.execute('PRAGMA foreign_key_check').fetchall()==[])
         ok('integrity_check ok',db.execute('PRAGMA integrity_check').fetchone()[0]=='ok')
         db.close()

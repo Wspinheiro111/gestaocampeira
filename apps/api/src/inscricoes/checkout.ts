@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { checkoutSchema, cobrancaPublicaSchema, metodoOnlineSchema, rodeioPublicoSchema, statusRodeioSchema, TERMO_INSCRICAO, tipoMotorSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { checkoutSchema, cobrancaPublicaSchema, metodoOnlineSchema, rodeioPublicoSchema, situacaoCobrancaSchema, statusRodeioSchema, TERMO_INSCRICAO, tipoMotorSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { CobrancaPublica, MetodoOnline, RodeioPublico } from "@gestao-campeira/contracts";
 import { calculatePaymentSplit, estimateGatewayFee, validatePaymentMethodWindow } from "@gestao-campeira/engines";
 import { categorias, cobrancas_online, entidades_tradicionalistas, inscricao_membros, inscricoes, modalidades, mutation_receipts, openDatabase, rodeios, tenants, transacoes_financeiras } from "@gestao-campeira/db";
@@ -21,6 +21,8 @@ const reciboSchema = z.strictObject({ inscricao_id: uuidV7Schema, transacao_id: 
 const slugSchema = z.string().trim().min(1).max(120);
 const DIAS_PARA_PAGAR = 2;
 const RESERVA_MS = 45_000;
+/** Cobrança paga cuja inscrição ainda não entrou na prova, ou que a secretaria decidiu devolver. */
+const SITUACAO_PAGA: Readonly<Record<string, z.infer<typeof situacaoCobrancaSchema>>> = { PENDENTE: "PAGA_AGUARDANDO_SECRETARIA", CANCELADO: "PAGA_A_DEVOLVER" };
 
 /** Vencimento em data civil de Brasília, sem passar do primeiro dia do rodeio. */
 function vencimento(dataInicio: string, agora: Date): string {
@@ -63,7 +65,7 @@ async function lerCobranca(tx: Transacao, inscricaoId: string, slug: string): Pr
   const aberta = transacao.status === "PENDENTE" && cobranca.status === "ABERTA";
   return cobrancaPublicaSchema.parse({
     inscricao_id: inscricao.id, codigo_formacao: inscricao.codigo_formacao, modalidade: linha.modalidade, metodo: transacao.metodo,
-    situacao: transacao.status === "PAGO" ? "PAGA" : transacao.status === "ESTORNADO" ? "ESTORNADA" : transacao.status === "CANCELADO" ? "CANCELADA" : aberta ? "AGUARDANDO_PAGAMENTO" : "EM_PREPARACAO",
+    situacao: transacao.status === "PAGO" ? SITUACAO_PAGA[inscricao.status_pagamento] ?? "PAGA" : transacao.status === "ESTORNADO" ? "ESTORNADA" : transacao.status === "CANCELADO" ? "CANCELADA" : aberta ? "AGUARDANDO_PAGAMENTO" : "EM_PREPARACAO",
     valor_inscricao_centavos: inscricao.valor_devido_centavos, valor_total_centavos: transacao.valor_bruto_centavos, vence_em: cobranca.vence_em,
     pix_copia_e_cola: aberta ? cobranca.pix_copia_e_cola : null, url_pagamento: aberta ? cobranca.url_pagamento : null, demonstracao: cobranca.provider === "SANDBOX",
   });

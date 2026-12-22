@@ -176,7 +176,7 @@ export type PorteiraEvento = z.infer<typeof porteiraEventoSchema>;
 
 export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
@@ -211,7 +211,8 @@ export const checkoutSchema = mutationSchema.extend({
   pagador: z.strictObject({ nome: nomeSchema, cpf: cpfSchema }),
   termo_aceite_versao: z.string().trim().min(1).max(40), ciente_sem_reembolso: z.literal(true),
 }).strict();
-export const situacaoCobrancaSchema = z.enum(["EM_PREPARACAO", "AGUARDANDO_PAGAMENTO", "PAGA", "CANCELADA", "ESTORNADA"]);
+/** PAGA quer dizer equipe inscrita. Com o rodeio em andamento o dinheiro pode chegar antes da decisão da secretaria, e isso aparece como tal. */
+export const situacaoCobrancaSchema = z.enum(["EM_PREPARACAO", "AGUARDANDO_PAGAMENTO", "PAGA", "PAGA_AGUARDANDO_SECRETARIA", "PAGA_A_DEVOLVER", "CANCELADA", "ESTORNADA"]);
 /** Tudo o que o portal mostra de uma cobrança: nenhum nome, documento ou contato. */
 export const cobrancaPublicaSchema = z.strictObject({
   inscricao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade: z.string(), situacao: situacaoCobrancaSchema, metodo: metodoOnlineSchema,
@@ -254,10 +255,36 @@ export const inscricaoBalcaoSchema = z.union([
 ]);
 export const recompraBalcaoSchema = z.strictObject(pagamentoBalcao);
 export const consultaBalcaoSchema = z.union([z.strictObject({ codigo_curto: codigoCurtoSchema }), z.strictObject(equipeBalcao), z.strictObject({ inscricao_id: uuidV7Schema })]);
+/** Código de recompra pedido pelo celular. O CPF prova que a pessoa é da equipe; quem erra não descobre se o código existe. */
+export const recompraPublicaSchema = mutationSchema.extend({ codigo_formacao: z.string().trim().toUpperCase().regex(/^(ON|SEC)-\d{4,9}$/), cpf: cpfSchema, termo_aceite_versao: z.string().trim().min(1).max(40) }).strict();
+export const preFilaRespostaSchema = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: utcTimestampSchema });
+export const recompraPublicaRespostaSchema = preFilaRespostaSchema.extend({ valor_centavos: centavosSchema });
+/**
+ * Pagamento ou estorno online que chegou depois de o rodeio começar. Uma pessoa decide cada caso no Hub:
+ * INCLUIR ou DEVOLVER um pagamento tardio (secretaria); RETIRAR ou MANTER a equipe cujo pagamento foi estornado (direção).
+ */
+export const acaoOnlineSchema = z.enum(["INCLUIR", "DEVOLVER", "RETIRAR", "MANTER"]);
+export type AcaoOnline = z.infer<typeof acaoOnlineSchema>;
+const decisaoOnlineBase = { client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), transacao_id: uuidV7Schema };
+export const decisaoOnlineSchema = z.discriminatedUnion("acao", [
+  z.strictObject({ ...decisaoOnlineBase, acao: z.literal("INCLUIR"), aceitar_descanso_reduzido: z.literal(true).optional() }),
+  z.strictObject({ ...decisaoOnlineBase, acao: z.enum(["DEVOLVER", "RETIRAR", "MANTER"]), motivo: motivoCadastroSchema }),
+]);
+export type DecisaoOnline = z.infer<typeof decisaoOnlineSchema>;
+const encaixePrevistoSchema = z.strictObject({ numero_volta: positiveCount, posicao: positiveCount, equipes_na_frente: count, descanso_reduzido: z.boolean() });
+export const pendenciaOnlineSchema = z.strictObject({
+  inscricao_id: uuidV7Schema, transacao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade_id: uuidV7Schema, modalidade: z.string(), categoria: z.string().nullable(), integrantes: z.array(z.string()),
+  situacao: z.enum(["PAGAMENTO_TARDIO", "ESTORNO"]), valor_inscricao_centavos: centavosSchema, valor_pago_centavos: centavosSchema, metodo: metodoOnlineSchema,
+  // Ações possíveis agora. Quando incluir ou retirar não é possível, o impedimento diz por quê.
+  acoes: z.array(acaoOnlineSchema).min(1), impedimento: z.string().nullable(), encaixe: encaixePrevistoSchema.nullable(),
+  // Códigos pagos da mesma equipe na mesma modalidade: pode ser pagamento em dobro.
+  outras_inscricoes: z.array(z.string()),
+});
+export type PendenciaOnline = z.infer<typeof pendenciaOnlineSchema>;
 /** O que a tela mostra antes do pagamento. Nada é gravado, e a posição pode mudar até a confirmação. */
 export const previaBalcaoSchema = z.strictObject({
   tipo: z.enum(["INSCRICAO", "PRE_FILA", "RECOMPRA"]), modalidade: z.string(), categoria: z.string().nullable(), valor_centavos: centavosSchema,
-  encaixe: z.strictObject({ numero_volta: positiveCount, posicao: positiveCount, equipes_na_frente: count, descanso_reduzido: z.boolean() }).nullable(),
+  encaixe: encaixePrevistoSchema.nullable(),
   integrantes: z.array(z.strictObject({ cpf: cpfSchema, nome: z.string(), situacao: z.enum(["NOVO", "COMPLETADO", "IGUAL", "CONFERIR"]), conferir: z.array(campoCadastroSchema) })),
 });
 export type PreviaBalcao = z.infer<typeof previaBalcaoSchema>;

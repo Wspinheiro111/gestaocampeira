@@ -20,10 +20,8 @@ const comandoSchema = z.strictObject({
   // Existe quando a secretaria aceitou o descanso reduzido. Só é usado se nenhuma posição respeitar o intervalo.
   descanso_reduzido_audit_id: uuidV7Schema.nullable(), registrado_em: utcTimestampSchema,
 });
-const derivadosSchema = z.strictObject({
-  codigo_formacao: z.string(), valor_centavos: centavosSchema,
-  encaixe: z.strictObject({ volta_id: uuidV7Schema, cancha_id: uuidV7Schema, posicao: z.number().int().positive(), descanso_reduzido: z.boolean() }).nullable(),
-});
+export const encaixeSchema = z.strictObject({ volta_id: uuidV7Schema, cancha_id: uuidV7Schema, posicao: z.number().int().positive(), descanso_reduzido: z.boolean() });
+const derivadosSchema = z.strictObject({ codigo_formacao: z.string(), valor_centavos: centavosSchema, encaixe: encaixeSchema.nullable() });
 const cadastroSchema = z.strictObject({
   competidor: createSelectSchema(competidores).strict(),
   conferencia: z.strictObject({ audit_id: uuidV7Schema, decisao: decisaoCadastroSchema, campos: z.array(campoCadastroSchema).min(1) }).nullable(),
@@ -69,8 +67,20 @@ async function exigirRecompra(tx: Transacao, escopo: Escopo, modalidade: Modalid
   return raiz;
 }
 
+const voltasDe = (tx: Transacao, modalidade: Modalidade) => tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id)));
+
+/** Equipe nova entra antes do sorteio ou, com porteira aberta, durante a primeira volta. Devolve a volta que está correndo, se houver. */
+export async function exigirPrazoDeInscricao(tx: Transacao, modalidade: Modalidade): Promise<Volta | undefined> {
+  const voltas = await voltasDe(tx, modalidade);
+  const [volta] = voltas;
+  if (!volta) return undefined;
+  if (voltas.length > 1 || volta.status !== "EM_ANDAMENTO" || volta.numero_volta !== 1) throw new ErroInscricao(409, "A primeira volta já terminou. A modalidade não recebe novas inscrições.");
+  if (modalidade.permite_inscricao_porteira_aberta !== 1) throw new ErroInscricao(409, "A modalidade não permite inscrição com a prova em andamento.");
+  return volta;
+}
+
 /** Lugar na fila ao vivo. Sem posição que respeite o descanso, sugere o fim da fila e avisa. */
-async function encontrarLugar(tx: Transacao, volta: Volta, modalidade: Modalidade, integrantes: readonly Integrante[]) {
+export async function encontrarLugar(tx: Transacao, volta: Volta, modalidade: Modalidade, integrantes: readonly Integrante[]) {
   const ordem = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta.id)).orderBy(asc(ordem_chamada.posicao));
   const membros = ordem.length ? await tx.select().from(inscricao_membros).where(inArray(inscricao_membros.inscricao_id, ordem.map((item) => item.inscricao_id))) : [];
   const fila = ordem.map((item) => ({ entrada: { id: item.inscricao_id, membros: membros.filter((m) => m.inscricao_id === item.inscricao_id) }, status: statusFilaSchema.parse(item.status) }));
@@ -78,6 +88,22 @@ async function encontrarLugar(tx: Transacao, volta: Volta, modalidade: Modalidad
   const indice = lugar ? lugar.posicao - 1 : ordem.length;
   return { volta, seguintes: ordem.slice(indice), posicao: ordem[indice]?.posicao ?? ((ordem.at(-1)?.posicao ?? 0) + 1), descanso_reduzido: !lugar,
     equipes_na_frente: ordem.slice(0, indice).filter(({ status }) => status === "AGUARDANDO" || status === "NA_BRETE").length };
+}
+
+type Encaixe = { inscricao_id: string; competidor_id: string | null; ordem_id: string; descanso_reduzido_audit_id: string | null; quando: string };
+
+/** Põe a equipe no lugar encontrado, empurrando quem vem depois. Descanso abaixo do configurado só entra com aceite, que fica na auditoria. */
+export async function encaixarNaFila(tx: Transacao, escopo: Omit<EscopoBalcao, "client_mutation_id">, modalidade: Modalidade, lugar: Awaited<ReturnType<typeof encontrarLugar>>, encaixe: Encaixe): Promise<z.infer<typeof encaixeSchema>> {
+  const { volta, posicao, descanso_reduzido } = lugar;
+  if (descanso_reduzido) {
+    if (!encaixe.descanso_reduzido_audit_id) throw new ErroInscricao(409, "Não há posição que respeite o descanso configurado.");
+    await tx.insert(audit_logs).values({ id: encaixe.descanso_reduzido_audit_id, tenant_id: escopo.tenant_id, rodeio_id: escopo.rodeio_id, usuario_id: escopo.actor_id, device_id: escopo.device_id, created_at: encaixe.quando,
+      entidade_alvo: "inscricoes", registro_id: encaixe.inscricao_id, acao: "ENCAIXE_DESCANSO_REDUZIDO",
+      valor_novo_json: JSON.stringify({ volta_id: volta.id, posicao, descanso_minimo: modalidade.intervalo_minimo_descanso }), motivo: "Encaixe no fim da fila aceito no balcão, abaixo do descanso configurado" });
+  }
+  for (const item of [...lugar.seguintes].reverse()) await tx.update(ordem_chamada).set({ posicao: item.posicao + 1 }).where(eq(ordem_chamada.id, item.id));
+  await tx.insert(ordem_chamada).values({ id: encaixe.ordem_id, volta_id: volta.id, inscricao_id: encaixe.inscricao_id, posicao, status: "AGUARDANDO", competidor_atual_id: encaixe.competidor_id, inserido_porteira_aberta: 1 });
+  return { volta_id: volta.id, cancha_id: volta.cancha_id, posicao, descanso_reduzido };
 }
 
 /** Confere tudo o que decide uma inscrição de balcão, sem gravar nada. A prévia da tela e a gravação usam a mesma resposta. */
@@ -89,13 +115,9 @@ export async function planejarInscricao(tx: Transacao, escopo: Escopo, pedido: P
   if (prefila && (prefila.modalidade_id !== pedido.modalidade_id || prefila.categoria_id !== pedido.categoria_id || prefila.inscricao_origem_id !== pedido.inscricao_origem_id)) throw new ErroInscricao(409, "A pré-fila é de outra modalidade ou categoria.");
   const { modalidade, categoria } = await exigirModalidadeAberta(tx, { ...escopo, modalidade_id: pedido.modalidade_id, categoria_id: pedido.categoria_id });
 
-  const voltas = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, escopo.tenant_id)));
-  const emAndamento = voltas.find(({ status }) => status === "EM_ANDAMENTO");
-  const raiz = pedido.inscricao_origem_id ? await exigirRecompra(tx, escopo, modalidade, emAndamento, { ...pedido, inscricao_origem_id: pedido.inscricao_origem_id }) : null;
-  if (!raiz && voltas.length) {
-    if (voltas.length > 1 || !emAndamento || emAndamento.numero_volta !== 1) throw new ErroInscricao(409, "A primeira volta já terminou. A modalidade não recebe novas inscrições.");
-    if (modalidade.permite_inscricao_porteira_aberta !== 1) throw new ErroInscricao(409, "A modalidade não permite inscrição com a prova em andamento.");
-  }
+  const { inscricao_origem_id } = pedido;
+  const emAndamento = inscricao_origem_id ? (await voltasDe(tx, modalidade)).find(({ status }) => status === "EM_ANDAMENTO") : await exigirPrazoDeInscricao(tx, modalidade);
+  const raiz = inscricao_origem_id ? await exigirRecompra(tx, escopo, modalidade, emAndamento, { ...pedido, inscricao_origem_id }) : null;
   const valor_centavos = raiz ? modalidade.valor_recompra_centavos : categoria?.valor_override_centavos ?? modalidade.valor_balcao_centavos;
   if (valor_centavos === null || !Number.isSafeInteger(valor_centavos) || valor_centavos < 0) throw new Error("Valor de inscrição inválido.");
   return { rodeio, modalidade, categoria, prefila: prefila ?? null, raiz, valor_centavos, lugar: emAndamento ? await encontrarLugar(tx, emAndamento, modalidade, pedido.integrantes) : null };
@@ -113,8 +135,6 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
   const plano = await planejarInscricao(tx, escopo, { ...comando, quando });
   await conferirElegibilidade(tx, cadastros, plano);
   const { modalidade, prefila, raiz, valor_centavos, lugar } = plano;
-  const reduzido = lugar?.descanso_reduzido === true;
-  if (reduzido && !comando.descanso_reduzido_audit_id) throw new ErroInscricao(409, "Não há posição que respeite o descanso configurado.");
   const [caixa] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, comando.sessao_caixa_id), eq(sessoes_caixa.tenant_id, tenant_id), eq(sessoes_caixa.rodeio_id, rodeio_id), eq(sessoes_caixa.operador_id, escopo.actor_id), isNull(sessoes_caixa.fechado_em)));
   if (!caixa) throw new ErroInscricao(409, "Abra um turno de caixa para registrar o pagamento.");
 
@@ -127,10 +147,7 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
     termo_aceite_versao: prefila?.termo_aceite_versao ?? null, termo_aceite_em: prefila?.termo_aceite_em ?? null, termo_aceite_ip: prefila?.termo_aceite_ip ?? null, created_at: quando, updated_at: quando,
   });
   for (const [indice, integrante] of comando.integrantes.entries()) await tx.insert(inscricao_membros).values({ ...integrante, inscricao_id: comando.inscricao_id, ordem_na_equipe: indice + 1 });
-  if (lugar) {
-    for (const item of [...lugar.seguintes].reverse()) await tx.update(ordem_chamada).set({ posicao: item.posicao + 1 }).where(eq(ordem_chamada.id, item.id));
-    await tx.insert(ordem_chamada).values({ id: comando.ordem_id, volta_id: lugar.volta.id, inscricao_id: comando.inscricao_id, posicao: lugar.posicao, status: "AGUARDANDO", competidor_atual_id: comando.integrantes[0]?.competidor_id ?? null, inserido_porteira_aberta: 1 });
-  }
+  const encaixe = lugar ? await encaixarNaFila(tx, escopo, modalidade, lugar, { inscricao_id: comando.inscricao_id, competidor_id: comando.integrantes[0]?.competidor_id ?? null, ordem_id: comando.ordem_id, descanso_reduzido_audit_id: comando.descanso_reduzido_audit_id, quando }) : null;
   await tx.insert(transacoes_financeiras).values({
     id: comando.transacao_id, client_mutation_id: comando.transacao_mutation_id, tenant_id, rodeio_id, inscricao_id: comando.inscricao_id, sessao_caixa_id: caixa.id, tipo: raiz ? "RECOMPRA" : "INSCRICAO", origem: "SECRETARIA",
     metodo: comando.metodo, valor_bruto_centavos: valor_centavos, valor_liquido_ctg_centavos: valor_centavos, status: "PAGO", operador_id: escopo.actor_id, created_at: quando,
@@ -138,15 +155,11 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
   if (prefila) await tx.update(pre_inscricoes_fila).set({ status: "RESGATADA", inscricao_gerada_id: comando.inscricao_id }).where(eq(pre_inscricoes_fila.id, prefila.id));
 
   const auditoria = { tenant_id, rodeio_id, usuario_id: escopo.actor_id, device_id: escopo.device_id, created_at: quando };
-  if (lugar && reduzido && comando.descanso_reduzido_audit_id) {
-    await tx.insert(audit_logs).values({ ...auditoria, id: comando.descanso_reduzido_audit_id, entidade_alvo: "inscricoes", registro_id: comando.inscricao_id, acao: "ENCAIXE_DESCANSO_REDUZIDO",
-      valor_novo_json: JSON.stringify({ volta_id: lugar.volta.id, posicao: lugar.posicao, descanso_minimo: modalidade.intervalo_minimo_descanso }), motivo: "Encaixe no fim da fila aceito no balcão, abaixo do descanso configurado" });
-  }
   for (const [indice, { conferencia }] of cadastros.entries()) {
     const integrante = comando.integrantes[indice];
     if (conferencia && integrante) await tx.insert(audit_logs).values({ ...auditoria, id: conferencia.audit_id, entidade_alvo: "competidores", registro_id: integrante.competidor_id, acao: "CONFERIR_CADASTRO",
       valor_novo_json: JSON.stringify({ decisao: conferencia.decisao, campos: conferencia.campos }), motivo: "Dados informados no balcão diferentes do cadastro" });
   }
-  const derivados: DerivadosBalcao = { codigo_formacao, valor_centavos, encaixe: lugar ? { volta_id: lugar.volta.id, cancha_id: lugar.volta.cancha_id, posicao: lugar.posicao, descanso_reduzido: reduzido } : null };
+  const derivados: DerivadosBalcao = { codigo_formacao, valor_centavos, encaixe };
   return { derivados, plano };
 }

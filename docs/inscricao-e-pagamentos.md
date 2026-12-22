@@ -9,6 +9,8 @@ A nuvem recebe inscrições e pagamentos online enquanto o rodeio está em `INSC
 | `GET /publico/rodeios/:slug` | Dados públicos do rodeio, provas, categorias, preço final em cada forma de pagamento, motivo do bloqueio do cartão e texto do termo. Nenhum nome, documento ou contato de competidor. |
 | `POST /publico/rodeios/:slug/checkout` | Cria a inscrição (`ON-0001`), o lançamento financeiro e a cobrança. |
 | `GET /publico/rodeios/:slug/cobrancas/:inscricaoId` | Situação da cobrança. Só quem tem o identificador da inscrição consulta; a resposta não traz dado pessoal. |
+| `POST /publico/rodeios/:slug/pre-fila` | Guarda a equipe e devolve um código de quatro letras, válido por 12 horas, para pagar no balcão. Funciona também com o rodeio em andamento, enquanto a modalidade aceita inscrição. |
+| `POST /publico/rodeios/:slug/recompra` | Com o código da equipe e o CPF de um integrante, gera o código para pagar a recompra no balcão. |
 | `POST /financeiro/webhooks/:provider` | Aviso do provedor de pagamento, `asaas` ou `sandbox`. |
 
 ## Como a cobrança é criada
@@ -36,6 +38,31 @@ Se o CPF já tem cadastro com nascimento, gênero ou responsável diferente, o p
 
 Cada aviso é gravado uma vez em `webhooks_gateway`, que não aceita edição nem exclusão. O mesmo aviso repetido responde `REPETIDO`. Dois eventos diferentes para o mesmo dinheiro (confirmado e recebido) contam um pagamento.
 
+## O que chega depois que o rodeio começou
+
+Quando o Hub assume, o checkout online fecha. Duas coisas ainda nascem na nuvem: o código de pré-fila e o dinheiro de cobranças abertas antes. A nuvem anota cada uma em um diário numerado (`entradas_hub`), na mesma transação que grava o registro. O Hub lê esse diário a cada ciclo de sincronização, em lotes de 50, por `GET /sync/entradas/:rodeioId?desde=N`, com a credencial de sincronização. Só o Hub com autoridade sobre o rodeio recebe resposta; os outros recebem HTTP 403.
+
+Cada leitura traz o estado atual do registro. Repetir não muda nada, e uma queda no meio não perde nada: o Hub guarda até onde leu (`entradas_hub_cursores`), e esse número nunca volta. Uma falha de leitura não segura o envio dos eventos da cancha.
+
+**Pagamento tardio não põe equipe na prova, e estorno não tira.** O Hub mostra o caso e uma pessoa decide:
+
+| Situação | Ações | Quem decide |
+| :--- | :--- | :--- |
+| Pago depois do início, inscrição pendente | `INCLUIR` ou `DEVOLVER` | Secretaria |
+| Estornado depois do início, equipe já inscrita | `RETIRAR` ou `MANTER` | Diretor campeiro ou patrão |
+
+- `GET /rodeios/:id/inscricoes/online-pendentes` lista os casos com equipe, valor, lugar previsto na fila e outras inscrições pagas da mesma equipe.
+- `POST /rodeios/:id/inscricoes/:inscId/decisao-online` registra a decisão. `DEVOLVER`, `RETIRAR` e `MANTER` exigem motivo. Tudo vai para a auditoria.
+- `INCLUIR` segue as regras do balcão: antes do sorteio, ou na primeira volta com porteira aberta, com o mesmo aviso de descanso reduzido.
+- `RETIRAR` só existe para equipe que ainda não entrou em nenhuma ordem de chamada.
+- O sorteio da primeira volta é recusado enquanto houver pagamento sem decisão naquela modalidade.
+
+Enquanto ninguém decide, o competidor vê `PAGA_AGUARDANDO_SECRETARIA`. Depois de `DEVOLVER`, vê `PAGA_A_DEVOLVER`. **A devolução do dinheiro é feita no painel do provedor.** Quando o aviso de estorno chega, a situação muda para `ESTORNADA`.
+
+### Recompra pelo celular
+
+A SPEC (7.1) prevê a rota de recompra para secretaria e público. A inscrição é do Hub, então a rota pública não vende: ela confere a regra com o que a nuvem já sabe e entrega um código, que a secretaria cobra no balcão. O Hub confere tudo de novo. Código de equipe e CPF que não combinam recebem a mesma resposta de uma equipe inexistente, com limite de 10 tentativas por minuto. Se o Hub estiver sem internet, a nuvem pode ainda não saber da eliminação e recusar; nesse caso a recompra é feita direto no balcão.
+
 ## Configuração
 
 As variáveis estão em `.env.example`. Sem `PAYMENT_PROVIDER`, o portal mostra o rodeio e informa que o pagamento online não está disponível. `SANDBOX` não movimenta dinheiro, aparece como demonstração em toda resposta e não sobe com `NODE_ENV=production`.
@@ -50,4 +77,10 @@ No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `ht
 - **O texto do termo é provisório** (`TERMO_INSCRICAO`, versão 1). A organização e o jurídico precisam validar. Texto novo exige versão nova.
 - As taxas em `.env.example` são exemplos. Use as do contrato da entidade.
 - O QR Code do Pix no Asaas continua pagável depois do vencimento. Por isso o pagamento tardio é tratado como caso normal, não como erro.
+- **Atualize a nuvem antes do Hub.** O evento `INSCRICAO_ONLINE_DECIDIDA` é novo; uma nuvem antiga o recusa e a fila do Hub para até ela ser atualizada.
+- Um segundo pagamento para inscrição já cancelada ou devolvida não abre decisão nova. Ele fica no lançamento e deve aparecer como valor a devolver no fechamento financeiro.
 - `CONFERIR` exige decisão da tesouraria. O aviso fica registrado, mas a tela de conferência ainda não existe.
+
+## O que foi testado
+
+`apps/api/test/checkout.test.ts` cobre a venda e os avisos antes do início. `apps/api/test/online-durante-rodeio.test.ts` roda nuvem e Hub reais, com bancos LibSQL em arquivo, e compara os dois lados depois de cada caso: código criado após o início, pagamento tardio incluído antes do sorteio e durante a volta, devolução, estorno com e sem equipe na ordem, recompra pelo celular, leitura em lotes, acesso sem autoridade e evento adulterado. `apps/hub-lan/test/sync.test.ts` derruba a conexão de leitura de verdade e confirma que os eventos continuam saindo.

@@ -611,5 +611,26 @@ export const competidores_vinculos_hub = sqliteTable("competidores_vinculos_hub"
   index("idx_competidores_vinculos_hub_competidor").on(t.competidor_id),
 ]);
 
+// Diário do que nasce na nuvem depois que o Hub assumiu o rodeio: códigos de pré-fila e dinheiro recebido online. O Hub lê em sequência, a partir do último número que já aplicou.
+export const entradas_hub = sqliteTable("entradas_hub", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  tipo: text("tipo").notNull(),
+  // PRE_FILA aponta a pré-fila; PAGAMENTO aponta a inscrição cujos lançamentos online mudaram.
+  registro_id: text("registro_id").notNull(),
+  criado_em: text("criado_em").notNull(),
+}, (t) => [
+  check("ck_entradas_hub_tipo", sql`tipo IN ('PRE_FILA', 'PAGAMENTO')`),
+  index("idx_entradas_hub_rodeio").on(t.rodeio_id, t.seq),
+]);
+
+// No Hub: até onde o diário da nuvem já foi aplicado. Voltar no diário é seguro, porque aplicar de novo não muda nada.
+export const entradas_hub_cursores = sqliteTable("entradas_hub_cursores", {
+  rodeio_id: text("rodeio_id").primaryKey().notNull().references((): AnySQLiteColumn => rodeios.id),
+  seq: integer("seq").notNull(),
+  atualizado_em: text("atualizado_em").notNull(),
+});
+
 export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));
 export const sync_outbox = sqliteView("sync_outbox").as((qb) => qb.select().from(local_event_store));

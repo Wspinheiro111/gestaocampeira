@@ -23,6 +23,7 @@ import { PAPEIS_CADASTRO } from "../rodeios/cadastro.js";
 import { aplicarPorteira } from "../rodeios/porteira.js";
 import { aplicarInscricaoBalcao, eventoBalcaoSchema, tipoEventoBalcao } from "../inscricoes/balcao.js";
 import { ErroInscricao } from "../inscricoes/equipe.js";
+import { aplicarDecisaoOnline, eventoOnlineSchema, REGRAS_ONLINE } from "../inscricoes/online.js";
 import { comCadastrosDoHub, ErroCadastro, traduzirCompetidores } from "./cadastros.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -199,6 +200,13 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             const inscricao = await comCadastrosDoHub(tx, { ...escopo, quando: evento.occurred_at }, cadastros, (ids) => aplicarInscricaoBalcao(tx, { ...escopo, client_mutation_id: evento.client_mutation_id },
               { ...comando, integrantes: comando.integrantes.map((integrante, i) => ({ ...integrante, competidor_id: ids[i] ?? integrante.competidor_id })) }, cadastros));
             if (!isDeepStrictEqual(inscricao.derivados, derivados)) throw new ErroSync(409, "A inscrição diverge da fila ou dos valores espelhados.");
+          } else if (evento.event_type === "INSCRICAO_ONLINE_DECIDIDA") {
+            const resultado = eventoOnlineSchema.safeParse(payload);
+            if (!resultado.success) throw new ErroSync(422, "Evento de decisão sobre pagamento online inválido.");
+            const { comando, derivados } = resultado.data;
+            if (!REGRAS_ONLINE[comando.acao].papeis.some((papel) => papel === ator.role) || comando.registrado_em !== evento.occurred_at || (evento.cancha_id ?? null) !== (derivados.encaixe?.cancha_id ?? null)) throw new ErroSync(409, "Decisão sobre pagamento online fora do escopo do evento.");
+            const decisao = await aplicarDecisaoOnline(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id }, comando);
+            if (!isDeepStrictEqual(decisao, derivados)) throw new ErroSync(409, "A decisão sobre o pagamento online diverge da fila espelhada.");
           } else {
             throw new ErroSync(422, "Tipo de evento ainda não habilitado para sincronização.");
           }

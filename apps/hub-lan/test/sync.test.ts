@@ -2,12 +2,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { criarApi } from "@gestao-campeira/api";
-import { hub_sync_receipts, inscricoes, local_event_store, openDatabase } from "@gestao-campeira/db";
+import { TERMO_INSCRICAO } from "@gestao-campeira/contracts";
+import { entradas_hub_cursores, hub_sync_receipts, inscricoes, local_event_store, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
 import { v7 } from "uuid";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { criarWorkerSync } from "../src/sync/worker.js";
 
@@ -23,6 +25,8 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
   let nuvem: Awaited<ReturnType<typeof criarApi>> | undefined;
   let hub: Awaited<ReturnType<typeof criarApi>> | undefined;
   let worker: Awaited<ReturnType<typeof criarWorkerSync>> | undefined;
+  let intermediario: ReturnType<typeof createHttpServer> | undefined;
+  const registro = vi.spyOn(console, "error").mockImplementation(() => undefined);
   try {
     const cwd = fileURLToPath(new URL("../../../packages/db/", import.meta.url));
     for (const url of [nuvemDb, hubDb]) {
@@ -81,9 +85,45 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
     });
     expect(aceita.status).toBe(200);
 
-    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl, token, hubDeviceId: deviceId });
+    // Um código pedido pelo celular depois do início nasce na nuvem e o Hub ainda não o conhece.
+    const pedido = await post(cloudApiUrl, "publico/rodeios/38-rodeio-santo-angelo/pre-fila", { client_mutation_id: v7(), modalidade_id: "018f7f11-0000-7000-8000-000000000018",
+      membros: [{ cpf: "52998224725", nome: "Maria Aparecida Rolim", data_nascimento: "1990-05-10", genero: "F" }], termo_aceite_versao: TERMO_INSCRICAO.versao });
+    expect(pedido.status).toBe(201);
+    const { codigo_curto } = z.object({ codigo_curto: z.string() }).parse(await pedido.json());
+    const noHub = async () => {
+      const { client, db } = await openDatabase({ url: hubDb });
+      try { return { codigos: (await db.select().from(pre_inscricoes_fila)).map((item) => item.codigo_curto), cursor: (await db.select().from(entradas_hub_cursores))[0]?.seq ?? 0 }; }
+      finally { client.close(); }
+    };
+
+    // Conexão ruim de verdade: o intermediário entrega os eventos e derruba só a leitura. O envio não pode parar por isso.
+    let leituras = 0;
+    intermediario = createHttpServer((requisicao, resposta) => {
+      if (requisicao.url?.startsWith("/api/v1/sync/entradas/")) { leituras++; requisicao.socket.destroy(); return; }
+      const partes: Buffer[] = [];
+      requisicao.on("data", (parte: Buffer) => partes.push(parte));
+      requisicao.on("end", () => {
+        void fetch(`${cloudApiUrl}${requisicao.url ?? ""}`, { method: "POST", body: Buffer.concat(partes), headers: { "content-type": "application/json", authorization: requisicao.headers.authorization ?? "", "x-hub-device-id": deviceId } })
+          .then(async (origem) => { resposta.writeHead(origem.status, { "content-type": "application/json" }).end(await origem.text()); });
+      });
+    });
+    await new Promise<void>((resolve) => intermediario?.listen(0, "127.0.0.1", resolve));
+    const meio = intermediario.address();
+    if (!meio || typeof meio === "string") throw new Error("Porta de teste indisponível.");
+    registro.mockClear();
+    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl: `http://127.0.0.1:${meio.port}`, token, hubDeviceId: deviceId });
     expect(await worker.executarUmaVez()).toBe(2);
     expect(await worker.executarUmaVez()).toBe(0);
+    expect(leituras).toBeGreaterThanOrEqual(2);
+    expect(registro.mock.calls).toEqual([["Leitura de pré-filas e pagamentos online interrompida: Falha de conexão ou resposta inválida da nuvem."]]);
+    expect(await noHub()).toMatchObject({ cursor: 0, codigos: expect.not.arrayContaining([codigo_curto]) });
+    await worker.parar();
+
+    worker = await criarWorkerSync({ databaseUrl: hubDb, cloudApiUrl, token, hubDeviceId: deviceId });
+    expect(await worker.executarUmaVez()).toBe(0);
+    const recebido = await noHub();
+    expect(recebido.codigos).toContain(codigo_curto);
+    expect(recebido.cursor).toBeGreaterThan(0);
     expect((await post(hubUrl, `financeiro/caixa/${sessao_id}/fechar`, {
       client_mutation_id: v7(), device_id: deviceId, saldo_declarado_centavos: 1000,
     }, credencialHub)).status).toBe(200);
@@ -96,7 +136,10 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
       expect(await bancoDestino.select().from(inscricoes)).toHaveLength(39);
     } finally { origem.close(); destino.close(); }
   } finally {
+    registro.mockRestore();
     await worker?.parar();
+    intermediario?.closeAllConnections();
+    intermediario?.close();
     await hub?.close();
     await nuvem?.close();
     await rm(pasta, { recursive: true, force: true });

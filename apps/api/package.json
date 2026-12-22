@@ -34,5 +34,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
-  "exports": "./src/app.ts"
+  "exports": {
+    ".": "./src/app.ts",
+    "./entradas": "./src/sync/entradas.ts"
+  }
 }

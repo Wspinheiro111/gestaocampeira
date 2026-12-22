@@ -37,6 +37,10 @@ O primeiro nome entra na conferência porque, no balcão, o erro mais provável 
 
 O Hub leva, no início da operação, os cadastros de quem já se inscreveu em qualquer rodeio da entidade. Cadastros de outras entidades não são copiados.
 
+## Códigos e pagamentos vindos da internet
+
+O código gerado pelo celular depois do início chega ao Hub no ciclo seguinte de sincronização. Sem internet no parque, ele não chega: a secretaria inscreve a equipe pelos dados. Pagamento online que cai depois do início aparece em `online-pendentes` e exige decisão, descrita em [Inscrição online e pagamentos](inscricao-e-pagamentos.md).
+
 ## Eliminação e recompra
 
 Em `ELIMINACAO_DIRETA`, a equipe que não alcança o mínimo da volta fica eliminada assim que a última armada é registrada. Desfazer ou revisar a armada recalcula na hora, nos dois sentidos.

@@ -3,25 +3,39 @@ import { audit_logs, inscricao_membros, inscricoes, local_event_store, openDatab
 import { v7 } from "uuid";
 import { expect } from "vitest";
 import { z } from "zod";
+import { assinarSandbox, CABECALHO_SANDBOX } from "../src/adapters/sandbox.js";
 import { criarApi } from "../src/app.js";
+import { receberEntradas } from "../src/sync/entradas.js";
 import type { prepararBancos } from "./apoio-bancos.js";
 
 export const TENANT = "018f7f11-0000-7000-8000-000000000001", RODEIO = "018f7f11-0000-7000-8000-000000000002", CANCHA = "018f7f11-0000-7000-8000-000000000004";
 export const DUPLA = "018f7f11-0000-7000-8000-000000000014", DUELO = "018f7f11-0000-7000-8000-000000000015", VACA = "018f7f11-0000-7000-8000-000000000017", INDIVIDUAL = "018f7f11-0000-7000-8000-000000000018", CATEGORIA_VACA = "018f7f11-0000-7000-8000-000000000019";
+export const SLUG = "38-rodeio-santo-angelo";
 const syncToken = "credencial-de-sincronizacao-exclusiva-para-teste";
+const segredoWebhook = "segredo-do-sandbox-exclusivo-para-teste-automatizado";
 const PAPEIS = ["PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "JUIZ", "NARRADOR", "SECRETARIA"] as const;
 type Papel = typeof PAPEIS[number];
 export type Banco = Awaited<ReturnType<typeof openDatabase>>;
 type Modelo = Awaited<ReturnType<typeof prepararBancos>>;
 
+type Cloud = Awaited<ReturnType<typeof criarApi>>;
+/** Aviso assinado do provedor de demonstração, no mesmo caminho do provedor real. */
+export async function avisarPagamento(cloud: Cloud, transacaoId: string, valor_centavos: number, sentido: "PAGO" | "ESTORNADO" | "CANCELADO") {
+  const corpo = JSON.stringify({ id: `evt_${v7()}`, sentido, gateway_payment_id: `sbx_${transacaoId}`, valor_centavos, liquido_centavos: valor_centavos - 199 });
+  const resposta = await cloud.inject({ method: "POST", url: "/api/v1/financeiro/webhooks/sandbox", headers: { "content-type": "application/json", [CABECALHO_SANDBOX]: assinarSandbox(corpo, segredoWebhook) }, payload: corpo });
+  expect(resposta.statusCode, resposta.body).toBe(200);
+  return resposta.json().situacao;
+}
+
 /** Nuvem e Hub reais com o rodeio de demonstração em andamento. `preparar` ajusta a nuvem antes de o Hub copiar os dados. */
-export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["db"]) => Promise<unknown>) {
+export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["db"], cloud: Cloud) => Promise<unknown>) {
   const copia = await modelo.copiar();
   const hubDeviceId = v7();
   const nuvem = await openDatabase({ url: copia.url("cloud.db") }), local = await openDatabase({ url: copia.url("hub.db") });
-  await preparar?.(nuvem.db);
   const opcoes = { jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example" };
-  const cloud = await criarApi({ ...opcoes, databaseUrl: copia.url("cloud.db"), hubSyncCredentials: [{ tenantId: TENANT, token: syncToken }] });
+  const cloud = await criarApi({ ...opcoes, databaseUrl: copia.url("cloud.db"), hubSyncCredentials: [{ tenantId: TENANT, token: syncToken }],
+    pagamentos: { provedor: "SANDBOX", segredoWebhook, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } });
+  await preparar?.(nuvem.db, cloud);
   const cloudApiUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
   const hub = await criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", cloudApiUrl, hubSyncToken: syncToken, hubDeviceId });
   const contas = await nuvem.db.select().from(usuarios).where(eq(usuarios.tenant_id, TENANT));
@@ -37,6 +51,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   const transferencia = await hub.inject({ method: "POST", url: `/api/v1/sync/bootstrap/${RODEIO}`, headers: { authorization: `Bearer ${syncToken}` }, payload: { client_mutation_id: v7() } });
   expect(transferencia.statusCode, transferencia.body).toBe(200);
 
+  const get = (caminho: string, papel: Papel) => hub.inject({ method: "GET", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${tokens[papel]}` } });
   const post = (caminho: string, papel: Papel, payload: object) => hub.inject({ method: "POST", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${tokens[papel]}` }, payload });
   async function abrirCaixa(): Promise<string> {
     const resposta = await post("financeiro/caixa/abrir", "SECRETARIA", { client_mutation_id: v7(), rodeio_id: RODEIO, device_id: "balcao", saldo_inicial_centavos: 0 });
@@ -84,13 +99,16 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     sincronizados += eventos.length;
     return eventos.map(({ event_type }) => event_type);
   }
+  /** Busca na nuvem o que nasceu lá depois do início: pré-filas e pagamentos online. */
+  const receber = () => receberEntradas(local.db, { cloudApiUrl, token: syncToken, hubDeviceId, sinal: new AbortController().signal });
+  const lerEntradas = (desde: number, credencial = syncToken, device = hubDeviceId, rodeio = RODEIO) => cloud.inject({ method: "GET", url: `/api/v1/sync/entradas/${rodeio}?desde=${desde}`, headers: { authorization: `Bearer ${credencial}`, "x-hub-device-id": device } });
   const retrato = async ({ db }: Banco) => ({
     inscricoes: await db.select().from(inscricoes).orderBy(asc(inscricoes.id)), integrantes: await db.select().from(inscricao_membros).orderBy(asc(inscricao_membros.id)),
     ordem: await db.select().from(ordem_chamada).orderBy(asc(ordem_chamada.id)), pagamentos: await db.select().from(transacoes_financeiras).orderBy(asc(transacoes_financeiras.id)),
     prefila: await db.select().from(pre_inscricoes_fila).orderBy(asc(pre_inscricoes_fila.id)), auditoria: await db.select().from(audit_logs).orderBy(asc(audit_logs.id)),
   });
   return {
-    cloud, hub, nuvem, local, tokens, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, pendentes, enviar, sincronizar, retrato,
+    cloud, hub, nuvem, local, tokens, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,
     async encerrar() { local.client.close(); nuvem.client.close(); await hub.close(); await cloud.close(); await copia.apagar(); },
   };
 }

@@ -739,3 +739,70 @@ export type PlacarPortal = z.infer<typeof placarPortalSchema>;
 /** Aviso do canal público `/midia`: só diz que há retrato novo. `revisado` acende o selo de correção. */
 export const avisoMidiaSchema = z.strictObject({ cancha_id: uuidV7Schema, revisado: z.boolean() });
 export type AvisoMidia = z.infer<typeof avisoMidiaSchema>;
+
+/* Painel da patronagem: leitura interna, só para quem tem sessão. */
+const equipeInternaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: nomeSchema, integrantes: z.array(nomeSchema).min(1) });
+export const voltaPainelSchema = z.strictObject({
+  id: uuidV7Schema, cancha_id: uuidV7Schema, numero_volta: positiveCount, fase: faseVoltaSchema, forca: z.string().nullable(), status: z.enum(["PENDENTE", "EM_ANDAMENTO", "PAUSADA", "ENCERRADA", "HOMOLOGADA"]),
+  /** Sorteadas. Antes do sorteio, as que ainda estão na disputa. */
+  equipes: count, concluidas: count, puladas: count,
+  /** Armadas que chegaram com resultado diferente do registrado e esperam a comissão. */
+  conflitos: count,
+  /** Como a disputa terminou nesta volta. Nulo enquanto ela segue. */
+  desfecho: z.enum(["CAMPEA", "RACHA"]).nullable(), campea: equipeInternaSchema.nullable(), premio_assinado: z.boolean(),
+  homologada_por: nomeSchema.nullable(), homologada_em: utcTimestampSchema.nullable(),
+});
+export type VoltaPainel = z.infer<typeof voltaPainelSchema>;
+export const provaPainelSchema = z.strictObject({
+  modalidade_id: uuidV7Schema, nome: nomeSchema, cancha_padrao_id: uuidV7Schema.nullable(), permite_racha: z.boolean(), porteira_aberta: z.boolean(),
+  inscricoes: count, pagamentos_a_decidir: count, voltas: z.array(voltaPainelSchema),
+});
+export type ProvaPainel = z.infer<typeof provaPainelSchema>;
+export const painelRodeioSchema = z.strictObject({
+  gerado_em: utcTimestampSchema, fonte: z.enum(["HUB", "NUVEM"]),
+  rodeio: z.strictObject({ id: uuidV7Schema, nome: nomeSchema, slug: z.string().min(1), status: statusRodeioSchema, data_inicio: dateCivilSchema, data_fim: dateCivilSchema }),
+  canchas: z.array(z.strictObject({ id: uuidV7Schema, nome: nomeSchema, codigo: nomeSchema, ativa: z.boolean(), volta_ativa_id: uuidV7Schema.nullable() })),
+  provas: z.array(provaPainelSchema),
+  /** Só no Hub: quanto falta enviar para a nuvem. */
+  sincronizacao: syncStatusSchema.nullable(),
+});
+export type PainelRodeio = z.infer<typeof painelRodeioSchema>;
+
+/** Armadas de uma volta para a comissão conferir e revisar. `conflitos` são decisões diferentes para a mesma armada que ainda esperam revisão. */
+const armadaConferenciaSchema = z.strictObject({ julgamento_id: uuidV7Schema, resultado: resultadoBinarioSchema, juiz: nomeSchema.nullable(), registrada_em: utcTimestampSchema });
+export const armadasVoltaSchema = z.strictObject({
+  volta_id: uuidV7Schema, revisavel: z.boolean(),
+  equipes: z.array(equipeInternaSchema.omit({ integrantes: true }).extend({
+    posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
+    integrantes: z.array(z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, armadas: z.array(armadaConferenciaSchema.extend({ numero: positiveCount, revisada: z.boolean(), conflitos: z.array(armadaConferenciaSchema) })) })).min(1),
+  })),
+});
+export type ArmadasVolta = z.infer<typeof armadasVoltaSchema>;
+
+export const grupoAuditoriaSchema = z.enum(["PROVA", "DINHEIRO", "CADASTRO", "OPERACAO"]);
+export type GrupoAuditoria = z.infer<typeof grupoAuditoriaSchema>;
+/** Toda ação que o sistema grava na auditoria, com o nome que a patronagem lê. */
+export const ACOES_AUDITORIA = {
+  HOMOLOGAR_VOLTA: ["PROVA", "Volta homologada"], ACORDO_RACHA: ["PROVA", "Acordo de racha assinado"], HOMOLOGAR_PREMIACAO: ["PROVA", "Premiação assinada"], REVISAR_JULGAMENTO: ["PROVA", "Armada revisada"],
+  DESFAZER_JULGAMENTO: ["PROVA", "Armada desfeita pelo jurado"], DESCONSIDERAR_ARMADA_RECUSADA: ["PROVA", "Armada recusada e desconsiderada"], PULAR_INSCRICAO: ["PROVA", "Equipe pulada"], RECHAMAR_INSCRICAO: ["PROVA", "Equipe rechamada"],
+  COMPARTILHAR_CAVALO: ["PROVA", "Cavalo compartilhado"], ENCAIXE_DESCANSO_REDUZIDO: ["PROVA", "Encaixe com descanso reduzido"], FECHAR_PORTEIRA: ["PROVA", "Porteira fechada"], REABRIR_PORTEIRA: ["PROVA", "Porteira reaberta"],
+  PAGAMENTO_ONLINE_INCLUIDO: ["DINHEIRO", "Pagamento online incluído na prova"], PAGAMENTO_ONLINE_A_DEVOLVER: ["DINHEIRO", "Pagamento online a devolver"], ESTORNO_EQUIPE_RETIRADA: ["DINHEIRO", "Equipe retirada após estorno"], ESTORNO_EQUIPE_MANTIDA: ["DINHEIRO", "Equipe mantida após estorno"],
+  CONVERTER_CREDITOS: ["DINHEIRO", "Inscrições convertidas em crédito"], CONFERIR_AVISO_PAGAMENTO: ["DINHEIRO", "Aviso do provedor conferido"], ENVIAR_FECHAMENTO_ERP: ["DINHEIRO", "Fechamento enviado à contabilidade"],
+  CRIAR_RODEIO: ["CADASTRO", "Rodeio criado"], EDITAR_RODEIO: ["CADASTRO", "Rodeio alterado"], CRIAR_CANCHA: ["CADASTRO", "Cancha criada"], EDITAR_CANCHA: ["CADASTRO", "Cancha alterada"], CRIAR_MODALIDADE: ["CADASTRO", "Prova criada"], EDITAR_MODALIDADE: ["CADASTRO", "Prova alterada"], EXCLUIR_MODALIDADE: ["CADASTRO", "Prova excluída"],
+  CRIAR_PATROCINADOR: ["CADASTRO", "Patrocinador criado"], EDITAR_PATROCINADOR: ["CADASTRO", "Patrocinador alterado"], CRIAR_USUARIO: ["CADASTRO", "Pessoa incluída na equipe"], EDITAR_USUARIO: ["CADASTRO", "Pessoa da equipe alterada"],
+  DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"],
+  CONFERIR_CADASTRO: ["CADASTRO", "Cadastro conferido no balcão"], CADASTRO_DIVERGENTE: ["CADASTRO", "Cadastro diferente entre nuvem e Hub"],
+  ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"],
+  LIBERAR_PREFLIGHT: ["OPERACAO", "Pré-voo liberado"], REABRIR_PREFLIGHT: ["OPERACAO", "Pré-voo reaberto"], CONFIRMAR_IMPRESSORA_PREFLIGHT: ["OPERACAO", "Impressora conferida no pré-voo"], CONFIRMAR_CONTINGENCIA_PREFLIGHT: ["OPERACAO", "Contingência conferida no pré-voo"], CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: ["OPERACAO", "Aparelho do jurado conferido no pré-voo"],
+} as const satisfies Record<string, readonly [GrupoAuditoria, string]>;
+const mudancaSchema = z.strictObject({ campo: z.string().min(1), de: z.string().nullable(), para: z.string().nullable() });
+export const registroAuditoriaSchema = z.strictObject({
+  id: uuidV7Schema, em: utcTimestampSchema, acao: z.string().min(1), titulo: z.string().min(1), grupo: grupoAuditoriaSchema.nullable(),
+  /** De que se trata: código da equipe, nome da prova, da cancha ou da pessoa da equipe de trabalho. */
+  alvo: z.string().nullable(), responsavel: nomeSchema, papel: papelEquipeSchema.nullable(), com_pin: z.boolean(), motivo: z.string(), aparelho: z.string().nullable(),
+  mudancas: z.array(mudancaSchema), mudancas_omitidas: count,
+});
+export type RegistroAuditoria = z.infer<typeof registroAuditoriaSchema>;
+/** `proximo`: passe em `antes` para ver os registros mais antigos. Nulo no fim da lista. */
+export const auditoriaRodeioSchema = z.strictObject({ registros: z.array(registroAuditoriaSchema), proximo: uuidV7Schema.nullable() });
+export type AuditoriaRodeio = z.infer<typeof auditoriaRodeioSchema>;

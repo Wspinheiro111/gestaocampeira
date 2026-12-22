@@ -24,6 +24,7 @@ import { registrarDesfazerOffline } from "./cancha/desfazer-offline.js";
 import { registrarRevisao } from "./cancha/revisar.js";
 import { registrarRecusadas } from "./cancha/recusadas.js";
 import { registrarPrevia } from "./cancha/previa.js";
+import { registrarArmadas } from "./cancha/armadas.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
 import { registrarAcordoRacha } from "./cancha/racha.js";
 import { registrarPremiacao } from "./cancha/premiacao.js";
@@ -49,6 +50,8 @@ import { registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadas
 import { PAPEIS_CADASTRO } from "./rodeios/mutacao.js";
 import { registrarEquipe } from "./rodeios/equipe.js";
 import { registrarOrganizacao } from "./rodeios/organizacao.js";
+import { registrarAuditoria } from "./rodeios/auditoria.js";
+import { registrarPainel } from "./rodeios/painel.js";
 import { registrarPatrocinadores } from "./rodeios/patrocinadores.js";
 import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
@@ -161,6 +164,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     const erp = configuracao.servico === "NUVEM" && configuracao.erp ? criarErp(configuracao.erp) : undefined;
     registrarFechamento(api, db, configuracao.servico, erp);
     registrarMidia(api, db, configuracao.servico);
+    registrarPainel(api, db, configuracao.servico);
+    registrarAuditoria(api, db);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
@@ -176,6 +181,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarRevisao(api, db, configuracao.jwtSecret, placar);
       registrarRecusadas(api, db, configuracao.jwtSecret);
       registrarPrevia(api, db);
+      registrarArmadas(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);
       registrarAcordoRacha(api, db, configuracao.jwtSecret);
       registrarPremiacao(api, db, configuracao.jwtSecret);

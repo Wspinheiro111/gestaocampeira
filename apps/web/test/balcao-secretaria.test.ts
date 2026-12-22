@@ -145,7 +145,10 @@ it("separa a recusa do Hub da falta de resposta", async () => {
     expect(await enviar()).toEqual({ tipo: "CONFIRMADO", dados: { inscricao_id, codigo_formacao: "SEC-0001", posicao: null } });
     const conferir = [{ cpf: ANA, nome: "Ana", campos: ["nome"] }];
     resposta = { status: 409, corpo: JSON.stringify({ erro: "Confira o cadastro.", conferir }) };
-    expect(await enviar()).toEqual({ tipo: "RECUSADO", status: 409, mensagem: "Confira o cadastro.", conferir });
+    expect(await enviar()).toEqual({ tipo: "RECUSADO", status: 409, mensagem: "Confira o cadastro.", conferir, campos: [] });
+    const campos = [{ caminho: "modalidade.nome", mensagem: "Informe o nome." }];
+    resposta = { status: 422, corpo: JSON.stringify({ erro: "Confira os dados do cadastro.", campos }) };
+    expect(await enviar()).toEqual({ tipo: "RECUSADO", status: 422, mensagem: "Confira os dados do cadastro.", conferir: [], campos });
     resposta = { status: 422, corpo: JSON.stringify({ erro: "Dados inválidos." }) };
     expect(await enviar()).toMatchObject({ tipo: "RECUSADO", status: 422, conferir: [] });
     // Em nenhum destes casos se sabe se gravou: a tela precisa repetir o mesmo pedido, nunca criar outro.
@@ -154,7 +157,7 @@ it("separa a recusa do Hub da falta de resposta", async () => {
     // O pedido assinado é barrado pelo limite antes de gravar: repetir sozinho só gastaria as tentativas da pessoa.
     const assinado = { ...pedido, comPin: true }, assinar = () => enviarAoHub(assinado, "sessao", `http://127.0.0.1:${endereco.port}`);
     resposta = { status: 429, corpo: "{}" };
-    expect(await assinar()).toEqual({ tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [] });
+    expect(await assinar()).toEqual({ tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [], campos: [] });
     for (const duvida of [{ status: 503, corpo: JSON.stringify({ erro: "Banco ocupado." }) }, { status: 0, corpo: null }]) { resposta = duvida; expect((await assinar()).tipo).toBe("INCERTO"); }
     resposta = { status: 200, corpo: "{}" };
     expect(await enviarAoHub(pedido, "sessao", `http://127.0.0.1:${endereco.port}`, undefined, "NUVEM")).toEqual({ tipo: "INCERTO", mensagem: "A resposta do serviço chegou incompleta." });

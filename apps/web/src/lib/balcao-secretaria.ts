@@ -154,10 +154,13 @@ export function pendenciasDoRecebimento({ previa, metodo, pagamento, aceitouDesc
 
 export type Conferir = { cpf: string; nome: string; campos: z.infer<typeof campoCadastroSchema>[] };
 export type Conferencias = Record<string, DecisaoCadastro>;
+/** Campo recusado pelo cadastro. `caminho` é o do contrato, como `modalidade.regras.forcas.0.max_armadas`. */
+export type CampoRecusado = { caminho: string; mensagem: string };
+const camposSchema = z.object({ campos: z.array(z.strictObject({ caminho: z.string(), mensagem: z.string() })) });
 const recusaSchema = z.object({ conferir: z.array(z.strictObject({ cpf: cpfSchema, nome: z.string(), campos: z.array(campoCadastroSchema) })) });
 /** `comPin`: o pedido leva o PIN de quem assina. O serviço procura o recibo antes de conferir o PIN, então a recusa dele encerra a dúvida. */
 export type PedidoBalcao<T> = { caminho: string; descricao: string; corpo: { client_mutation_id: string; [campo: string]: unknown }; resposta: z.ZodType<T>; comPin?: boolean };
-export type RespostaBalcao<T> = { tipo: "CONFIRMADO"; dados: T } | { tipo: "RECUSADO"; status: number; mensagem: string; conferir: Conferir[] } | { tipo: "INCERTO"; mensagem: string };
+export type RespostaBalcao<T> = { tipo: "CONFIRMADO"; dados: T } | { tipo: "RECUSADO"; status: number; mensagem: string; conferir: Conferir[]; campos: CampoRecusado[] } | { tipo: "INCERTO"; mensagem: string };
 
 /** O identificador nasce com o pedido e se repete em toda nova tentativa: o Hub nunca recebe a mesma inscrição duas vezes. */
 export const identificar = (dispositivo: string) => ({ client_mutation_id: v7(), device_id: dispositivo });
@@ -169,9 +172,9 @@ export async function enviarAoHub<T>(pedido: PedidoBalcao<T>, token: string, bas
     return dados.success ? { tipo: "CONFIRMADO", dados: dados.data } : { tipo: "INCERTO", mensagem: `A resposta ${TEXTO_SERVICO[servico].de} chegou incompleta.` };
   } catch (falha) {
     if (falha instanceof ErroHttp && falha.status < 500 && falha.status !== 408 && falha.status !== 429)
-      return { tipo: "RECUSADO", status: falha.status, mensagem: falha.message, conferir: recusaSchema.safeParse(falha.corpo).data?.conferir ?? [] };
+      return { tipo: "RECUSADO", status: falha.status, mensagem: falha.message, conferir: recusaSchema.safeParse(falha.corpo).data?.conferir ?? [], campos: camposSchema.safeParse(falha.corpo).data?.campos ?? [] };
     // Repetir sozinho um PIN gastaria as poucas tentativas por minuto. O limite barra o pedido antes de qualquer gravação.
-    if (pedido.comPin && falha instanceof ErroHttp && falha.status === 429) return { tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [] };
+    if (pedido.comPin && falha instanceof ErroHttp && falha.status === 429) return { tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [], campos: [] };
     return { tipo: "INCERTO", mensagem: falha instanceof ErroHttp ? falha.message : `${TEXTO_SERVICO[servico].quem} não respondeu.` };
   }
 }

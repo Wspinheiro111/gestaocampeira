@@ -2,7 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { tiroDeLacoConfigSchema } from "@gestao-campeira/contracts";
 import { inscricao_membros, inscricoes, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
 import { possuiHomologacao } from "./evidencia.js";
-import { inscricoesAssinadas } from "./decisao.js";
+import { faseDeOrigem, inscricoesAssinadas } from "./decisao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -23,19 +23,14 @@ export async function obterEntradas(tx: Transacao, modalidade: Modalidade, proxi
       if (!["TIRO_DE_LACO", "VACA_PARADA"].includes(modalidade.tipo_motor)) throw new Error("Motor indisponível.");
       if (proxima.fase === "CLASSIFICATORIA") {
         if (proxima.forca !== null || proxima.numero_volta > regras.voltas_classificatorias) throw new Error("Classificatória fora da configuração.");
-      } else if (proxima.fase === "FORCA_FINAL") {
-        if (regras.modo_avaliacao !== "ACUMULATIVO_FORCAS" || proxima.numero_volta !== regras.voltas_classificatorias + 1
-          || !proxima.forca || !regras.forcas.some((forca) => forca.nome === proxima.forca)) throw new Error("Força fora da configuração.");
-        forcaFinal = proxima.forca;
-      } else if (proxima.fase === "MATA_MATA") {
-        if (regras.modo_avaliacao !== "ACUMULATIVO_FORCAS" || regras.desempate !== "MATA_MATA_MORTE_SUBITA"
-          || proxima.numero_volta <= regras.voltas_classificatorias + 1 || !proxima.forca
-          || !regras.forcas.some((forca) => forca.nome === proxima.forca)) throw new Error("Mata-mata fora da configuração.");
-        forcaFinal = proxima.forca;
-        faseAnterior = proxima.numero_volta === regras.voltas_classificatorias + 2 ? "FORCA_FINAL" : "MATA_MATA";
-      } else throw new Error("Fase indisponível.");
+      } else {
+        const origem = faseDeOrigem(regras, proxima);
+        if (!origem) throw new Error("Final fora da configuração.");
+        forcaFinal = proxima.forca ?? undefined;
+        faseAnterior = origem;
+      }
     } catch { throw new ErroOrdem("A volta não corresponde às regras da modalidade."); }
-    const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id), eq(voltas_baterias.numero_volta, proxima.numero_volta - 1), eq(voltas_baterias.fase, faseAnterior), proxima.fase === "MATA_MATA" && proxima.forca ? eq(voltas_baterias.forca, proxima.forca) : undefined, eq(voltas_baterias.status, "HOMOLOGADA")));
+    const anteriores = await tx.select().from(voltas_baterias).where(and(eq(voltas_baterias.modalidade_id, modalidade.id), eq(voltas_baterias.tenant_id, modalidade.tenant_id), eq(voltas_baterias.numero_volta, proxima.numero_volta - 1), eq(voltas_baterias.fase, faseAnterior), faseAnterior !== "CLASSIFICATORIA" && proxima.forca ? eq(voltas_baterias.forca, proxima.forca) : undefined, eq(voltas_baterias.status, "HOMOLOGADA")));
     if (anteriores.length !== 1 || !anteriores[0]) throw new ErroOrdem("A volta anterior não está homologada de forma única.");
     const anterior = anteriores[0];
     if (!await possuiHomologacao(tx, anterior, modalidade.rodeio_id)) throw new ErroOrdem("A volta anterior não possui evidência válida de homologação por PIN.");

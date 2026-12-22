@@ -37,7 +37,7 @@ export async function prepararFinais(db: Banco["db"], quantidade: number, ajuste
   await db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(inArray(inscricoes.id, lista.map(({ id }) => id)));
   const regras = { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: 1, voltas_classificatorias: 1, forcas: [{ nome: "A", min_armadas: 1, max_armadas: 1 }, { nome: "B", min_armadas: 0, max_armadas: 0 }],
     desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: true, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { "1": 50000, "2": 25000 } }, ...ajustes };
-  await db.update(modalidades).set({ modo_avaliacao: "ACUMULATIVO_FORCAS", intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify(regras) }).where(eq(modalidades.id, INDIVIDUAL));
+  await db.update(modalidades).set({ modo_avaliacao: z.enum(["ACUMULATIVO_FORCAS", "ELIMINACAO_DIRETA"]).parse(regras.modo_avaliacao), intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify(regras) }).where(eq(modalidades.id, INDIVIDUAL));
   return lista.map(({ id }) => id);
 }
 
@@ -74,8 +74,8 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     expect(resposta.statusCode, resposta.body).toBe(201);
     return resposta.json().sessao_id;
   }
-  async function sortear(modalidadeId: string): Promise<string> {
-    const resposta = await post(`modalidades/${modalidadeId}/voltas/gerar-ordem`, "DIRETOR_CAMPEIRO", { client_mutation_id: v7(), cancha_id: CANCHA, device_id: "diretor" });
+  async function sortear(modalidadeId: string, volta_id?: string): Promise<string> {
+    const resposta = await post(`modalidades/${modalidadeId}/voltas/gerar-ordem`, "DIRETOR_CAMPEIRO", { client_mutation_id: v7(), cancha_id: CANCHA, device_id: "diretor", ...(volta_id ? { volta_id } : {}) });
     expect(resposta.statusCode, resposta.body).toBe(201);
     return resposta.json().volta_id;
   }
@@ -108,10 +108,10 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   };
   /** Assina a volta como diretor. O endereço varia para o limite de tentativas de PIN não interferir no cenário. */
   let assinaturas = 0;
-  async function homologar(voltaId: string) {
+  async function homologar(voltaId: string, extra: object = {}) {
     const versao_previa = await versaoDaPrevia(voltaId);
     return hub.inject({ method: "POST", url: `/api/v1/canchas/${CANCHA}/voltas/${voltaId}/homologar`, remoteAddress: `10.1.0.${++assinaturas}`, headers: { authorization: `Bearer ${tokens.DIRETOR_CAMPEIRO}` },
-      payload: { client_mutation_id: v7(), device_id: "diretor", pin: "222222", motivo: "Conferência da comissão julgadora", versao_previa } });
+      payload: { client_mutation_id: v7(), device_id: "diretor", pin: "222222", motivo: "Conferência da comissão julgadora", versao_previa, ...extra } });
   }
 
   let sincronizados = 0;

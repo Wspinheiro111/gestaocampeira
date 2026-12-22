@@ -67,7 +67,12 @@ it("exige PIN e prévia atual antes de aplicar corte e criar a próxima classifi
       await banco.update(voltas_baterias).set({ status: "ENCERRADA", encerrada_em: encerradaEm }).where(eq(voltas_baterias.id, volta_id));
       const confirmacao = z.object({ versao: z.string(), pronta_para_conferencia: z.boolean() }).parse((await previa()).json());
       expect(confirmacao.pronta_para_conferencia).toBe(true);
-      const certo = { ...pedido, client_mutation_id: v7(), versao_previa: confirmacao.versao };
+      const semDecisao = { ...pedido, client_mutation_id: v7(), versao_previa: confirmacao.versao };
+      expect((await assinar(diretor, semDecisao)).json()).toEqual({ erro: "Restou uma única equipe na disputa. A comissão precisa decidir antes de homologar." });
+      // Cada tentativa conta no limite de PIN; reabrir o servidor renova o limitador da fixture isolada.
+      await api.close();
+      api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
+      const certo = { ...semDecisao, client_mutation_id: v7(), decisao_comissao: "SEGUIR_DISPUTA" };
       const respostasIguais = await Promise.all([assinar(diretor, certo), assinar(diretor, certo)]);
       expect(respostasIguais.map((item) => item.statusCode)).toEqual([200, 200]);
       const resposta = respostasIguais[0];
@@ -101,7 +106,8 @@ it("exige PIN e prévia atual antes de aplicar corte e criar a próxima classifi
       expect((await assinar(diretor, { ...certo, pin: "000000" })).statusCode).toBe(409);
       const faseFinal = await post(`canchas/${canchaId}/voltas/${dados.proxima_volta_id}/homologar`, diretor, { client_mutation_id: v7(), device_id: "diretor", pin: "222222", motivo: "Conferência da comissão", versao_previa: versaoFinal });
       expect(faseFinal.statusCode).toBe(409);
-      expect(faseFinal.json()).toMatchObject({ erro: expect.stringContaining("fases finais") });
+      // Terminadas as voltas de eliminação, a equipe única só pode ser declarada campeã.
+      expect(faseFinal.json()).toMatchObject({ erro: expect.stringContaining("Restou uma única equipe") });
       expect((await banco.select().from(voltas_baterias).where(eq(voltas_baterias.id, dados.proxima_volta_id)))[0]?.status).toBe("EM_ANDAMENTO");
     } finally { consulta.close(); }
   } finally { await api?.close(); await rm(pasta, { recursive: true, force: true }); }

@@ -341,6 +341,9 @@ export const cancelamentoLocalSchema = z.strictObject({ client_mutation_id: uuid
 /** Armada guardada no aparelho que o Hub não aceitou; o jurado de origem acompanha a decisão da comissão. */
 export const armadaRecusadaSchema = z.strictObject({ juiz_id: uuidV7Schema, julgamento: julgamentoSchema, cancelamento: cancelamentoLocalSchema.nullable() });
 export const desconsiderarArmadasSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), armadas: z.array(armadaRecusadaSchema).min(1).max(50) }).strict();
+/** Escolhas que a SPEC não define e que só a comissão pode fazer, assinando a homologação. */
+export const decisaoComissaoSchema = z.enum(["DECLARAR_CAMPEA", "SEGUIR_DISPUTA", "MANTER_TODAS"]);
+export type DecisaoComissao = z.infer<typeof decisaoComissaoSchema>;
 const poteSchema = z.number().int().positive().safe();
 /** Encerramento de uma final por acordo. O valor do pote é sempre informado por quem assina; o sistema não o deduz do cadastro. */
 export const acordoRachaSchema = homologacaoPinSchema.extend({

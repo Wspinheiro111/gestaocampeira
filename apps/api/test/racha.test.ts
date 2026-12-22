@@ -37,11 +37,7 @@ async function chegarNaFinal(quantidade: number, ajustes: Record<string, unknown
     return previaRachaSchema.parse(resposta.json());
   };
   const acordo = (versao_previa: string, valor_pote_centavos: number, pin = "222222") => ({ client_mutation_id: v7(), device_id: "mesa-diretor", pin, motivo: "Finalistas pediram a divisão do prêmio", versao_previa, valor_pote_centavos });
-  const sortearVolta = async (volta_id: string) => {
-    const resposta = await op.post(`modalidades/${INDIVIDUAL}/voltas/gerar-ordem`, "DIRETOR_CAMPEIRO", { client_mutation_id: v7(), cancha_id: CANCHA, device_id: "diretor", volta_id });
-    expect(resposta.statusCode, resposta.body).toBe(201);
-  };
-  return { ...op, ids, classificatoria, final, assinar, consultar, acordo, sortearVolta };
+  return { ...op, ids, classificatoria, final, assinar, consultar, acordo };
 }
 
 it("divide R$ 1.000,00 entre três finalistas sem perder centavo e só com PIN de quem pode assinar", async () => {
@@ -129,10 +125,10 @@ it("divide R$ 1.000,00 entre três finalistas sem perder centavo e só com PIN d
 }, 45_000);
 
 it("entre rodadas divide só com quem continua e recusa acordo no meio ou depois do campeão", async () => {
-  const { local, nuvem, ids, final, assinar, consultar, acordo, sortearVolta, correrVolta, julgar, ordem, get, homologar, sincronizar, retrato } = await chegarNaFinal(3);
+  const { local, nuvem, ids, final, assinar, consultar, acordo, sortear, correrVolta, julgar, ordem, get, homologar, sincronizar, retrato } = await chegarNaFinal(3);
   const [um, dois, tres] = ids;
   if (!um || !dois || !tres) throw new Error("Finalistas ausentes.");
-  await sortearVolta(final);
+  await sortear(INDIVIDUAL, final);
   // Sorteada e ainda sem armada, os três continuam na disputa.
   const sorteada = await consultar(final);
   expect(sorteada.finalistas).toHaveLength(3);
@@ -160,10 +156,10 @@ it("entre rodadas divide só com quem continua e recusa acordo no meio ou depois
 }, 45_000);
 
 it("no mata-mata usa a última assinatura; com campeão definido ou regra que proíbe, não há acordo", async () => {
-  const { local, ids, final, assinar, consultar, acordo, sortearVolta, correrVolta, homologar, get } = await chegarNaFinal(2);
+  const { local, ids, final, assinar, consultar, acordo, sortear, correrVolta, homologar, get } = await chegarNaFinal(2);
   const [um, dois] = ids;
   if (!um || !dois) throw new Error("Finalistas ausentes.");
-  await sortearVolta(final);
+  await sortear(INDIVIDUAL, final);
   await correrVolta(final, {});
   const repetir = await homologar(final);
   expect(repetir.statusCode, repetir.body).toBe(200);
@@ -177,7 +173,7 @@ it("no mata-mata usa a última assinatura; com campeão definido ou regra que pr
   expect((await assinar(mata, acordo(previa.versao, 50_000))).json()).toEqual({ erro: "As inscrições finalistas divergem da decisão homologada por PIN." });
   await local.db.update(inscricoes).set({ eliminado: 0 }).where(eq(inscricoes.id, dois));
 
-  await sortearVolta(mata);
+  await sortear(INDIVIDUAL, mata);
   await correrVolta(mata, positivas([um]));
   const decidida = await get(caminho(mata), "DIRETOR_CAMPEIRO");
   expect([decidida.statusCode, decidida.json()]).toEqual([409, { erro: "Esta rodada já definiu o vencedor. Homologue o resultado." }]);

@@ -9,6 +9,7 @@ import type { Armada, AvaliacaoVolta } from "@gestao-campeira/engines";
 import { canchas, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { obterHomologacao, possuiHomologacao } from "../voltas/evidencia.js";
+import { calcularDesfecho } from "./desfecho.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -97,12 +98,12 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
   const apuracaoFinal = dados.pronta_para_conferencia && ["FORCA_FINAL", "MATA_MATA"].includes(volta.fase)
     && config.desempate === "MATA_MATA_MORTE_SUBITA" && resultados.length >= 2
     ? avaliarMataMata(resultados.map(({ inscricao_id, positivas }) => ({ inscricao_id, positivas }))) : null;
-  let resultadoHomologado: { campeao_inscricao_id: string; forca: string; homologado_em: string } | null = null;
-  if (volta.status === "HOMOLOGADA" && volta.forca && volta.homologada_por_pin_em) {
+  let resultadoHomologado: { campeao_inscricao_id: string; forca: string | null; homologado_em: string } | null = null;
+  if (volta.status === "HOMOLOGADA" && volta.homologada_por_pin_em) {
     const evidencia = await obterHomologacao(tx, volta, contexto.rodeioId);
     if (evidencia?.valor_novo_json) {
       try {
-        const registro = z.object({ campeao_inscricao_id: uuidV7Schema, forca: z.string(), apuracao_final: z.object({ status: z.literal("CAMPEAO_DEFINIDO"), finalistas: z.tuple([uuidV7Schema]) }) }).safeParse(JSON.parse(evidencia.valor_novo_json));
+        const registro = z.object({ campeao_inscricao_id: uuidV7Schema, forca: z.string().nullable(), apuracao_final: z.object({ status: z.literal("CAMPEAO_DEFINIDO"), finalistas: z.tuple([uuidV7Schema]) }) }).safeParse(JSON.parse(evidencia.valor_novo_json));
         if (registro.success && registro.data.forca === volta.forca && registro.data.apuracao_final.finalistas[0] === registro.data.campeao_inscricao_id)
           resultadoHomologado = { campeao_inscricao_id: registro.data.campeao_inscricao_id, forca: registro.data.forca, homologado_em: volta.homologada_por_pin_em };
       } catch { /* Evidência inválida não é apresentada como resultado homologado. */ }
@@ -123,7 +124,14 @@ export function registrarPrevia(api: FastifyInstance, banco: Banco): void {
     if (!cancha) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const sessao = await exigirSessao(banco, request, ["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"], cancha.rodeio_id);
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
-    const resultado = await banco.transaction((tx) => calcularPrevia(tx, { voltaId: params.data.voltaId, canchaId: cancha.id, rodeioId: cancha.rodeio_id, tenantId: sessao.tenantId }));
+    const resultado = await banco.transaction(async (tx) => {
+      const previa = await calcularPrevia(tx, { voltaId: params.data.voltaId, canchaId: cancha.id, rodeioId: cancha.rodeio_id, tenantId: sessao.tenantId });
+      if ("erro" in previa) return previa;
+      const [linha] = await tx.select({ volta: voltas_baterias, regras: modalidades.config_regras_json }).from(voltas_baterias).innerJoin(modalidades, eq(modalidades.id, voltas_baterias.modalidade_id)).where(eq(voltas_baterias.id, params.data.voltaId));
+      // A prévia só chega aqui com a configuração já validada.
+      const desfecho = linha ? await calcularDesfecho(tx, linha.volta, tiroDeLacoConfigSchema.parse(JSON.parse(linha.regras)), previa.dados, cancha.rodeio_id) : null;
+      return { status: 200, dados: { ...previa.dados, desfecho_sugerido: desfecho } } as const;
+    });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.header("cache-control", "no-store").send(resultado.dados);
   });

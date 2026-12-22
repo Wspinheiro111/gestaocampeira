@@ -49,7 +49,7 @@ async function localizarFinalistas(tx: Transacao, voltaId: string, escopo: Escop
   catch { throw new ErroApuracao("Configuração esportiva inválida."); }
   if (!regras.permite_acordo_racha) throw new ErroApuracao("O regulamento desta modalidade não permite acordo de racha.");
 
-  const origem = await origemDaRodada(tx, volta, regras.voltas_classificatorias, escopo.rodeio_id);
+  const origem = await origemDaRodada(tx, volta, regras, escopo.rodeio_id);
   if (!origem) throw new ErroApuracao("A rodada anterior não possui homologação por PIN válida.");
   const equipes = await tx.select().from(inscricoes).where(and(inArray(inscricoes.id, origem.assinadas), eq(inscricoes.modalidade_id, modalidade.id), eq(inscricoes.tenant_id, escopo.tenant_id), eq(inscricoes.rodeio_id, escopo.rodeio_id)));
   if (equipes.length !== origem.assinadas.length || equipes.some((equipe) => equipe.status_pagamento !== "PAGO" || equipe.eliminado !== 0 || equipe.forca_atribuida !== volta.forca))

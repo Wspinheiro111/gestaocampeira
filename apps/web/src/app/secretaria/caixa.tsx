@@ -6,9 +6,9 @@ import { z } from "zod";
 import { turnoCaixaSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { Balcao } from "@gestao-campeira/contracts";
 import { centavosDe, identificar, reais } from "../../lib/balcao-secretaria";
-import { Comprovante } from "./comprovante";
-import { usarTerminal } from "./terminal";
-import { usarConsulta } from "./usar-consulta";
+import { Comprovante } from "../comprovante";
+import { usarTerminal } from "../terminal";
+import { usarConsulta } from "../usar-consulta";
 
 const abertoSchema = z.object({ sessao_id: uuidV7Schema }), fechadoSchema = z.object({ sessao_id: uuidV7Schema, fechado_em: utcTimestampSchema });
 const formas = [["DINHEIRO", "Dinheiro"], ["PIX", "Pix"], ["CARTAO_CREDITO", "Cartão de crédito"], ["CARTAO_DEBITO", "Cartão de débito"], ["CREDITO", "Crédito por chuva"]] as const;

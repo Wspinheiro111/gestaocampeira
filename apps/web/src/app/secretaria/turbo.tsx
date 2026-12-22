@@ -7,11 +7,11 @@ import type { Balcao, ModalidadeRodeio, PreviaBalcao } from "@gestao-campeira/co
 import { METODOS, calcularPagamento, faixaDaCategoria, pendenciasDoRecebimento, reais, situacaoPorteira } from "../../lib/balcao-secretaria";
 import { consultaDo, montarPedido, rascunhoEmUso, rascunhoVazio, trocarIntegrante, trocarModalidade, trocarParceria } from "../../lib/rascunho-balcao";
 import type { Rascunho } from "../../lib/rascunho-balcao";
-import { Comprovante } from "./comprovante";
+import { Comprovante } from "../comprovante";
 import { Conferencia } from "./conferencia";
 import { CampoIntegrante, CavaloCompartilhado } from "./integrante";
-import { usarTerminal } from "./terminal";
-import { usarConsulta } from "./usar-consulta";
+import { usarTerminal } from "../terminal";
+import { usarConsulta } from "../usar-consulta";
 
 type Recebida = { inscricao_id: string; codigo: string; equipe: string; detalhe: string };
 type Pessoa = { cpf: string; nome: string };

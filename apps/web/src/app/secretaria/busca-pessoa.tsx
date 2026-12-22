@@ -6,7 +6,7 @@ import { z } from "zod";
 import { competidorBalcaoSchema, cpfSchema } from "@gestao-campeira/contracts";
 import { cpfFormatado, dataBrasileira, somenteDigitos } from "../../lib/balcao-secretaria";
 import type { Competidor } from "../../lib/balcao-secretaria";
-import { usarTerminal } from "./terminal";
+import { usarTerminal } from "../terminal";
 
 const encontrados = z.object({ competidores: z.array(competidorBalcaoSchema) });
 const ehCpf = (texto: string) => /^[\d.\-\s]+$/.test(texto);

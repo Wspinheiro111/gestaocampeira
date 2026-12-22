@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { v7 } from "uuid";
-import { apagarSessaoJurado, guardarSessaoJurado, lerSessaoJurado } from "../src/lib/sessao-jurado";
+import { apagarSessaoJurado, guardarSessaoJurado, lerSessaoJurado, lerUsuarioDaNuvem } from "../src/lib/sessao-jurado";
 
 // Este teste confere escopo e expiração locais; somente o Hub verifica a assinatura do JWT.
 afterEach(() => vi.unstubAllGlobals());
@@ -25,4 +25,10 @@ it("descarta conteúdo corrompido sem restaurar uma sessão", () => {
   valores.set(`gestaocampeira:sessao-jurado:${cancha}:${rodeio}`, "{invalido");
   expect(lerSessaoJurado(cancha, rodeio)).toBeNull();
   expect(valores.size).toBe(0);
+});
+
+it("reconhece de quem é a sessão da nuvem e não confunde com a do Hub", () => {
+  const sub = v7(), token = (conteudo: object) => `cabecalho.${Buffer.from(JSON.stringify(conteudo)).toString("base64url")}.assinatura`;
+  expect(lerUsuarioDaNuvem(token({ sub, aud: "campeira-cloud" }))).toBe(sub);
+  for (const recusado of [token({ sub, aud: "campeira-hub" }), token({ sub: "ana", aud: "campeira-cloud" }), "sem.formato", ""]) expect(lerUsuarioDaNuvem(recusado)).toBeNull();
 });

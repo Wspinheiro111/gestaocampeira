@@ -2,7 +2,8 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { TERMO_RESPONSAVEL, calculateAgeOnDate, campoCadastroSchema, cpfSchema, dateCivilSchema } from "@gestao-campeira/contracts";
 import type { DecisaoCadastro, MetodoBalcao, ModalidadeRodeio, PreviaBalcao, competidorBalcaoSchema, membroInscricaoSchema } from "@gestao-campeira/contracts";
-import { ErroHttp, requisitar } from "./api";
+import { ErroHttp, requisitar, TEXTO_SERVICO } from "./api";
+import type { Servico } from "./api";
 
 export type Competidor = z.infer<typeof competidorBalcaoSchema>;
 export type Categoria = Pick<ModalidadeRodeio["categorias"][number], "id" | "nome" | "idade_min" | "idade_max" | "genero" | "exige_responsavel_menor">;
@@ -153,20 +154,23 @@ export function pendenciasDoRecebimento({ previa, metodo, pagamento, aceitouDesc
 export type Conferir = { cpf: string; nome: string; campos: z.infer<typeof campoCadastroSchema>[] };
 export type Conferencias = Record<string, DecisaoCadastro>;
 const recusaSchema = z.object({ conferir: z.array(z.strictObject({ cpf: cpfSchema, nome: z.string(), campos: z.array(campoCadastroSchema) })) });
-export type PedidoBalcao<T> = { caminho: string; descricao: string; corpo: { client_mutation_id: string; device_id: string; [campo: string]: unknown }; resposta: z.ZodType<T> };
+/** `comPin`: o pedido leva o PIN de quem assina. O serviço procura o recibo antes de conferir o PIN, então a recusa dele encerra a dúvida. */
+export type PedidoBalcao<T> = { caminho: string; descricao: string; corpo: { client_mutation_id: string; [campo: string]: unknown }; resposta: z.ZodType<T>; comPin?: boolean };
 export type RespostaBalcao<T> = { tipo: "CONFIRMADO"; dados: T } | { tipo: "RECUSADO"; status: number; mensagem: string; conferir: Conferir[] } | { tipo: "INCERTO"; mensagem: string };
 
 /** O identificador nasce com o pedido e se repete em toda nova tentativa: o Hub nunca recebe a mesma inscrição duas vezes. */
 export const identificar = (dispositivo: string) => ({ client_mutation_id: v7(), device_id: dispositivo });
 
-export async function enviarAoHub<T>(pedido: PedidoBalcao<T>, token: string, hub: string, limiteMs = 10_000): Promise<RespostaBalcao<T>> {
+export async function enviarAoHub<T>(pedido: PedidoBalcao<T>, token: string, base: string, limiteMs = 10_000, servico: Servico = "HUB"): Promise<RespostaBalcao<T>> {
   try {
-    const dados = pedido.resposta.safeParse(await requisitar(pedido.caminho, token, pedido.corpo, hub, AbortSignal.timeout(limiteMs)));
+    const dados = pedido.resposta.safeParse(await requisitar(pedido.caminho, token, pedido.corpo, base, AbortSignal.timeout(limiteMs)));
     // O Hub aceitou, mas a resposta chegou pela metade. Repetir o mesmo pedido devolve o recibo completo.
-    return dados.success ? { tipo: "CONFIRMADO", dados: dados.data } : { tipo: "INCERTO", mensagem: "A resposta do Hub chegou incompleta." };
+    return dados.success ? { tipo: "CONFIRMADO", dados: dados.data } : { tipo: "INCERTO", mensagem: `A resposta ${TEXTO_SERVICO[servico].de} chegou incompleta.` };
   } catch (falha) {
     if (falha instanceof ErroHttp && falha.status < 500 && falha.status !== 408 && falha.status !== 429)
       return { tipo: "RECUSADO", status: falha.status, mensagem: falha.message, conferir: recusaSchema.safeParse(falha.corpo).data?.conferir ?? [] };
-    return { tipo: "INCERTO", mensagem: falha instanceof ErroHttp ? falha.message : "O Hub não respondeu." };
+    // Repetir sozinho um PIN gastaria as poucas tentativas por minuto. O limite barra o pedido antes de qualquer gravação.
+    if (pedido.comPin && falha instanceof ErroHttp && falha.status === 429) return { tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [] };
+    return { tipo: "INCERTO", mensagem: falha instanceof ErroHttp ? falha.message : `${TEXTO_SERVICO[servico].quem} não respondeu.` };
   }
 }

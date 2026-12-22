@@ -1,5 +1,5 @@
 import { and, eq, isNotNull } from "drizzle-orm";
-import type { DecisaoComissao, TiroDeLacoConfig } from "@gestao-campeira/contracts";
+import type { DesfechoSugerido, TiroDeLacoConfig } from "@gestao-campeira/contracts";
 import { inscricoes, julgamentos, openDatabase, voltas_baterias } from "@gestao-campeira/db";
 import { origemDaRodada } from "../voltas/decisao.js";
 import type { calcularPrevia } from "./previa.js";
@@ -7,8 +7,6 @@ import type { calcularPrevia } from "./previa.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
 type Previa = Extract<Awaited<ReturnType<typeof calcularPrevia>>, { dados: unknown }>["dados"];
-/** `decisoes` lista o que a comissão pode escolher. Vazia, a homologação segue sem escolha. */
-export type Desfecho = { situacao: "SEGUE" | "EQUIPE_UNICA" | "NINGUEM_PASSOU"; inscricoes: string[]; decisoes: DecisaoComissao[] };
 
 /** Inscrições que já deram lugar a uma recompra paga: quem segue na disputa é a inscrição nova. */
 export async function trocadasPorRecompra(tx: Transacao, modalidadeId: string, tenantId: string): Promise<Set<string | null>> {
@@ -21,7 +19,7 @@ export async function trocadasPorRecompra(tx: Transacao, modalidadeId: string, t
  * O que a volta deixou na disputa quando a apuração comum de finais não responde: voltas de eliminação direta e final com uma equipe só.
  * Onde a SPEC não diz o que fazer, o sistema para e devolve as opções; quem decide assina com PIN.
  */
-export async function calcularDesfecho(tx: Transacao, volta: typeof voltas_baterias.$inferSelect, regras: TiroDeLacoConfig, previa: Previa, rodeioId: string): Promise<Desfecho | null> {
+export async function calcularDesfecho(tx: Transacao, volta: typeof voltas_baterias.$inferSelect, regras: TiroDeLacoConfig, previa: Previa, rodeioId: string): Promise<DesfechoSugerido | null> {
   if (volta.status === "HOMOLOGADA") return null;
   if (volta.fase === "CLASSIFICATORIA") {
     if (regras.modo_avaliacao !== "ELIMINACAO_DIRETA" || !previa.pronta_para_conferencia || volta.numero_volta > regras.voltas_classificatorias) return null;

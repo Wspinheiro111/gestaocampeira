@@ -7,14 +7,19 @@ const registroSchema = z.strictObject({ token: z.string().min(1).max(8192), esco
 const claimsSchema = z.object({ sub: uuidV7Schema, tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema, aud: z.literal("campeira-hub"), iss: z.literal("gestaocampeira"), exp: z.number().int().positive() });
 const chave = (cancha: string, rodeio: string) => `gestaocampeira:sessao-jurado:${cancha}:${rodeio}`;
 
+function conteudoDoToken(token: string): unknown {
+  const partes = token.split(".");
+  if (partes.length !== 3 || !partes[1]) return null;
+  const conteudo = partes[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(atob(conteudo.padEnd(Math.ceil(conteudo.length / 4) * 4, "=")));
+}
 /** Leitura local das claims; somente o Hub verifica a assinatura. */
 export function lerClaims(token: string): z.infer<typeof claimsSchema> | null {
-  try {
-    const partes = token.split(".");
-    if (partes.length !== 3 || !partes[1]) return null;
-    const conteudo = partes[1].replace(/-/g, "+").replace(/_/g, "/");
-    return claimsSchema.parse(JSON.parse(atob(conteudo.padEnd(Math.ceil(conteudo.length / 4) * 4, "="))));
-  } catch { return null; }
+  try { return claimsSchema.parse(conteudoDoToken(token)); } catch { return null; }
+}
+/** De quem é a sessão aberta na nuvem com e-mail e senha. Serve só para a tela saber se quem voltou é a mesma pessoa. */
+export function lerUsuarioDaNuvem(token: string): string | null {
+  try { return z.object({ sub: uuidV7Schema, aud: z.literal("campeira-cloud") }).parse(conteudoDoToken(token)).sub; } catch { return null; }
 }
 
 /** Expiração e escopo da sessão guardada neste aparelho. */

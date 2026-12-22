@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { impressaoSchema } from "@gestao-campeira/contracts";
-import { ErroHttp } from "../../lib/api";
-import { enviarAoHub, identificar } from "../../lib/balcao-secretaria";
-import { buscarArquivo, salvarArquivo } from "../../lib/contingencia-narrador";
+import { ErroHttp } from "../lib/api";
+import { enviarAoHub, identificar } from "../lib/balcao-secretaria";
+import { buscarArquivo, salvarArquivo } from "../lib/contingencia-narrador";
 import { usarTerminal } from "./terminal";
 
 type Situacao = "PARADO" | "ENVIANDO" | "ENVIADO" | "PREVIA" | "INCERTO" | "SEM_RESPOSTA" | "RECUSADO";
@@ -14,7 +14,7 @@ const textos: Record<Situacao, string> = {
 };
 
 /** Cada via é um pedido próprio. Repetir o mesmo pedido nunca imprime de novo, por isso a tela só cria outro quando alguém pede outra via. */
-export function Comprovante({ tipo, registroId, nome, automatico = false }: { tipo: "INSCRICAO" | "TURNO_CAIXA"; registroId: string; nome: string; automatico?: boolean }) {
+export function Comprovante({ tipo, registroId, nome, automatico = false }: { tipo: "INSCRICAO" | "TURNO_CAIXA" | "PREMIACAO"; registroId: string; nome: string; automatico?: boolean }) {
   const { rodeio, sessao, dispositivo } = usarTerminal();
   const [situacao, setSituacao] = useState<Situacao>("PARADO");
   const [erro, setErro] = useState("");
@@ -25,7 +25,7 @@ export function Comprovante({ tipo, registroId, nome, automatico = false }: { ti
     trava.current = true; setSituacao("ENVIANDO"); setErro("");
     if (outraVia || !pedido.current) pedido.current = identificar(dispositivo);
     // A impressora pode levar alguns segundos para aceitar os dados, daí o prazo maior.
-    const resposta = await enviarAoHub({ caminho: `/api/v1/rodeios/${rodeio}/impressoes`, descricao: nome, corpo: { ...pedido.current, tipo, registro_id: registroId }, resposta: impressaoSchema }, atual.current.token, atual.current.hub, 20_000);
+    const resposta = await enviarAoHub({ caminho: `/api/v1/rodeios/${rodeio}/impressoes`, descricao: nome, corpo: { ...pedido.current, tipo, registro_id: registroId }, resposta: impressaoSchema }, atual.current.token, atual.current.base, 20_000);
     trava.current = false;
     if (resposta.tipo === "INCERTO") { setSituacao("SEM_RESPOSTA"); return; }
     if (resposta.tipo === "RECUSADO") { setSituacao("RECUSADO"); setErro(resposta.mensagem); return; }
@@ -34,7 +34,7 @@ export function Comprovante({ tipo, registroId, nome, automatico = false }: { ti
   useEffect(() => { if (automatico) void imprimir(false); }, [automatico, imprimir]);
   async function baixar() {
     setErro("");
-    try { salvarArquivo(await buscarArquivo(`/api/v1/rodeios/${rodeio}/impressoes/pdf?tipo=${tipo}&registro_id=${registroId}`, "pdf", sessao.token, sessao.hub), `comprovante-${nome.toLowerCase()}.pdf`); }
+    try { salvarArquivo(await buscarArquivo(`/api/v1/rodeios/${rodeio}/impressoes/pdf?tipo=${tipo}&registro_id=${registroId}`, "pdf", sessao.token, sessao.base), `comprovante-${nome.toLowerCase()}.pdf`); }
     catch (falha) { setErro(falha instanceof ErroHttp || falha instanceof Error ? falha.message : "Não foi possível baixar o PDF."); }
   }
   return <div className="comprovante">

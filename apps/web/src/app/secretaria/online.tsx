@@ -5,9 +5,9 @@ import { z } from "zod";
 import { statusPagamentoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { PendenciaOnline } from "@gestao-campeira/contracts";
 import { identificar, reais } from "../../lib/balcao-secretaria";
-import { Comprovante } from "./comprovante";
-import { usarTerminal } from "./terminal";
-import type { Consulta } from "./usar-consulta";
+import { Comprovante } from "../comprovante";
+import { usarTerminal } from "../terminal";
+import type { Consulta } from "../usar-consulta";
 
 const decididaSchema = z.object({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), status_pagamento: statusPagamentoSchema, posicao: z.number().int().positive().nullable() });
 type Decidida = { inscricao_id: string; codigo: string; incluida: boolean; texto: string };

@@ -151,6 +151,13 @@ it("separa a recusa do Hub da falta de resposta", async () => {
     // Em nenhum destes casos se sabe se gravou: a tela precisa repetir o mesmo pedido, nunca criar outro.
     for (const duvida of [{ status: 503, corpo: JSON.stringify({ erro: "Banco ocupado." }) }, { status: 429, corpo: "{}" }, { status: 200, corpo: "{}" }, { status: 201, corpo: "pela metade" }, { status: 0, corpo: null }]) { resposta = duvida; expect((await enviar()).tipo).toBe("INCERTO"); }
     expect(new Set(recebidos).size).toBe(1);
+    // O pedido assinado é barrado pelo limite antes de gravar: repetir sozinho só gastaria as tentativas da pessoa.
+    const assinado = { ...pedido, comPin: true }, assinar = () => enviarAoHub(assinado, "sessao", `http://127.0.0.1:${endereco.port}`);
+    resposta = { status: 429, corpo: "{}" };
+    expect(await assinar()).toEqual({ tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [] });
+    for (const duvida of [{ status: 503, corpo: JSON.stringify({ erro: "Banco ocupado." }) }, { status: 0, corpo: null }]) { resposta = duvida; expect((await assinar()).tipo).toBe("INCERTO"); }
+    resposta = { status: 200, corpo: "{}" };
+    expect(await enviarAoHub(pedido, "sessao", `http://127.0.0.1:${endereco.port}`, undefined, "NUVEM")).toEqual({ tipo: "INCERTO", mensagem: "A resposta do serviço chegou incompleta." });
   } finally { servidor.closeAllConnections(); await new Promise<void>((resolve) => servidor.close(() => resolve())); }
   expect(await enviar()).toEqual({ tipo: "INCERTO", mensagem: "O Hub não respondeu." });
 });

@@ -7,8 +7,8 @@ import type { CampoCadastro, DecisaoCadastro } from "@gestao-campeira/contracts"
 import { dataBrasileira } from "../../lib/balcao-secretaria";
 import type { Conferir, Integrante } from "../../lib/balcao-secretaria";
 import type { Origem } from "../../lib/rascunho-balcao";
-import { usarTerminal } from "./terminal";
-import { usarConsulta } from "./usar-consulta";
+import { usarTerminal } from "../terminal";
+import { usarConsulta } from "../usar-consulta";
 
 const registrados = z.object({ competidores: z.array(competidorBalcaoSchema) }), prefila = z.object({ membros: z.array(membroInscricaoSchema) });
 const rotulos: Record<CampoCadastro, string> = { nome: "Nome", data_nascimento: "Nascimento", genero: "Homem ou mulher", responsavel_legal: "Responsável legal" };

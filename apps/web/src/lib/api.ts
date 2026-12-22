@@ -1,3 +1,6 @@
+/** Quem atende a tela: o Hub do local durante o rodeio, a nuvem antes e depois dele. */
+export type Servico = "HUB" | "NUVEM";
+export const TEXTO_SERVICO = { HUB: { quem: "O Hub", de: "do Hub", com: "com o Hub" }, NUVEM: { quem: "O serviço", de: "do serviço", com: "com o serviço" } } as const;
 export function origem(valor: string | undefined, obrigatoria = false): string {
   if (!valor) { if (obrigatoria) throw new Error("O endereço do Hub não está configurado."); return ""; }
   const url = new URL(valor);

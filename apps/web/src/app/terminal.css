@@ -1,0 +1,27 @@
+/* Telas internas de trabalho (secretaria e painel): foco sempre evidente, texto grande e nada que dependa só de cor. */
+.terminal-topo { min-height:64px; padding:8px 24px; gap:20px; }.terminal-topo .marca strong { font-size:20px; }
+.sinais { flex:1; display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }.sinal { border:1px solid #8fa394; border-radius:6px; padding:4px 10px; font-size:14px; font-weight:700; }.sinal-ok { background:#d9edda; color:#143421; border-color:#d9edda; }.sinal-falha { background:#fff; color:#8a1f11; border-color:#fff; }
+.abas { display:flex; flex-wrap:wrap; gap:4px; background:#102b1c; padding:0 20px; }.abas button { background:transparent; color:#fffaf0; border:0; border-bottom:4px solid transparent; padding:11px 16px 8px; font-weight:700; }.abas button[aria-current] { background:var(--fundo); color:var(--verde); border-bottom-color:var(--ouro); }.abas b { color:#ffd98a; }.abas button[aria-current] b { color:#7b2817; }
+main.terminal { max-width:1440px; margin:0 auto; padding:16px 24px 40px; }
+.terminal h1 { color:var(--verde); margin:0 0 14px; }.terminal h2 { font-size:20px; margin:0 0 8px; color:var(--verde); }.terminal h3 { font-size:17px; margin:0; }
+.terminal p { margin:0 0 8px; }.terminal ul, .terminal ol { list-style:none; margin:0; padding:0; }
+.terminal button:not(.principal, .link), .renovar button:not(.principal, .link) { background:#fff; color:var(--verde); border:2px solid var(--verde); border-radius:6px; padding:8px 14px; font-weight:700; }
+.terminal .link, .renovar .link { background:none; border:0; color:#164c2b; padding:4px 2px; font-weight:700; text-decoration:underline; }
+.terminal label, .renovar label { display:grid; gap:4px; font-weight:700; }
+.terminal input:not([type="checkbox"], [type="radio"]), .terminal select, .renovar input { min-height:42px; width:100%; border:1px solid #7d705f; border-radius:6px; background:#fff; padding:7px 10px; color:var(--texto); }
+.terminal :is(button, input, select):focus-visible, .renovar :is(button, input):focus-visible, .abas button:focus-visible { outline:3px solid #1d4ed8; outline-offset:2px; }.abas button:focus-visible { outline-color:#ffd98a; outline-offset:-4px; }
+.terminal :disabled { opacity:.65; }.terminal fieldset:disabled :disabled { opacity:1; }.terminal fieldset:disabled { opacity:.65; }
+.terminal [hidden] { display:none; }
+.oculto { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.terminal .dica { color:#465348; font-size:14px; }.terminal .busca-aviso { color:#8a1f11; font-size:14px; font-weight:700; }
+.terminal .alerta, .renovar .alerta { border-left:5px solid #a23b24; background:#fae7dc; color:#6b200e; padding:9px 12px; font-weight:700; }
+.terminal .desenvolvimento { font-size:14px; color:#6b200e; border-bottom:1px solid var(--borda); padding-bottom:8px; margin-bottom:14px; }
+.terminal .botoes { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:8px; }.botoes p { flex-basis:100%; }
+.terminal .marcar { display:flex; align-items:flex-start; gap:10px; font-weight:700; margin:8px 0; }.marcar input { width:20px; height:20px; flex:none; margin:1px 0 0; }
+kbd { border:1px solid currentColor; border-radius:4px; padding:1px 7px; font:700 14px/1.3 ui-monospace, Consolas, monospace; }
+.comprovante { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:15px; }.terminal .comprovante button { padding:5px 10px; border-width:1px; }.comprovante .comprovante-alerta { color:#8a1f11; font-weight:700; }
+.incerto { border:4px solid #a23b24; background:#fff; border-radius:10px; padding:14px 18px; margin-bottom:14px; }.terminal .incerto h2 { color:#8a1f11; }
+.terminal-acesso form { display:grid; gap:14px; max-width:360px; }.terminal-acesso input { font-size:24px; }
+.renovar { width:min(460px,calc(100vw - 24px)); border:3px solid var(--verde); border-radius:10px; padding:20px 24px; }.renovar::backdrop { background:rgb(9 9 11 / .65); }.renovar h2 { margin:0 0 8px; }.renovar form { display:grid; gap:12px; margin-bottom:10px; }
+.terminal table { border-collapse:collapse; width:100%; margin:8px 0; }.terminal :is(th, td) { text-align:left; padding:6px 10px 6px 0; border-bottom:1px solid var(--borda); vertical-align:top; }
+.terminal .principal { background:var(--verde); color:#fff; border:2px solid var(--verde); border-radius:6px; padding:9px 18px; font-weight:700; }.terminal .confere { border-left:5px solid #397947; background:#dfefdf; color:#194d27; padding:9px 12px; font-weight:700; }

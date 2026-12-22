@@ -469,6 +469,25 @@ export type WoDeclarado = z.infer<typeof woDeclaradoSchema>;
 /** Escolhas que a SPEC não define e que só a comissão pode fazer, assinando a homologação. */
 export const decisaoComissaoSchema = z.enum(["DECLARAR_CAMPEA", "SEGUIR_DISPUTA", "MANTER_TODAS"]);
 export type DecisaoComissao = z.infer<typeof decisaoComissaoSchema>;
+/** O que a volta deixou na disputa, quando isso não sai da apuração comum. `decisoes` lista o que a comissão pode escolher; vazia, a homologação segue sem escolha. */
+export const desfechoSugeridoSchema = z.strictObject({ situacao: z.enum(["SEGUE", "EQUIPE_UNICA", "NINGUEM_PASSOU"]), inscricoes: z.array(uuidV7Schema), decisoes: z.array(decisaoComissaoSchema) });
+export type DesfechoSugerido = z.infer<typeof desfechoSugeridoSchema>;
+/** Conferência antes de homologar. Tudo aqui é sugestão: `versao` volta na assinatura e prova que quem assinou viu estes números. */
+export const previaHomologacaoSchema = z.strictObject({
+  volta_id: uuidV7Schema, status: z.enum(["PENDENTE", "EM_ANDAMENTO", "PAUSADA", "ENCERRADA", "HOMOLOGADA"]), modo_avaliacao: modoAvaliacaoSchema,
+  resultados: z.array(z.strictObject({
+    inscricao_id: uuidV7Schema, codigo_formacao: nomeSchema, posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
+    positivas: count, concluida: z.boolean(), classificacao_sugerida: z.enum(["AGUARDANDO", "CLASSIFICA", "NAO_CLASSIFICA", "PONTUA"]),
+    forca_sugerida: z.string().nullable(), situacao_forca_sugerida: z.enum(["CLASSIFICADA_EM_FORCA", "SEM_FORCA"]).nullable(), conflitos_pendentes: count, historico_pendente: z.boolean(),
+  })),
+  pronta_para_conferencia: z.boolean(),
+  apuracao_final_sugerida: z.strictObject({ status: z.enum(["CAMPEAO_DEFINIDO", "MATA_MATA_CONTINUA", "REPETIR_RODADA_TODOS_ERRARAM"]), finalistas: z.array(uuidV7Schema) }).nullable(),
+  resultado_homologado: z.strictObject({ campeao_inscricao_id: uuidV7Schema, forca: z.string().nullable(), homologado_em: utcTimestampSchema }).nullable(),
+  versao: z.string().regex(/^[0-9a-f]{64}$/), desfecho_sugerido: desfechoSugeridoSchema.nullable(),
+  /** Quem são as equipes citadas acima, também quando a final ainda não foi sorteada. Fica fora de `versao`. */
+  equipes: z.array(z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: nomeSchema, integrantes: z.array(nomeSchema).min(1) })),
+});
+export type PreviaHomologacao = z.infer<typeof previaHomologacaoSchema>;
 const poteSchema = z.number().int().positive().safe();
 /** Encerramento de uma final por acordo. O valor do pote é sempre informado por quem assina; o sistema não o deduz do cadastro. */
 export const acordoRachaSchema = homologacaoPinSchema.extend({

@@ -5,9 +5,9 @@ import { z } from "zod";
 import { inscricaoEncontradaSchema } from "@gestao-campeira/contracts";
 import type { InscricaoEncontrada } from "@gestao-campeira/contracts";
 import { reais } from "../../lib/balcao-secretaria";
-import { Comprovante } from "./comprovante";
-import { usarTerminal } from "./terminal";
-import { usarConsulta } from "./usar-consulta";
+import { Comprovante } from "../comprovante";
+import { usarTerminal } from "../terminal";
+import { usarConsulta } from "../usar-consulta";
 
 const encontradas = z.object({ inscricoes: z.array(inscricaoEncontradaSchema) });
 const pagamentos: Record<InscricaoEncontrada["status_pagamento"], string> = { PENDENTE: "Pagamento pendente", PARCIAL: "Paga em parte", PAGO: "Paga", CANCELADO: "Cancelada", ESTORNADO: "Estornada", CONVERTIDO_CREDITO: "Virou crédito por chuva" };

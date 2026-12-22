@@ -140,7 +140,8 @@ try {
   await pagina.getByRole("button", { name: b, exact: false }).last().click(); await botao("Outro motivo…").click();
   await pagina.getByLabel("Descreva o motivo").fill("Cavalo trocado"); await botao("Rechamar com este motivo").click();
   await pagina.getByText(`Equipe ${b} voltou para a fila.`).waitFor();
-  assert.equal(await fila.getByRole("listitem").first().getByText(b, { exact: false }).count(), 1);
+  // A confirmação aparece antes do novo retrato da fila; a equipe precisa chegar ao primeiro lugar.
+  await fila.getByRole("listitem").first().getByText(b, { exact: false }).waitFor();
   assert.equal(ordem().find(item => item.codigo === b).status, "AGUARDANDO");
 
   for (const [formato, assinatura] of [["PDF", "%PDF-"], ["CSV", ""]]) {

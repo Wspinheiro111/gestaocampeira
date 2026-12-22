@@ -20,8 +20,8 @@ Onde cada cenário é exercitado. Um teste automatizado verde não aprova equipa
 
 | Cenário | Teste |
 | :--- | :--- |
-| 4. Porteira aberta | `packages/engines/test/secretaria.test.ts`, `apps/api/test/balcao.test.ts` |
-| 5. Cavalo compartilhado | `packages/engines/test/secretaria.test.ts` |
+| 4. Porteira aberta | `packages/engines/test/secretaria.test.ts`, `apps/api/test/balcao.test.ts`, `apps/web/test/e2e/secretaria-balcao.mjs` |
+| 5. Cavalo compartilhado | `packages/engines/test/secretaria.test.ts`, `apps/api/test/balcao-cavalo.test.ts` |
 | 6. Duelo | `packages/engines/test/cancha.test.ts`, `apps/api/test/balcao.test.ts` |
 | 8. Trava D-5 | `packages/engines/test/financas.test.ts`, `apps/api/test/checkout.test.ts` |
 | 11. Menor de 18 anos | `packages/contracts/test/contracts.test.ts`, `apps/api/test/prefila.test.ts`, `apps/api/test/checkout.test.ts` |

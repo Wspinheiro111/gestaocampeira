@@ -15,13 +15,18 @@ export const nomeArquivo = (cancha: string, formato: string, data: Date, local =
   `contingencia${local ? "-NAO-CONFIRMADA" : ""}-${cancha.normalize("NFD").replace(/[\u0300-\u036f]/gu, "").replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase()}-${carimbo(data)}z.${formato}`;
 
 export async function buscarContingencia(canchaId: string, formato: "pdf" | "csv", token: string, hub: string): Promise<Blob> {
+  return buscarArquivo(`/api/v1/canchas/${encodeURIComponent(canchaId)}/contingencia/export?formato=${formato}`, formato, token, hub, { semResposta: "O Hub não respondeu à exportação.", recusa: "O Hub não gerou a exportação." });
+}
+
+/** Baixa um arquivo gerado pelo Hub e confere se veio mesmo o que foi pedido, e não uma página de erro. */
+export async function buscarArquivo(caminho: string, formato: "pdf" | "csv", token: string, hub: string, avisos = { semResposta: "O Hub não respondeu.", recusa: "O Hub não gerou o arquivo." }): Promise<Blob> {
   let resposta: Response;
   try {
-    resposta = await fetch(`${hub}/api/v1/canchas/${encodeURIComponent(canchaId)}/contingencia/export?formato=${formato}`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000) });
-  } catch { throw new Error("O Hub não respondeu à exportação."); }
+    resposta = await fetch(`${hub}${caminho}`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000) });
+  } catch { throw new Error(avisos.semResposta); }
   if (!resposta.ok) {
     const corpo: unknown = await resposta.json().catch(() => null);
-    throw new ErroHttp(resposta.status, typeof corpo === "object" && corpo !== null && "erro" in corpo && typeof corpo.erro === "string" ? corpo.erro : "O Hub não gerou a exportação.");
+    throw new ErroHttp(resposta.status, typeof corpo === "object" && corpo !== null && "erro" in corpo && typeof corpo.erro === "string" ? corpo.erro : avisos.recusa);
   }
   const tipo = resposta.headers.get("content-type") ?? "";
   if (!tipo.startsWith(formato === "pdf" ? "application/pdf" : "text/csv")) throw new Error("O Hub devolveu um arquivo inesperado.");

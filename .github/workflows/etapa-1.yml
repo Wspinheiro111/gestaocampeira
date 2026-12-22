@@ -70,5 +70,7 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:jurado
       - name: Validar cockpit do narrador com Hub real
         run: pnpm --filter @gestao-campeira/web test:e2e:narrador
+      - name: Validar balcão da secretaria com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:secretaria
       - name: Validar pré-voo com nuvem, Hub e HTTPS reais
         run: pnpm --filter @gestao-campeira/web test:e2e:prevoo

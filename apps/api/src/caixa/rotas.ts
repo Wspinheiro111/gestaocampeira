@@ -6,6 +6,7 @@ import { z } from "zod";
 import { centavosSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa, transacoes_financeiras } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
+import { SITUACOES_CAIXA } from "../financeiro/premios.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const parametros = z.object({ id: uuidV7Schema });
@@ -74,7 +75,7 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco): void {
       }
       const [rodeio] = await tx.select({ status: rodeios.status }).from(rodeios)
         .where(and(eq(rodeios.id, entrada.rodeio_id), eq(rodeios.tenant_id, sessao.tenantId)));
-      if (!rodeio || rodeio.status !== "EM_ANDAMENTO") return { status: 409, erro: "O rodeio precisa estar em andamento." } as const;
+      if (!rodeio || !SITUACOES_CAIXA.some((situacao) => situacao === rodeio.status)) return { status: 409, erro: "O caixa só abre depois do início do rodeio." } as const;
       const [existente] = await tx.select({ id: sessoes_caixa.id }).from(sessoes_caixa)
         .where(and(eq(sessoes_caixa.tenant_id, sessao.tenantId), eq(sessoes_caixa.rodeio_id, entrada.rodeio_id),
           eq(sessoes_caixa.operador_id, sessao.actorId), isNull(sessoes_caixa.fechado_em)));

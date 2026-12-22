@@ -51,6 +51,7 @@ import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
+import { registrarCreditos } from "./financeiro/creditos.js";
 import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
 
@@ -137,6 +138,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarConsultaModalidades(api, db);
     registrarPorteira(api, db, configuracao.servico);
     registrarPremios(api, db, configuracao.perfilTermico);
+    registrarCreditos(api, db, configuracao.jwtSecret, configuracao.servico);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);

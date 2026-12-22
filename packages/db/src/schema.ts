@@ -97,7 +97,14 @@ export const creditos_competidores = sqliteTable("creditos_competidores", {
   utilizado_inscricao_id: text("utilizado_inscricao_id"),
   motivo: text("motivo").notNull().default("Adiamento/Cancelamento por condições climáticas"),
   created_at: text("created_at").notNull(),
+  // Sem chave estrangeira: no Hub do rodeio seguinte a inscrição convertida e o crédito já gasto podem não existir.
+  inscricao_origem_id: text("inscricao_origem_id"),
+  credito_origem_id: text("credito_origem_id"),
+  reservado_rodeio_id: text("reservado_rodeio_id").references((): AnySQLiteColumn => rodeios.id),
 }, (t) => [
+  uniqueIndex("uq_creditos_inscricao_competidor").on(t.inscricao_origem_id, t.competidor_id).where(sql`credito_origem_id IS NULL`),
+  uniqueIndex("uq_creditos_saldo").on(t.credito_origem_id),
+  index("idx_creditos_competidor").on(t.tenant_id, t.competidor_id, t.utilizado),
   check("ck_creditos_competidores_valor_centavos_1", sql`typeof(valor_centavos) = 'integer' AND valor_centavos > 0`),
   check("ck_creditos_competidores_utilizado_1", sql`utilizado IN (0, 1)`),
 ]);
@@ -476,6 +483,7 @@ export const audit_logs = sqliteTable("audit_logs", {
   device_id: text("device_id"),
   created_at: text("created_at").notNull(),
 }, (t) => [
+  index("idx_audit_logs_registro").on(t.registro_id, t.acao),
   check("ck_audit_logs_pin_verificado_1", sql`pin_verificado IN (0, 1)`),
 ]);
 

@@ -1,5 +1,5 @@
 import { asc, eq, inArray } from "drizzle-orm";
-import { audit_logs, canchas, homologacao_pin, inscricao_membros, inscricoes, local_event_store, modalidades, openDatabase, ordem_chamada, pre_inscricoes_fila, premiacoes_homologadas, transacoes_financeiras, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, creditos_competidores, homologacao_pin, inscricao_membros, inscricoes, local_event_store, modalidades, openDatabase, ordem_chamada, pre_inscricoes_fila, premiacoes_homologadas, rodeios, transacoes_financeiras, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -9,7 +9,7 @@ import { receberEntradas } from "../src/sync/entradas.js";
 import type { prepararBancos } from "./apoio-bancos.js";
 
 export const TENANT = "018f7f11-0000-7000-8000-000000000001", RODEIO = "018f7f11-0000-7000-8000-000000000002", CANCHA = "018f7f11-0000-7000-8000-000000000004";
-export const DUPLA = "018f7f11-0000-7000-8000-000000000014", DUELO = "018f7f11-0000-7000-8000-000000000015", VACA = "018f7f11-0000-7000-8000-000000000017", INDIVIDUAL = "018f7f11-0000-7000-8000-000000000018", CATEGORIA_VACA = "018f7f11-0000-7000-8000-000000000019";
+export const DUPLA = "018f7f11-0000-7000-8000-000000000014", DUELO = "018f7f11-0000-7000-8000-000000000015", QUARTETO = "018f7f11-0000-7000-8000-000000000016", VACA = "018f7f11-0000-7000-8000-000000000017", INDIVIDUAL = "018f7f11-0000-7000-8000-000000000018", CATEGORIA_VACA = "018f7f11-0000-7000-8000-000000000019";
 export const SLUG = "38-rodeio-santo-angelo";
 const syncToken = "credencial-de-sincronizacao-exclusiva-para-teste";
 const segredoWebhook = "segredo-do-sandbox-exclusivo-para-teste-automatizado";
@@ -142,6 +142,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
     prefila: await db.select().from(pre_inscricoes_fila).orderBy(asc(pre_inscricoes_fila.id)), auditoria: await db.select().from(audit_logs).orderBy(asc(audit_logs.id)),
     voltas: await db.select().from(voltas_baterias).orderBy(asc(voltas_baterias.id)), canchas: await db.select({ id: canchas.id, volta_ativa_id: canchas.volta_ativa_id }).from(canchas).orderBy(asc(canchas.id)),
     premiacoes: await db.select().from(premiacoes_homologadas).orderBy(asc(premiacoes_homologadas.id)), pins: await db.select().from(homologacao_pin).orderBy(asc(homologacao_pin.id)),
+    creditos: await db.select().from(creditos_competidores).orderBy(asc(creditos_competidores.id)), rodeio: await db.select({ status: rodeios.status, updated_at: rodeios.updated_at }).from(rodeios).where(eq(rodeios.id, RODEIO)),
   });
   return {
     cloud, hub, nuvem, local, tokens, reabrirHub, get, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, correrVolta, homologar, pendentes, enviar, sincronizar, receber, lerEntradas, retrato,

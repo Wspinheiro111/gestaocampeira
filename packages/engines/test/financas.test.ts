@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculatePaymentSplit, calculatePisoComplementar, calculatePremiacaoPercentual, calculateRachaDistribution, estimateGatewayFee, validatePaymentMethodWindow } from "../src/index.js";
+import { calculatePaymentSplit, calculatePisoComplementar, calculatePremiacaoPercentual, calculateRachaDistribution, dividirEmPartesIguais, estimateGatewayFee, validatePaymentMethodWindow } from "../src/index.js";
 
 describe("Caixa do rodeio", () => {
   it("bloqueia cartão em D-5 à meia-noite no horário de Brasília", () => {
@@ -38,6 +38,15 @@ describe("Caixa do rodeio", () => {
     const cotas = calculateRachaDistribution(100000, ["a", "b", "c"]);
     expect(cotas.map(({ valorCentavos }) => valorCentavos)).toEqual([33334, 33333, 33333]);
     expect(cotas.reduce((soma, { valorCentavos }) => soma + valorCentavos, 0)).toBe(100000);
+  });
+
+  it("divide a inscrição entre os integrantes sem criar nem perder centavo", () => {
+    expect(dividirEmPartesIguais(25001, 2)).toEqual([12501, 12500]);
+    expect(dividirEmPartesIguais(2, 4)).toEqual([2, 0, 0, 0]);
+    expect(dividirEmPartesIguais(9_007_199_254_740_991, 1)).toEqual([9_007_199_254_740_991]);
+    for (let valor = 0; valor < 500; valor += 1) for (let partes = 1; partes <= 10; partes += 1) expect(dividirEmPartesIguais(valor, partes).reduce((soma, parte) => soma + parte, 0)).toBe(valor);
+    expect(() => dividirEmPartesIguais(100, 0)).toThrow(RangeError);
+    expect(() => dividirEmPartesIguais(10.5, 2)).toThrow();
   });
 
   it("distribui o percentual do arrecadado sem criar nem perder centavo", () => {

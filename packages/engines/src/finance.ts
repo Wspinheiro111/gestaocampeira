@@ -81,18 +81,20 @@ export function calculatePisoComplementar(pisoMinimoCentavos: number, totalSplit
   return Math.max(0, centavosSchema.parse(pisoMinimoCentavos) - centavosSchema.parse(totalSplitOnlinePagoCentavos));
 }
 
+/** Divide um valor em partes iguais. As sobras de centavos ficam na primeira parte, para a soma ser sempre o valor inteiro. */
+export function dividirEmPartesIguais(valorCentavos: number, partes: number): number[] {
+  if (!Number.isSafeInteger(partes) || partes < 1) throw new RangeError("Informe pelo menos uma parte.");
+  const valor = BigInt(centavosSchema.parse(valorCentavos));
+  const divisor = BigInt(partes);
+  return Array.from({ length: partes }, (_, indice) => Number(valor / divisor + (indice === 0 ? valor % divisor : 0n)));
+}
+
 export function calculateRachaDistribution<T extends string>(poteCentavos: number, finalistas: readonly T[]) {
-  const pote = BigInt(centavosSchema.parse(poteCentavos));
   if (finalistas.length < 2 || new Set(finalistas).size !== finalistas.length) {
     throw new RangeError("O acordo de racha exige pelo menos dois finalistas distintos.");
   }
-  const divisor = BigInt(finalistas.length);
-  const parcela = pote / divisor;
-  const resto = pote % divisor;
-  return finalistas.map((inscricaoId, indice) => ({
-    inscricaoId,
-    valorCentavos: Number(parcela + (indice === 0 ? resto : 0n)),
-  }));
+  const parcelas = dividirEmPartesIguais(poteCentavos, finalistas.length);
+  return finalistas.map((inscricaoId, indice) => ({ inscricaoId, valorCentavos: parcelas[indice] ?? 0 }));
 }
 
 const MILIONESIMOS = 1_000_000;

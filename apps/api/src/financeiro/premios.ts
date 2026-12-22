@@ -14,6 +14,8 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
 const PAPEIS_CONSULTA = ["PATRAO", "TESOUREIRO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "SECRETARIA"] as const;
 export const PAPEIS_CAIXA = ["SECRETARIA", "TESOUREIRO"] as const;
+/** O prêmio assinado continua devido depois que o rodeio acaba ou é cancelado, e o caixa precisa abrir para pagá-lo. */
+export const SITUACOES_CAIXA = ["EM_ANDAMENTO", "CANCELADO_CHUVA", "ENCERRADO"] as const;
 export const pagamentoPremioEventoSchema = z.strictObject({ acao: z.literal("PAGAR_PREMIO"), premiacao_id: uuidV7Schema, sessao_id: uuidV7Schema, transacao_id: uuidV7Schema, metodo: metodoPremioSchema, valor_centavos: z.number().int().positive().safe() });
 export class ErroPremio extends Error {}
 
@@ -21,7 +23,7 @@ export class ErroPremio extends Error {}
 export async function aplicarPagamentoPremio(tx: Transacao, escopo: { tenant_id: string; rodeio_id: string; actor_id: string; client_mutation_id: string; pago_em: string }, pagamento: Omit<z.infer<typeof pagamentoPremioEventoSchema>, "acao" | "valor_centavos">) {
   const { tenant_id, rodeio_id, actor_id, client_mutation_id, pago_em } = escopo;
   const [linha] = await tx.select({ premio: premiacoes_homologadas }).from(premiacoes_homologadas).innerJoin(rodeios, eq(rodeios.id, premiacoes_homologadas.rodeio_id))
-    .where(and(eq(premiacoes_homologadas.id, pagamento.premiacao_id), eq(premiacoes_homologadas.tenant_id, tenant_id), eq(premiacoes_homologadas.rodeio_id, rodeio_id), eq(rodeios.status, "EM_ANDAMENTO")));
+    .where(and(eq(premiacoes_homologadas.id, pagamento.premiacao_id), eq(premiacoes_homologadas.tenant_id, tenant_id), eq(premiacoes_homologadas.rodeio_id, rodeio_id), inArray(rodeios.status, [...SITUACOES_CAIXA])));
   if (!linha?.premio.recibo_codigo) throw new ErroPremio("Este prêmio não está disponível para pagamento.");
   const { premio } = linha;
   const recibo_codigo = linha.premio.recibo_codigo;

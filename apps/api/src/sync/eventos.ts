@@ -18,6 +18,7 @@ import { aplicarRevisao, revisaoEventoSchema } from "../cancha/revisar.js";
 import { aplicarHomologacao, homologacaoEventoSchema } from "../cancha/homologar.js";
 import { aplicarAcordoRacha, PAPEIS_RACHA, rachaEventoSchema } from "../cancha/racha.js";
 import { aplicarPremiacao, PAPEIS_PREMIACAO, premiacaoEventoSchema } from "../cancha/premiacao.js";
+import { aplicarConversao, conversaoEventoSchema, ErroCredito, PAPEIS_CREDITO } from "../financeiro/creditos.js";
 import { aplicarPagamentoPremio, ErroPremio, PAPEIS_CAIXA, pagamentoPremioEventoSchema } from "../financeiro/premios.js";
 import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "../cancha/fila.js";
 import { aplicarDesconsideracao, desconsideradasEventoSchema } from "../cancha/recusadas.js";
@@ -37,6 +38,7 @@ const papeisCadastro: readonly string[] = PAPEIS_CADASTRO;
 const papeisRacha: readonly string[] = PAPEIS_RACHA;
 const papeisPremiacao: readonly string[] = PAPEIS_PREMIACAO;
 const papeisCaixa: readonly string[] = PAPEIS_CAIXA;
+const papeisCredito: readonly string[] = PAPEIS_CREDITO;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -227,6 +229,11 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
             if (!REGRAS_ONLINE[comando.acao].papeis.some((papel) => papel === ator.role) || comando.registrado_em !== evento.occurred_at || (evento.cancha_id ?? null) !== (derivados.encaixe?.cancha_id ?? null)) throw new ErroSync(409, "Decisão sobre pagamento online fora do escopo do evento.");
             const decisao = await aplicarDecisaoOnline(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id }, comando);
             if (!isDeepStrictEqual(decisao, derivados)) throw new ErroSync(409, "A decisão sobre o pagamento online diverge da fila espelhada.");
+          } else if (evento.event_type === "CREDITOS_CHUVA_CONVERTIDOS_PIN") {
+            const resultado = conversaoEventoSchema.safeParse(payload);
+            if (!resultado.success) throw new ErroSync(422, "Evento de conversão em créditos inválido.");
+            if (!papeisCredito.includes(ator.role) || resultado.data.convertido_em !== evento.occurred_at) throw new ErroSync(409, "Conversão em créditos fora do escopo do evento.");
+            await aplicarConversao(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id }, resultado.data, ["EM_ANDAMENTO"]);
           } else {
             throw new ErroSync(422, "Tipo de evento ainda não habilitado para sincronização.");
           }
@@ -248,7 +255,7 @@ export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais
       return reply.header("cache-control", "no-store").send({ recebidos });
     } catch (erro) {
       if (erro instanceof ErroSync) return reply.code(erro.status).send({ erro: erro.message });
-      if (erro instanceof ErroApuracao || erro instanceof ErroPremio) return reply.code(409).send({ erro: erro.message });
+      if (erro instanceof ErroApuracao || erro instanceof ErroPremio || erro instanceof ErroCredito) return reply.code(409).send({ erro: erro.message });
       if (erro instanceof ErroOrdem || erro instanceof ErroCadastro) return reply.code(409).send({ erro: erro.message });
       if (erro instanceof ErroInscricao) return reply.code(erro.status === 422 ? 422 : 409).send({ erro: erro.message });
       throw erro;

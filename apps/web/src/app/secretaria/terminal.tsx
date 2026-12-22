@@ -75,11 +75,15 @@ export function usarEnvio(sessao: Sessao, aoVencer: () => void) {
   return { enviar, enviando, incerto, descartar: () => guardar(null) };
 }
 
-/** Leituras com a sessão atual. Sessão vencida abre o pedido de PIN sem desmontar a tela, para não perder a equipe digitada. */
+/**
+ * Leituras com a sessão atual. Sessão vencida abre o pedido de PIN sem desmontar a tela, para não perder a equipe digitada.
+ * A recusa de uma consulta já cancelada, ou feita com a sessão anterior, não diz nada sobre a sessão que acabou de entrar.
+ */
 export function usarLeitura({ token, hub }: Sessao, aoVencer: () => void): Terminal["consultar"] {
   const vencer = useRef(aoVencer); vencer.current = aoVencer;
+  const atual = useRef(token); atual.current = token;
   return useCallback(async <T,>(caminho: string, resposta: z.ZodType<T>, sinal: AbortSignal, dados?: object) => {
     try { return resposta.parse(await requisitar(caminho, token, dados, hub, sinal)); }
-    catch (falha) { if (falha instanceof ErroHttp && falha.status === 401) vencer.current(); throw falha; }
+    catch (falha) { if (falha instanceof ErroHttp && falha.status === 401 && !sinal.aborted && atual.current === token) vencer.current(); throw falha; }
   }, [token, hub]);
 }

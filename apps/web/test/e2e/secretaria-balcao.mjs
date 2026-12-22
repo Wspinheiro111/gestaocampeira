@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer as servidorHttp } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,13 @@ const RITMO_MS = 250, META_MS = 20_000;
 const pasta = await mkdtemp(join(tmpdir(), "gestaocampeira-secretaria-e2e-"));
 const papel = [];
 const impressora = createServer(socket => { const partes = []; socket.on("data", dados => partes.push(dados)); socket.once("end", () => papel.push(Buffer.concat(partes).toString("latin1"))); });
+/** Hub lento: recusa a sessão na hora, mas o corpo da resposta só chega depois. */
+const recusasAbertas = new Set();
+const lento = servidorHttp((_pedido, resposta) => {
+  resposta.writeHead(401, { "content-type": "application/json", "access-control-allow-origin": "*" }); resposta.flushHeaders();
+  const recusa = { fim: setTimeout(() => resposta.end('{"erro":"Sessão inválida ou expirada."}'), 4_000) };
+  recusasAbertas.add(recusa); resposta.once("close", () => { clearTimeout(recusa.fim); recusasAbertas.delete(recusa); });
+});
 let hub, web, browser, pagina;
 try {
   const arquivo = join(pasta, "hub.db"), databaseUrl = pathToFileURL(arquivo).href;
@@ -216,7 +224,11 @@ try {
   hub = subirHub("outra-chave-do-teste-e2e-que-invalida-a-sessao"); await aguardar(`${origemHub}/`, hub.processo);
   const renovar = pagina.getByRole("dialog", { name: "Sua sessão terminou" }); await renovar.waitFor({ timeout: 20_000 }); await capturar("21-renovar");
   await focoEm(renovar.getByLabel("PIN da secretaria")); await digitar("222222"); await tecla("Enter"); await renovar.getByText("Este PIN não pertence à secretaria.").waitFor();
-  await focoEm(renovar.getByLabel("PIN da secretaria")); await digitar("666666"); await tecla("Enter"); await renovar.waitFor({ state: "detached" });
+  // Uma consulta da sessão antiga ainda está no ar quando a nova entra: a recusa dela não pode pedir o PIN outra vez.
+  lento.listen(0, "127.0.0.1"); await once(lento, "listening");
+  await contexto.route("**/balcao", rota => rota.continue({ url: `http://127.0.0.1:${lento.address().port}/` }));
+  for (const limite = Date.now() + 15_000; !recusasAbertas.size;) { assert.ok(Date.now() < limite, "A consulta da sessão antiga não saiu"); await pagina.waitForTimeout(50); }
+  await focoEm(renovar.getByLabel("PIN da secretaria")); await digitar("666666"); await contexto.unroute("**/balcao"); await tecla("Enter"); await renovar.waitFor({ state: "detached" });
   await pagamento.getByText("Agora está completo. Confira o valor e aperte F2.").waitFor(); await pagina.getByText("Hub conectado").waitFor(); await capturar("22-renovada"); await tecla("F2");
   await recebida({ equipe: "Noel Guimarães", valor: 12_000 });
 
@@ -246,5 +258,5 @@ try {
   if (web) console.error("Web de teste:", web.saida());
   throw erro;
 } finally {
-  await browser?.close(); await Promise.all([encerrar(hub), encerrar(web)]); impressora.close(); await rm(pasta, { recursive: true, force: true });
+  await browser?.close(); await Promise.all([encerrar(hub), encerrar(web)]); impressora.close(); lento.close(); await rm(pasta, { recursive: true, force: true });
 }

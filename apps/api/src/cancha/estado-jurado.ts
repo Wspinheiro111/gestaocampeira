@@ -12,19 +12,27 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 
 // Retrato interno, consistente e sem documentos de identificação; não concede autoridade ao tablet.
 export function registrarEstadoJurado(api: FastifyInstance, banco: Banco): void {
-  api.get("/api/v1/canchas/:canchaId/estado-jurado", async (request, reply) => {
+  registrarEstadoCancha(api, banco, "JURADO");
+}
+export function registrarEstadoNarrador(api: FastifyInstance, banco: Banco): void {
+  registrarEstadoCancha(api, banco, "NARRADOR");
+}
+function registrarEstadoCancha(api: FastifyInstance, banco: Banco, perfil: "JURADO" | "NARRADOR"): void {
+  const papeis = perfil === "JURADO" ? ["JUIZ", "JUIZ_CHEFE"] as const : ["NARRADOR", "DIRETOR_CAMPEIRO"] as const;
+  const rota = perfil === "JURADO" ? "estado-jurado" : "estado-narrador";
+  api.get(`/api/v1/canchas/:canchaId/${rota}`, async (request, reply) => {
     const params = z.strictObject({ canchaId: uuidV7Schema }).safeParse(request.params);
     if (!params.success) return reply.code(422).send({ erro: "Cancha inválida." });
     try { await request.jwtVerify(); } catch { return reply.code(401).send({ erro: "Sessão inválida ou expirada." }); }
     const [cancha] = await banco.select().from(canchas).where(eq(canchas.id, params.data.canchaId));
     if (!cancha) return reply.code(404).send({ erro: "Cancha não encontrada." });
-    const sessao = await exigirSessao(banco, request, ["JUIZ", "JUIZ_CHEFE"], cancha.rodeio_id);
+    const sessao = await exigirSessao(banco, request, papeis, cancha.rodeio_id);
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [ator] = await tx.select({ papel: usuarios.role }).from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
           .where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
-        if (!ator || ator.papel !== sessao.papel || !["JUIZ", "JUIZ_CHEFE"].includes(ator.papel)) return { status: 403, erro: "Jurado sem autorização." } as const;
+        if (!ator || ator.papel !== sessao.papel || !papeis.some(papel => papel === ator.papel)) return { status: 403, erro: "Usuário sem autorização para consultar esta cancha." } as const;
         const [atual] = await tx.select().from(canchas).where(and(eq(canchas.id, cancha.id), eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, cancha.rodeio_id), eq(canchas.ativa, 1)));
         const [rodeio] = await tx.select({ id: rodeios.id }).from(rodeios).where(and(eq(rodeios.id, cancha.rodeio_id), eq(rodeios.tenant_id, sessao.tenantId), eq(rodeios.status, "EM_ANDAMENTO")));
         if (!atual || !rodeio) return { status: 409, erro: "A cancha ou o rodeio não estão em operação." } as const;

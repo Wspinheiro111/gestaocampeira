@@ -16,7 +16,7 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
   const databaseUrl = pathToFileURL(join(pasta, "hub.db")).href;
   const rodeioId = "018f7f11-0000-7000-8000-000000000002";
   const canchaId = "018f7f11-0000-7000-8000-000000000004";
-  const outroTenant = v7(), outroJuiz = v7();
+  const outroTenant = v7(), outroJuiz = v7(), outroNarrador = v7();
   let api: Awaited<ReturnType<typeof criarApi>> | undefined;
   try {
     for (const tarefa of ["migrate", "seed"]) execFileSync(process.execPath, ["--import", "tsx", `src/${tarefa}.ts`], {
@@ -26,27 +26,36 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
     let modalidadeId: string;
     let diretorId: string;
     let juizId: string;
+    let narradorId: string;
     let tenantId: string;
     try {
       const [modalidade] = await db.select().from(modalidades).where(eq(modalidades.nome, "Laço Dupla"));
       const [diretor] = await db.select().from(usuarios).where(eq(usuarios.role, "DIRETOR_CAMPEIRO"));
       const [juiz] = await db.select().from(usuarios).where(eq(usuarios.role, "JUIZ"));
-      if (!modalidade || !diretor || !juiz) throw new Error("Fixtures ausentes.");
-      modalidadeId = modalidade.id; diretorId = diretor.id; juizId = juiz.id; tenantId = modalidade.tenant_id;
+      const [narrador] = await db.select().from(usuarios).where(eq(usuarios.role, "NARRADOR"));
+      if (!modalidade || !diretor || !juiz || !narrador) throw new Error("Fixtures ausentes.");
+      modalidadeId = modalidade.id; diretorId = diretor.id; juizId = juiz.id; narradorId = narrador.id; tenantId = modalidade.tenant_id;
       const candidatas = await db.select().from(inscricoes).where(eq(inscricoes.modalidade_id, modalidade.id)).orderBy(asc(inscricoes.id)).limit(2);
       await db.update(inscricoes).set({ status_pagamento: "PAGO" }).where(inArray(inscricoes.id, candidatas.map((item) => item.id)));
       const regras = z.record(z.string(), z.unknown()).parse(JSON.parse(modalidade.config_regras_json));
       await db.update(modalidades).set({ intervalo_minimo_descanso: 0, config_regras_json: JSON.stringify({ ...regras, armadas_por_volta: 3, armadas_por_integrante: [1, 2] }) }).where(eq(modalidades.id, modalidade.id));
       await db.update(rodeios).set({ status: "EM_ANDAMENTO" }).where(eq(rodeios.id, rodeioId));
       await db.insert(tenants).values({ id: outroTenant, nome_entidade: "Outra entidade", slug: `outra-${outroTenant}`, cidade: "Teste", uf: "RS", created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
-      await db.insert(usuarios).values({ id: outroJuiz, tenant_id: outroTenant, nome: "Outro jurado", role: "JUIZ", created_at: new Date().toISOString() });
+      await db.insert(usuarios).values([{ id: outroJuiz, tenant_id: outroTenant, nome: "Outro jurado", role: "JUIZ", created_at: new Date().toISOString() }, { id: outroNarrador, tenant_id: outroTenant, nome: "Outro narrador", role: "NARRADOR", created_at: new Date().toISOString() }]);
     } finally { client.close(); }
     api = await criarApi({ databaseUrl, jwtSecret: "chave-exclusiva-do-teste-http-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", servico: "HUB" });
     const diretorToken = api.jwt.sign({ sub: diretorId, tenant_id: tenantId, rodeio_id: rodeioId });
     const juizToken = api.jwt.sign({ sub: juizId, tenant_id: tenantId, rodeio_id: rodeioId });
     const outroToken = api.jwt.sign({ sub: outroJuiz, tenant_id: outroTenant });
+    const narradorToken = api.jwt.sign({ sub: narradorId, tenant_id: tenantId, rodeio_id: rodeioId });
+    const outroNarradorToken = api.jwt.sign({ sub: outroNarrador, tenant_id: outroTenant });
     const post = (url: string, token: string, payload: object) => api!.inject({ method: "POST", url: `/api/v1/${url}`, headers: { authorization: `Bearer ${token}` }, payload });
     const estado = (token: string) => api!.inject({ method: "GET", url: `/api/v1/canchas/${canchaId}/estado-jurado`, headers: { authorization: `Bearer ${token}` } });
+    const estadoNarrador = (token: string) => api!.inject({ method: "GET", url: `/api/v1/canchas/${canchaId}/estado-narrador`, headers: { authorization: `Bearer ${token}` } });
+    expect((await estadoNarrador(juizToken)).statusCode).toBe(403);
+    expect((await estadoNarrador(outroNarradorToken)).statusCode).toBe(404);
+    expect((await estadoNarrador(narradorToken)).statusCode).toBe(200);
+    expect((await estado(narradorToken)).statusCode).toBe(403);
     expect((await estado(diretorToken)).statusCode).toBe(403);
     expect((await estado(outroToken)).statusCode).toBe(404);
     const vazio = await estado(juizToken);
@@ -71,6 +80,12 @@ it("avança os integrantes da dupla e chama a próxima equipe ao concluir suas a
       expect(retratoInicial).toMatchObject({ volta: { id: volta_id, modalidade_id: modalidadeId }, fila: [{ inscricao_id, status: "NA_BRETE", ponteiro: { competidor_id: primeiro.competidor_id, ordem_membro: 1, numero_tentativa: 1 } }, { status: "AGUARDANDO" }] });
       expect(retratoInicial.fila[0]?.membros[0]?.nome).toBe("Ana T. S.");
       expect(JSON.stringify(retratoInicial)).not.toMatch(/cpf|telefone|nascimento|responsavel/i);
+      const retratoNarrador = await estadoNarrador(narradorToken);
+      expect(retratoNarrador.statusCode, retratoNarrador.body).toBe(200);
+      const estadoDoNarrador = estadoJuradoSchema.parse(retratoNarrador.json());
+      expect(estadoDoNarrador.usuario_id).toBe(narradorId);
+      expect(estadoDoNarrador.fila[0]?.membros[0]?.nome).toBe("Ana T. S.");
+      expect(JSON.stringify(retratoNarrador.json())).not.toMatch(/cpf|telefone|nascimento|responsavel/i);
       const lancar = (competidor_id: string, numero_tentativa: number, resultado_binario: string) => post(`canchas/${canchaId}/julgamentos`, juizToken, {
         client_mutation_id: v7(), volta_id, inscricao_id, competidor_id, numero_tentativa, resultado_binario, device_id: "tablet-juiz", occurred_at: new Date().toISOString(),
       });

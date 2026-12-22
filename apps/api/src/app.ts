@@ -37,7 +37,7 @@ import { diretorioRealDoBanco } from "./preflight/persistencia.js";
 import { registrarAutorizacaoColeta, registrarColetaOperador } from "./preflight/autorizacao-coleta.js";
 import { registrarAutorizacaoImpressora, registrarImpressaoOperador } from "./preflight/autorizacao-impressora.js";
 import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "./preflight/autorizacao-tablet.js";
-import { registrarEstadoJurado } from "./cancha/estado-jurado.js";
+import { registrarEstadoJurado, registrarEstadoNarrador } from "./cancha/estado-jurado.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 
@@ -122,6 +122,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarChamada(api, db);
       registrarJulgamentos(api, db, placar);
       registrarEstadoJurado(api, db);
+      registrarEstadoNarrador(api, db);
       registrarDesfazer(api, db, placar);
       registrarDesfazerOffline(api, db);
       registrarRevisao(api, db, configuracao.jwtSecret, placar);

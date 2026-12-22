@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, inscricaoRecebidaSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { CampoCadastro, DecisaoCadastro, PreviaBalcao } from "@gestao-campeira/contracts";
 import { competidores, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
 import { renderizarDocumento } from "@gestao-campeira/thermal";
@@ -27,7 +27,6 @@ type Pedido = z.infer<typeof consultaBalcaoSchema>;
 type Montagem = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id" | "cavalos_vinculados"> & { integrantes: Omit<ComandoBalcao["integrantes"][number], "id">[]; cadastros: (CadastroBalcao | CadastroPendente)[] };
 const rodeioSchema = z.strictObject({ id: uuidV7Schema });
 const recompraSchema = rodeioSchema.extend({ inscId: uuidV7Schema });
-const resultadoSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: z.number().int().positive().nullable(), comprovante_base64: z.string().optional() });
 const pendente = (cadastro: CadastroBalcao | CadastroPendente): cadastro is CadastroPendente => cadastro.situacao === "CONFERIR";
 
 /** O cadastro do CPF contradiz o que foi informado. A tela mostra os campos e a secretaria decide pessoa por pessoa. */
@@ -97,7 +96,7 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) throw new ErroInscricao(409, "Identificador da solicitação já utilizado.");
-          return { dados: resultadoSchema.parse(JSON.parse(recibo.result_json)), canchaId: null };
+          return { dados: inscricaoRecebidaSchema.parse(JSON.parse(recibo.result_json)), canchaId: null };
         }
         if (!portalUrl) throw new ErroInscricao(503, "Configure o endereço público do portal para gerar o comprovante.");
         const agora = new Date().toISOString();
@@ -111,6 +110,7 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
           transacao_id: v7(), transacao_mutation_id: v7(), ordem_id: v7(), descanso_reduzido_audit_id: entrada.aceitar_descanso_reduzido ? v7() : null, registrado_em: agora };
         for (const cadastro of resolvidos) await gravarCadastro(tx, cadastro);
         const { derivados } = await aplicarInscricaoBalcao(tx, { ...escopo, actor_id: sessao.actorId, device_id, client_mutation_id }, comando, cadastros);
+        if (entrada.valor_previsto_centavos !== undefined && entrada.valor_previsto_centavos !== derivados.valor_centavos) throw new ErroInscricao(409, "O valor da inscrição mudou no Hub. Confira o novo valor antes de receber.");
 
         const comprovante = renderizarDocumento(perfil, await documentoDaInscricao(tx, escopo, comando.inscricao_id, portalUrl));
         const dados = { inscricao_id: comando.inscricao_id, codigo_formacao: derivados.codigo_formacao, posicao: derivados.encaixe?.posicao ?? null, comprovante_base64: Buffer.from(comprovante).toString("base64") };
@@ -155,7 +155,7 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     try {
       const previa = await repetirTransacao(() => banco.transaction(async (tx): Promise<PreviaBalcao> => {
         const quando = new Date().toISOString();
-        const equipe = await montar(tx, escopo, corpo.data, [], quando);
+        const equipe = await montar(tx, escopo, corpo.data, "inscricao_id" in corpo.data ? [] : corpo.data.conferencias ?? [], quando);
         const plano = await planejarInscricao(tx, escopo, { ...equipe, quando });
         // Com divergência ainda não se sabe qual dado vale para idade e categoria: a conferência vem primeiro.
         if (!equipe.cadastros.some(pendente)) await conferirElegibilidade(tx, equipe.cadastros, plano);

@@ -202,6 +202,11 @@ export const TERMO_INSCRICAO = {
   versao: "1",
   texto: "Declaro que os dados informados são verdadeiros, que conheço o regulamento do rodeio e que estou autorizado a inscrever os integrantes da equipe. Declaro ciência de que não há reembolso da inscrição depois do início da prova.",
 } as const;
+/** Aceite do responsável por menor de 18 anos (LGPD, art. 14). Texto provisório, precisa de validação jurídica da organização. Mudou o texto, muda a versão. */
+export const TERMO_RESPONSAVEL = {
+  versao: "1",
+  texto: "Como responsável legal, autorizo a participação do menor neste rodeio e o uso do nome, do CPF, da data de nascimento e da entidade dele para a inscrição, a chamada na cancha e a divulgação dos resultados.",
+} as const;
 export const metodoOnlineSchema = z.enum(["PIX", "CARTAO_CREDITO"]);
 export type MetodoOnline = z.infer<typeof metodoOnlineSchema>;
 /** O pagador só é repassado ao provedor de pagamento; o sistema não o guarda. */
@@ -248,6 +253,8 @@ const pagamentoBalcao = {
   creditos: z.array(uuidV7Schema).min(1).max(50).refine((ids) => new Set(ids).size === ids.length, "Informe cada crédito uma única vez.").optional(),
   // Só vale quando nenhuma posição respeita o descanso configurado. A secretaria assume a escolha, que fica na auditoria.
   aceitar_descanso_reduzido: z.literal(true).optional(),
+  /** Quanto a tela mostrou à equipe. Se o preço mudou no Hub nesse meio-tempo, a gravação é recusada em vez de cobrar outro valor. */
+  valor_previsto_centavos: centavosSchema.optional(),
 };
 const temPagamento = ({ metodo, creditos }: { metodo?: unknown; creditos?: unknown }) => metodo !== undefined || creditos !== undefined;
 const conferencias = z.array(z.strictObject({ cpf: cpfSchema, decisao: decisaoCadastroSchema })).min(1).max(10)
@@ -263,7 +270,10 @@ export const inscricaoBalcaoSchema = z.union([
   z.strictObject({ ...pagamentoBalcao, ...equipeBalcao, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
 ]);
 export const recompraBalcaoSchema = z.strictObject(pagamentoBalcao).refine(temPagamento, "Informe a forma de pagamento.");
-export const consultaBalcaoSchema = z.union([z.strictObject(codigoBalcao), z.strictObject(equipeBalcao), z.strictObject({ inscricao_id: uuidV7Schema })]);
+/** Prévia do pagamento. Com as decisões sobre o cadastro, ela já confere idade e categoria antes de a equipe pagar. */
+export const consultaBalcaoSchema = z.union([z.strictObject({ ...codigoBalcao, conferencias }), z.strictObject({ ...equipeBalcao, conferencias }), z.strictObject({ inscricao_id: uuidV7Schema })]);
+/** Resposta do Hub a uma inscrição ou recompra recebida no balcão. */
+export const inscricaoRecebidaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: positiveCount.nullable(), comprovante_base64: z.string().optional() });
 /** Código de recompra pedido pelo celular. O CPF prova que a pessoa é da equipe; quem erra não descobre se o código existe. */
 export const recompraPublicaSchema = mutationSchema.extend({ codigo_formacao: z.string().trim().toUpperCase().regex(/^(ON|SEC)-\d{4,9}$/), cpf: cpfSchema, termo_aceite_versao: z.string().trim().min(1).max(40) }).strict();
 export const preFilaRespostaSchema = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: utcTimestampSchema });
@@ -311,6 +321,13 @@ export const balcaoSchema = z.strictObject({
   entidades: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), cidade_uf: z.string() })),
 });
 export type Balcao = z.infer<typeof balcaoSchema>;
+/** Turno de caixa e a conferência da gaveta. Só o dinheiro em espécie entra no esperado. */
+export const turnoCaixaSchema = z.strictObject({
+  sessao_id: uuidV7Schema, operador_id: uuidV7Schema, aberto_em: utcTimestampSchema, fechado_em: utcTimestampSchema.nullable(), saldo_inicial_centavos: centavosSchema,
+  totais_centavos: z.strictObject({ DINHEIRO: z.number().int().safe(), PIX: z.number().int().safe(), CARTAO_CREDITO: z.number().int().safe(), CARTAO_DEBITO: z.number().int().safe(), CREDITO: z.number().int().safe() }),
+  esperado_centavos: z.number().int().safe(), declarado_centavos: centavosSchema.nullable(), diferenca_centavos: z.number().int().safe().nullable(),
+});
+export type TurnoCaixa = z.infer<typeof turnoCaixaSchema>;
 /** Sem busca, as últimas inscrições recebidas pelo próprio operador. Com busca: código da inscrição, CPF completo ou parte do nome. */
 export const buscaInscricaoSchema = z.strictObject({ busca: z.string().trim().min(1).max(120).optional() });
 export const inscricaoEncontradaSchema = z.strictObject({
@@ -572,6 +589,7 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
         permiteTurboSimplificado: context.permiteTurboSimplificado,
       });
       if (!lgpd.valido) add(lgpd.campo, lgpd.motivo);
+      else if (lgpd.idade !== null && lgpd.idade < 18 && member.consentimento?.responsavel_legal_cpf === member.cpf) add("consentimento", "O responsável legal precisa ser outra pessoa.");
     }
   });
 }

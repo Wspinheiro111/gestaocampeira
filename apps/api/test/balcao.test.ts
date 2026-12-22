@@ -46,7 +46,11 @@ it("inscreve no balcão sem pré-fila, com cadastro simplificado, e a nuvem repe
   expect(await pendentes()).toHaveLength(0);
 
   const caixa = await abrirCaixa();
-  const pedido = { ...pagamento(caixa, "PIX"), ...equipe };
+  // A tela diz quanto cobrou. Preço alterado no meio do atendimento não vira cobrança diferente da combinada.
+  const desatualizado = await post(turbo, "SECRETARIA", { ...pagamento(caixa, "PIX"), ...equipe, valor_previsto_centavos: 11000 });
+  expect([desatualizado.statusCode, desatualizado.json()]).toEqual([409, { erro: "O valor da inscrição mudou no Hub. Confira o novo valor antes de receber." }]);
+  expect(await local.db.select().from(transacoes_financeiras)).toHaveLength(0);
+  const pedido = { ...pagamento(caixa, "PIX"), ...equipe, valor_previsto_centavos: 12000 };
   expect((await post(turbo, "JUIZ", pedido)).statusCode).toBe(403);
   expect((await hub.inject({ method: "POST", url: `/api/v1/${turbo}`, payload: pedido })).statusCode).toBe(401);
   // Durante o rodeio só o Hub recebe inscrição presencial.
@@ -247,6 +251,11 @@ it("pede conferência quando o CPF contradiz o cadastro e registra só o nome do
   expect(pendencia.statusCode).toBe(409);
   expect(pendencia.json()).toEqual({ erro: "Confira o cadastro dos integrantes antes de receber o pagamento.", conferir: [{ cpf: pessoa.cpf, nome: pessoa.nome, campos: ["nome", "data_nascimento"] }] });
   expect((await post(previa, "SECRETARIA", { modalidade_id: INDIVIDUAL, membros: [informado] })).json()).toMatchObject({ integrantes: [{ nome: pessoa.nome, situacao: "CONFERIR", conferir: ["nome", "data_nascimento"] }] });
+  // Decidida a divergência, a prévia já confere a idade que vai valer: a recusa aparece antes de a equipe pagar.
+  const comDecisao = async (data_nascimento: string, decisao: string) => (await post(previa, "SECRETARIA", { modalidade_id: INDIVIDUAL, membros: [{ ...informado, data_nascimento }], conferencias: [{ cpf: pessoa.cpf, decisao }] })).json();
+  expect(await comDecisao(informado.data_nascimento, "USAR_INFORMADO")).toMatchObject({ integrantes: [{ nome: informado.nome, situacao: "COMPLETADO", conferir: [] }] });
+  expect(await comDecisao(anosAtras(12), "USAR_INFORMADO")).toEqual({ erro: "Confira a equipe, a idade e o consentimento do responsável." });
+  expect(await comDecisao(anosAtras(12), "MANTER_CADASTRO")).toMatchObject({ integrantes: [{ nome: pessoa.nome, situacao: "IGUAL" }] });
 
   const mantida = await inscrever(INDIVIDUAL, [{ cpf: pessoa.cpf, decisao: "MANTER_CADASTRO" }]);
   expect(mantida.statusCode, mantida.body).toBe(201);

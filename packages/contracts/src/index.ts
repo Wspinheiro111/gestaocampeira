@@ -815,6 +815,7 @@ export const grupoAuditoriaSchema = z.enum(["PROVA", "DINHEIRO", "CADASTRO", "OP
 export type GrupoAuditoria = z.infer<typeof grupoAuditoriaSchema>;
 /** Toda ação que o sistema grava na auditoria, com o nome que a patronagem lê. */
 export const ACOES_AUDITORIA = {
+  SORTEAR_ORDEM: ["PROVA", "Ordem de chamada sorteada"],
   HOMOLOGAR_VOLTA: ["PROVA", "Volta homologada"], ACORDO_RACHA: ["PROVA", "Acordo de racha assinado"], HOMOLOGAR_PREMIACAO: ["PROVA", "Premiação assinada"], REVISAR_JULGAMENTO: ["PROVA", "Armada revisada"],
   DESFAZER_JULGAMENTO: ["PROVA", "Armada desfeita pelo jurado"], DESCONSIDERAR_ARMADA_RECUSADA: ["PROVA", "Armada recusada e desconsiderada"], PULAR_INSCRICAO: ["PROVA", "Equipe pulada"], RECHAMAR_INSCRICAO: ["PROVA", "Equipe rechamada"], DECLARAR_WO: ["PROVA", "W.O. assinado pela comissão"],
   COMPARTILHAR_CAVALO: ["PROVA", "Cavalo compartilhado"], ENCAIXE_DESCANSO_REDUZIDO: ["PROVA", "Encaixe com descanso reduzido"], FECHAR_PORTEIRA: ["PROVA", "Porteira fechada"], REABRIR_PORTEIRA: ["PROVA", "Porteira reaberta"],

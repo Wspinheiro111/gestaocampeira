@@ -5,15 +5,21 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
-import { canchas, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, local_event_store, modalidades, mutation_receipts, openDatabase, ordem_chamada, rodeios, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { repetirTransacao } from "../db/transacao.js";
 import { listarPendentes } from "../inscricoes/online.js";
 import { ErroOrdem, obterEntradas } from "./candidatas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
+type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
 const entradaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, cancha_id: uuidV7Schema, volta_id: uuidV7Schema.optional(), device_id: z.string().trim().min(1).max(200) });
 const respostaSchema = z.strictObject({ volta_id: uuidV7Schema, quantidade: z.number().int().positive() });
+
+/** Quem sorteou, quando e com quantas equipes. O Hub e a nuvem gravam o mesmo registro. */
+export async function auditarSorteio(tx: Transacao, { equipes, cancha, volta_id, ...registro }: { id: string; tenant_id: string; rodeio_id: string; usuario_id: string; device_id: string; created_at: string; volta_id: string; equipes: number; cancha: string }): Promise<void> {
+  await tx.insert(audit_logs).values({ ...registro, entidade_alvo: "voltas_baterias", registro_id: volta_id, acao: "SORTEAR_ORDEM", motivo: "Sorteio eletrônico da ordem de chamada", valor_novo_json: JSON.stringify({ equipes, cancha }) });
+}
 
 export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
   api.post("/api/v1/modalidades/:id/voltas/gerar-ordem", async (request, reply) => {
@@ -51,12 +57,13 @@ export function registrarOrdem(api: FastifyInstance, banco: Banco): void {
       const agora = new Date().toISOString();
       const voltaId = proxima?.id ?? v7();
       const ordem = sorteio.map((item, indice) => ({ id: v7(), inscricao_id: item.id, posicao: indice + 1, competidor_atual_id: item.membros[0]?.competidor_id ?? null }));
-      const payload = { volta_id: voltaId, modalidade_id: modalidade.id, cancha_id: cancha.id, seed, ordem };
+      const auditId = v7(), payload = { volta_id: voltaId, modalidade_id: modalidade.id, cancha_id: cancha.id, audit_id: auditId, seed, ordem };
       if (Buffer.byteLength(JSON.stringify(payload)) > 90_000) return { status: 409, erro: "A ordem excede o tamanho suportado para sincronização." } as const;
       if (proxima) await tx.update(voltas_baterias).set({ status: "EM_ANDAMENTO", seed_sorteio: seed, iniciada_em: agora }).where(and(eq(voltas_baterias.id, proxima.id), eq(voltas_baterias.status, "PENDENTE")));
       else await tx.insert(voltas_baterias).values({ id: voltaId, tenant_id: sessao.tenantId, modalidade_id: modalidade.id, cancha_id: cancha.id, numero_volta: 1, status: "EM_ANDAMENTO", seed_sorteio: seed, iniciada_em: agora, created_at: agora });
       await tx.insert(ordem_chamada).values(ordem.map((item) => ({ ...item, volta_id: voltaId })));
       await tx.update(canchas).set({ volta_ativa_id: voltaId }).where(eq(canchas.id, cancha.id));
+      await auditarSorteio(tx, { id: auditId, tenant_id: sessao.tenantId, rodeio_id: modalidade.rodeio_id, usuario_id: sessao.actorId, device_id: entrada.device_id, created_at: agora, volta_id: voltaId, equipes: ordem.length, cancha: cancha.nome });
       const dados = { volta_id: voltaId, quantidade: ordem.length };
       await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: modalidade.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "ORDEM_VOLTA_GERADA", payload_json: JSON.stringify(payload), occurred_at: agora });
       await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora });

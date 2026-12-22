@@ -35,7 +35,7 @@ jobs:
           set -o pipefail
           pnpm --filter @gestao-campeira/api exec vitest run test/contingencia-carga.test.ts 2>&1 | tee validation/ci-contingencia.log
       - name: Compilar interface web
-        run: pnpm --filter @gestao-campeira/web build
+        run: pnpm build
       - name: Conferir baseline Drizzle e gerar candidato
         shell: bash
         run: |

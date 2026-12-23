@@ -8,6 +8,7 @@ import { v7, validate as uuidValido, version as uuidVersao } from "uuid";
 import { ehRegistro, origem, requisitar } from "../../../lib/api";
 import { TesteContingencia } from "./contingencia";
 import { Liberacao } from "./liberacao";
+import { Qr } from "../../qr";
 
 type Rodeio = { id: string; nome: string; data_inicio: string; status: string };
 type Checklist = { check_banco_wal_ok: number; check_https_lan_ok: number; check_impressora_ok: number; check_tablet_jurado_ok: number; check_ensaio_5_armadas_ok: number; check_contingencia_pdf_ok: number };
@@ -265,6 +266,7 @@ export default function PreVoo() {
       {id && <section className="impressora"><h2>Teste do tablet do jurado</h2><p>Escolha a cancha e abra o link no tablet do jurado. Ele deve entrar com seu PIN e informar o código exibido.</p>
         <label className="campo-cancha">Cancha<select value={cancha} onChange={e => setCancha(e.target.value)} disabled={ocupado || !canchas.length}><option value="">Selecione uma cancha</option>{canchas.map(c => <option key={c.id} value={c.id}>{c.nome} ({c.codigo})</option>)}</select></label>
         {cancha && <p><a href={`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">Abrir teste do jurado</a>{" · "}<button className="link-botao" onClick={() => { if (!navigator.clipboard) { setErro("A cópia de link não está disponível neste navegador."); return; } void navigator.clipboard.writeText(new URL(`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`, window.location.origin).href).then(() => setMensagem("Link copiado. Abra-o no tablet do jurado."), () => setErro("Não foi possível copiar o link neste navegador.")); }}>Copiar link para o tablet</button></p>}
+        {cancha && <figure className="qr-tablet"><Qr conteudo={new URL(`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`, window.location.origin).href} rotulo="QR Code do teste do tablet" /><figcaption>Ou aponte a câmera do tablet para este código.</figcaption></figure>}
         {!canchas.length && <p>Não há canchas ativas disponíveis neste rodeio.</p>}
         <form onSubmit={confirmarTablet} className="confirmar"><label>Código do tablet<input value={codigoTablet} onChange={e => setCodigoTablet(e.target.value.toUpperCase())} pattern="TC-[0-9A-Fa-f]{16}" placeholder="TC-0000000000000000" required /></label><button className="principal" disabled={!cancha || !estado || estado.aprovado || ocupado || estado.checklist?.check_banco_wal_ok !== 1 || estado.checklist?.check_ensaio_5_armadas_ok !== 1}>Confirmar conexão</button></form>
         {confirmacaoTabletPendente && <p><button className="secundario" disabled={ocupado} onClick={() => void recuperarTablet()}>Recuperar confirmação anterior</button></p>}

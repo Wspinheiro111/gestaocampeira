@@ -9,11 +9,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { encode } from "uqr";
 import { v7 } from "uuid";
 import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Cenário 13 da SPEC pelas telas reais: nuvem, processo do Hub e web atrás de HTTPS, com certificado e impressora TCP só deste teste.
 const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000003", cancha = v7(), device = v7();
+const desenhoQr = conteudo => encode(conteudo, { ecc: "M", border: 4 }).data.flatMap((linha, y) => linha.flatMap((escuro, x) => escuro ? [`M${x} ${y}h1v1h-1z`] : [])).join("");
 const capturas = process.env.CAPTURAS, credencial = "credencial-exclusiva-do-pre-voo-em-navegador", segredo = "chave-exclusiva-do-teste-e2e-sem-dados-reais";
 
 /** Mesmo papel do Caddy na rede do rodeio: termina o TLS e separa Hub e web pelo caminho. */
@@ -108,6 +110,11 @@ try {
   const codigoTicket = Buffer.concat(pacotes).toString("latin1").match(/PV-[0-9A-F]{16}/)?.[0]; assert.ok(codigoTicket);
   await painel.getByLabel("Código impresso").fill(codigoTicket); await botao("Confirmar ticket").click();
   await esperarSituacao("Impressora térmica", "Registrado");
+
+  // Sem internet no tablet não há como mandar o link copiado: o código na tela leva ao mesmo endereço.
+  await painel.getByRole("combobox", { name: "Cancha", exact: true }).selectOption(cancha);
+  const codigoTela = painel.getByRole("img", { name: "QR Code do teste do tablet" }); await codigoTela.waitFor(); await capturar("2-codigo-do-tablet");
+  assert.equal(await codigoTela.locator("path").getAttribute("d"), desenhoQr(`${origemWeb}/jurado/${cancha}?rodeio=${rodeio}`));
 
   const testarTablet = async (opcoes, nome) => {
     const aparelho = await browser.newContext({ viewport: { width: 1024, height: 768 }, ...opcoes }); aparelho.setDefaultTimeout(30_000);

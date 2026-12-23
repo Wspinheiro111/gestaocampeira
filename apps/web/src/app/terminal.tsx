@@ -137,8 +137,9 @@ export function EstadoNuvem({ rodeio, sessao, semInternet }: { rodeio: string; s
   }, [rodeio, sessao]);
   if (!estado) return null;
   const { modo, pendingEventsCount: pendentes } = estado, envios = `${pendentes} ${pendentes === 1 ? "registro" : "registros"} para enviar`;
-  const texto = { ONLINE: pendentes ? `Nuvem: ${envios}` : "Nuvem em dia", OFFLINE: `${semInternet} (${envios})`, RECUSADO: `A nuvem recusou envios. Avise a organização (${envios})`, LOCAL: "Hub sem nuvem configurada" }[modo];
-  return <span className={modo === "RECUSADO" ? "sinal sinal-falha" : "sinal"}>{texto}</span>;
+  const texto = { ONLINE: pendentes ? `Nuvem: ${envios}` : "Nuvem em dia", OFFLINE: `${semInternet} (${envios})`, RECUSADO: `A nuvem recusou envios. Avise a organização (${envios})`, LOCAL: "Hub sem nuvem configurada",
+    SUBSTITUIDO: `Este computador foi trocado por outro. Desligue-o e use o novo${pendentes ? ` (${pendentes} ${pendentes === 1 ? "registro não chegou" : "registros não chegaram"} à nuvem)` : ""}` }[modo];
+  return <span className={modo === "RECUSADO" || modo === "SUBSTITUIDO" ? "sinal sinal-falha" : "sinal"}>{texto}</span>;
 }
 
 /** O que a tela sabe sobre o serviço que a atende. */

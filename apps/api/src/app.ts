@@ -15,6 +15,10 @@ import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
 import { registrarEntradas } from "./sync/entradas.js";
+import { registrarRecuperacaoNuvem } from "./sync/recuperacao.js";
+import { registrarRecuperacaoHub } from "./sync/recuperar.js";
+import { registrarGuardaDaTroca } from "./sync/troca-registro.js";
+import { registrarTrocaDeHub } from "./sync/troca.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarOrdem } from "./voltas/ordem.js";
 import { registrarChamada } from "./cancha/chamar.js";
@@ -157,6 +161,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     criarCanalMidia(api, db);
     const placar = criarPlacar(api, db);
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
+    if (configuracao.servico === "HUB") registrarGuardaDaTroca(api, db, configuracao.hubDeviceId);
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
     registrarConsultaModalidades(api, db);
@@ -172,6 +177,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
       registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarRecuperacaoHub(api, db, placar, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarCaixa(api, db, configuracao.perfilTermico);
       registrarOrdem(api, db);
       registrarChamada(api, db);
@@ -243,6 +249,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarSnapshot(api, db, configuracao.hubSyncCredentials);
       registrarEventos(api, db, configuracao.hubSyncCredentials);
       registrarEntradas(api, db, configuracao.hubSyncCredentials);
+      registrarTrocaDeHub(api, db);
+      registrarRecuperacaoNuvem(api, db, configuracao.hubSyncCredentials);
       registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
       registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
       registrarSessaoJurado(api, db, configuracao.hubSyncCredentials);

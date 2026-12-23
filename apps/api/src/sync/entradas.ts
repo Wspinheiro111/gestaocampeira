@@ -8,6 +8,8 @@ import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, openD
 import { repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
 import { conferirToken } from "./snapshot.js";
+import { avisoDeTroca, trocaDe, trocaNaRecusa } from "./troca-registro.js";
+import type { AvisoDeTroca, Troca } from "./troca-registro.js";
 
 /*
  * Depois que o Hub assume o rodeio, só duas coisas ainda nascem na nuvem: o código de pré-fila e o dinheiro recebido online.
@@ -29,6 +31,10 @@ type Lote = z.infer<typeof loteSchema>;
 export class ErroEntradas extends Error {
   constructor(mensagem: string, readonly definitivo = true) { super(mensagem); }
 }
+/** A nuvem respondeu que a direção pôs outro computador no lugar deste. */
+export class ErroHubTrocado extends ErroEntradas {
+  constructor(readonly troca: Troca) { super("A direção trocou este computador por outro. Ele não recebe nem envia mais nada."); }
+}
 /** Recusa da nuvem que não passa sozinha. Excesso de pedidos, demora e falha interna passam. */
 export const recusaDefinitiva = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429;
 
@@ -47,7 +53,9 @@ export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciai
     const hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
     if (!params.success || !consulta.success || !hub.success) return reply.code(422).send({ erro: "Confira o rodeio, o Hub e a posição de leitura." });
     const { rodeioId } = params.data;
-    const lote = await banco.transaction(async (tx): Promise<Lote | null> => {
+    const lote = await banco.transaction(async (tx): Promise<Lote | AvisoDeTroca | null> => {
+      const troca = await trocaDe(tx, credencial.tenantId, hub.data);
+      if (troca) return avisoDeTroca(troca);
       const [autoridade] = await tx.select().from(hub_authorities).where(and(eq(hub_authorities.rodeio_id, rodeioId), eq(hub_authorities.tenant_id, credencial.tenantId), eq(hub_authorities.device_id, hub.data)));
       if (!autoridade) return null;
       const anotadas = await tx.select().from(entradas_hub).where(and(eq(entradas_hub.rodeio_id, rodeioId), eq(entradas_hub.tenant_id, credencial.tenantId), gt(entradas_hub.seq, consulta.data.desde))).orderBy(asc(entradas_hub.seq)).limit(LOTE_ENTRADAS);
@@ -59,11 +67,12 @@ export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciai
         : { seq: item.seq, tipo: "PAGAMENTO", inscricao_id: item.registro_id, transacoes: transacoes.filter(({ inscricao_id }) => inscricao_id === item.registro_id) }) };
     });
     if (!lote) return reply.code(403).send({ erro: "Hub sem autoridade para este rodeio." });
+    if ("codigo" in lote) return reply.code(403).send(lote);
     return reply.header("cache-control", "no-store").send(lote);
   });
 }
 
-async function aplicarPagamento(tx: Transacao, escopo: { tenant_id: string; rodeio_id: string }, inscricaoId: string, recebida: typeof transacoes_financeiras.$inferSelect): Promise<void> {
+export async function aplicarPagamento(tx: Transacao, escopo: { tenant_id: string; rodeio_id: string }, inscricaoId: string, recebida: typeof transacoes_financeiras.$inferSelect): Promise<void> {
   if (recebida.tenant_id !== escopo.tenant_id || recebida.rodeio_id !== escopo.rodeio_id || recebida.inscricao_id !== inscricaoId || recebida.origem !== "ONLINE" || recebida.sessao_caixa_id !== null) throw new ErroEntradas("Pagamento fora do rodeio ou da inscrição.");
   const [atual] = await tx.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.id, recebida.id));
   if (!atual) { await tx.insert(transacoes_financeiras).values(recebida); return; }
@@ -106,7 +115,11 @@ export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string
       const desde = cursor?.seq ?? 0;
       const resposta = await fetch(new URL(`/api/v1/sync/entradas/${rodeio_id}?desde=${desde}`, nuvem.cloudApiUrl), {
         headers: { authorization: `Bearer ${nuvem.token}`, "x-hub-device-id": nuvem.hubDeviceId }, redirect: "error", signal: AbortSignal.any([nuvem.sinal, AbortSignal.timeout(10_000)]) });
-      if (!resposta.ok) throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
+      if (!resposta.ok) {
+        const troca = await trocaNaRecusa(resposta, nuvem.hubDeviceId);
+        if (troca) throw new ErroHubTrocado(troca);
+        throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
+      }
       const lote = loteSchema.parse(await resposta.json());
       if (lote.entradas.length) await repetirTransacao(() => banco.transaction((tx) => aplicarEntradas(tx, { tenant_id, rodeio_id }, lote, desde)));
       entradas += lote.entradas.length;

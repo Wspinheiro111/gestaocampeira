@@ -525,6 +525,42 @@ export const hub_authorities = sqliteTable("hub_authorities", {
   claimed_at: text("claimed_at").notNull(),
 });
 
+// Material de recuperação: a carga que o Hub recebeu ao assumir o rodeio e os eventos como ele mandou. Com os dois, outro computador chega ao mesmo banco.
+// São cópias com dados pessoais, e por isso saem quando o rodeio termina. O histórico protegido continua nos recibos, na auditoria e nas tabelas de cada assunto.
+export const hub_cargas = sqliteTable("hub_cargas", {
+  rodeio_id: text("rodeio_id").primaryKey().notNull().references((): AnySQLiteColumn => rodeios.id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  device_id: text("device_id").notNull(),
+  snapshot_json: text("snapshot_json").notNull(),
+  gerada_em: text("gerada_em").notNull(),
+});
+
+export const hub_eventos = sqliteTable("hub_eventos", {
+  client_mutation_id: text("client_mutation_id").primaryKey().notNull().references((): AnySQLiteColumn => hub_sync_receipts.client_mutation_id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  hub_seq: integer("hub_seq").notNull(),
+  evento_json: text("evento_json").notNull(),
+}, (t) => [unique("uq_hub_eventos_rodeio_id_hub_seq").on(t.rodeio_id, t.hub_seq)]);
+
+// Troca do computador do parque. Existe igual na nuvem e no Hub novo; o Hub antigo guarda a sua quando descobre que foi trocado, por isso a auditoria não é chave estrangeira.
+export const hub_substituicoes = sqliteTable("hub_substituicoes", {
+  device_novo: text("device_novo").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  device_anterior: text("device_anterior").notNull(),
+  // Último registro do Hub antigo que chegou à nuvem. O novo continua daqui.
+  ultima_seq: integer("ultima_seq").notNull(),
+  // Os códigos SEC- do Hub novo começam depois deste número, para não repetir um comprovante impresso que não chegou à nuvem.
+  piso_codigo: integer("piso_codigo").notNull(),
+  audit_log_id: text("audit_log_id").notNull().unique(),
+  criado_em: text("criado_em").notNull(),
+}, (t) => [
+  check("ck_hub_substituicoes_distintos", sql`device_novo <> device_anterior`),
+  check("ck_hub_substituicoes_numeros", sql`ultima_seq >= 0 AND piso_codigo >= 0`),
+  unique("uq_hub_substituicoes_rodeio_id_device_anterior").on(t.rodeio_id, t.device_anterior),
+]);
+
 export const homologacao_pin = sqliteTable("homologacao_pin", {
   id: text("id").primaryKey().notNull(),
   client_mutation_id: text("client_mutation_id").notNull().unique(),

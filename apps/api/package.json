@@ -36,6 +36,7 @@
   },
   "exports": {
     ".": "./src/app.ts",
-    "./entradas": "./src/sync/entradas.ts"
+    "./entradas": "./src/sync/entradas.ts",
+    "./troca": "./src/sync/troca-registro.ts"
   }
 }

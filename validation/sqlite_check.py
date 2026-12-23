@@ -41,7 +41,7 @@ def run():
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
         total_tabelas = 25 + sum(f'CREATE TABLE `{nome}`' in SQL.read_text() for nome in (
-            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes'))
+            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes', 'hub_cargas', 'hub_eventos', 'hub_substituicoes'))
         ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):
@@ -285,6 +285,43 @@ def run():
             db.execute(origem_sql, (uid(947),uid(1),uid(8),uid(4),400,NOW,None,uid(943),None))
             fail('credito usado gera um unico saldo', origem_sql, (uid(948),uid(1),uid(8),uid(4),300,NOW,None,uid(943),None))
             ok('credito convertido, usado e com saldo rastreavel', db.execute('SELECT valor_centavos,utilizado FROM creditos_competidores WHERE credito_origem_id=?', (uid(943),)).fetchall() == [(400,0)])
+        if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='hub_substituicoes'").fetchone()[0]:
+            autoridade_sql = 'INSERT INTO hub_authorities (rodeio_id,tenant_id,device_id,claimed_at) VALUES (?,?,?,?)'
+            troca_sql = 'INSERT INTO hub_substituicoes (device_novo,tenant_id,rodeio_id,device_anterior,ultima_seq,piso_codigo,audit_log_id,criado_em) VALUES (?,?,?,?,?,?,?,?)'
+            carga_sql = 'INSERT INTO hub_cargas (rodeio_id,tenant_id,device_id,snapshot_json,gerada_em) VALUES (?,?,?,?,?)'
+            recibo_sql = 'INSERT INTO hub_sync_receipts (tenant_id,client_mutation_id,rodeio_id,hub_seq,event_type,received_at) VALUES (?,?,?,?,?,?)'
+            evento_sql = 'INSERT INTO hub_eventos (client_mutation_id,tenant_id,rodeio_id,hub_seq,evento_json) VALUES (?,?,?,?,?)'
+            segundo = uid(946)
+            fail('carga de Hub sem autoridade rejeitada', carga_sql, (segundo,uid(1),uid(960),'{}',NOW))
+            db.execute(autoridade_sql, (segundo,uid(1),uid(960),NOW))
+            fail('carga de outro computador rejeitada', carga_sql, (segundo,uid(1),uid(961),'{}',NOW))
+            db.execute(carga_sql, (segundo,uid(1),uid(960),'{}',NOW))
+            fail('carga sem REPLACE', carga_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), (segundo,uid(1),uid(960),'{"a":1}',NOW))
+            db.execute('UPDATE hub_cargas SET snapshot_json=? WHERE rodeio_id=?', ('{"versao":1}',segundo))
+            fail('evento do Hub sem recibo rejeitado', evento_sql, (uid(962),uid(1),segundo,1,'{}'))
+            db.execute(recibo_sql, (uid(1),uid(962),segundo,1,'TESTE',NOW))
+            fail('evento do Hub com sequencia diferente do recibo rejeitado', evento_sql, (uid(962),uid(1),segundo,2,'{}'))
+            db.execute(evento_sql, (uid(962),uid(1),segundo,1,'{}'))
+            fail('evento do Hub sem REPLACE', evento_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), (uid(962),uid(1),segundo,1,'{"a":1}'))
+            fail('evento do Hub imutavel', 'UPDATE hub_eventos SET evento_json=? WHERE client_mutation_id=?', ('{"a":1}',uid(962)))
+            fail('carga imutavel depois do primeiro evento', 'UPDATE hub_cargas SET snapshot_json=? WHERE rodeio_id=?', ('{}',segundo))
+            fail('autoridade nao muda sem troca registrada', 'UPDATE hub_authorities SET device_id=? WHERE rodeio_id=?', (uid(961),segundo))
+            fail('troca de Hub em rodeio de outra entidade rejeitada', troca_sql, (uid(961),uid(2),segundo,uid(960),1,1000,uid(963),NOW))
+            fail('troca de Hub pelo mesmo computador rejeitada', troca_sql, (uid(960),uid(1),segundo,uid(960),1,1000,uid(963),NOW))
+            db.execute(troca_sql, (uid(961),uid(1),segundo,uid(960),1,1000,uid(963),NOW))
+            fail('mesmo computador nao e trocado duas vezes no rodeio', troca_sql, (uid(964),uid(1),segundo,uid(960),1,1000,uid(965),NOW))
+            fail('computador ja substituido nao volta por troca', troca_sql, (uid(960),uid(1),segundo,uid(961),1,1000,uid(965),NOW))
+            fail('troca de Hub imutavel', 'UPDATE hub_substituicoes SET ultima_seq=9 WHERE device_novo=?', (uid(961),))
+            fail('troca de Hub sem exclusao', 'DELETE FROM hub_substituicoes WHERE device_novo=?', (uid(961),))
+            fail('autoridade so passa ao computador registrado na troca', 'UPDATE hub_authorities SET device_id=? WHERE rodeio_id=?', (uid(964),segundo))
+            db.execute('UPDATE hub_authorities SET device_id=?,claimed_at=? WHERE rodeio_id=?', (uid(961),NOW,segundo))
+            fail('autoridade nao volta ao computador substituido', 'UPDATE hub_authorities SET device_id=? WHERE rodeio_id=?', (uid(960),segundo))
+            fail('evento do Hub protegido durante o rodeio', 'DELETE FROM hub_eventos WHERE rodeio_id=?', (segundo,))
+            fail('carga protegida durante o rodeio', 'DELETE FROM hub_cargas WHERE rodeio_id=?', (segundo,))
+            db.execute("UPDATE rodeios SET status='ENCERRADO' WHERE id=?", (segundo,))
+            db.execute('DELETE FROM hub_eventos WHERE rodeio_id=?', (segundo,))
+            db.execute('DELETE FROM hub_cargas WHERE rodeio_id=?', (segundo,))
+            ok('copias de recuperacao saem no fim do rodeio e o recibo fica', db.execute('SELECT count(*) FROM hub_sync_receipts WHERE rodeio_id=?', (segundo,)).fetchone()[0] == 1)
         ok('foreign_key_check sem violações',db.execute('PRAGMA foreign_key_check').fetchall()==[])
         ok('integrity_check ok',db.execute('PRAGMA integrity_check').fetchone()[0]=='ok')
         db.close()

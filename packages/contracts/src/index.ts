@@ -232,6 +232,20 @@ export const configuracaoRodeioSchema = z.strictObject({
 });
 export type ConfiguracaoRodeio = z.infer<typeof configuracaoRodeioSchema>;
 
+/** O computador que opera o rodeio no parque, visto da nuvem, e as trocas já feitas. */
+export const computadorParqueSchema = z.strictObject({
+  /** Nulo enquanto nenhum computador assumiu o rodeio. */
+  atual: z.strictObject({ device_id: uuidV7Schema, assumiu_em: utcTimestampSchema, ultima_seq: count, ultimo_registro_em: utcTimestampSchema.nullable() }).nullable(),
+  /** Por que a troca não pode ser feita agora. Nulo quando pode. */
+  impedimento: z.string().nullable(),
+  /** Outros rodeios que o mesmo computador ainda opera: cada um precisa da própria troca. */
+  outros_rodeios: z.array(z.string()),
+  trocas: z.array(z.strictObject({ device_anterior: uuidV7Schema, device_novo: uuidV7Schema, ultima_seq: count, criado_em: utcTimestampSchema, motivo: z.string(), por: z.string() })),
+});
+export type ComputadorParque = z.infer<typeof computadorParqueSchema>;
+/** `ultima_seq` é o que a direção viu antes de assinar: se algo novo chegou do computador antigo, ele ainda está vivo. */
+export const trocarHubSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_novo: uuidV7Schema, ultima_seq: count, motivo: motivoCadastroSchema });
+
 /** Quem trabalha no rodeio. O perfil de suporte da plataforma não é criado nem visto por aqui. */
 export const papelEquipeSchema = roleSchema.exclude(["SUPER_ADMIN"]);
 export const emailSchema = z.string().trim().toLowerCase().pipe(z.email("E-mail inválido.").max(254, "Use até 254 caracteres."));
@@ -704,8 +718,9 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
 /**
  * Evento `sistema:sync_status`, enviado só pelo Hub. ONLINE: o último ciclo terminou com a nuvem confirmando. OFFLINE: sem contato confirmado, o Hub tenta de novo sozinho.
  * RECUSADO: a nuvem respondeu e não aceitou; repetir não resolve e alguém precisa olhar. LOCAL: Hub sem nuvem configurada.
+ * SUBSTITUIDO: a direção trocou este computador por outro; ele não aceita mais nada e deve ser desligado.
  */
-export const syncStatusSchema = z.strictObject({ modo: z.enum(["ONLINE", "OFFLINE", "RECUSADO", "LOCAL"]), pendingEventsCount: z.number().int().nonnegative(), lastSyncAt: utcTimestampSchema.nullable() });
+export const syncStatusSchema = z.strictObject({ modo: z.enum(["ONLINE", "OFFLINE", "RECUSADO", "LOCAL", "SUBSTITUIDO"]), pendingEventsCount: z.number().int().nonnegative(), lastSyncAt: utcTimestampSchema.nullable() });
 export type SyncStatus = z.infer<typeof syncStatusSchema>;
 
 /** Papéis que o Hub manda à impressora. O registro é a inscrição, a premiação ou o turno de caixa. */
@@ -830,7 +845,7 @@ export const ACOES_AUDITORIA = {
   CRIAR_PATROCINADOR: ["CADASTRO", "Patrocinador criado"], EDITAR_PATROCINADOR: ["CADASTRO", "Patrocinador alterado"], CRIAR_USUARIO: ["CADASTRO", "Pessoa incluída na equipe"], EDITAR_USUARIO: ["CADASTRO", "Pessoa da equipe alterada"],
   DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"], CRIAR_ENTIDADE: ["CADASTRO", "Entidade tradicionalista incluída"],
   CONFERIR_CADASTRO: ["CADASTRO", "Cadastro conferido no balcão"], CADASTRO_DIVERGENTE: ["CADASTRO", "Cadastro diferente entre nuvem e Hub"],
-  ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"],
+  ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"], TROCAR_HUB: ["OPERACAO", "Computador do parque trocado"],
   LIBERAR_PREFLIGHT: ["OPERACAO", "Pré-voo liberado"], REABRIR_PREFLIGHT: ["OPERACAO", "Pré-voo reaberto"], CONFIRMAR_IMPRESSORA_PREFLIGHT: ["OPERACAO", "Impressora conferida no pré-voo"], CONFIRMAR_CONTINGENCIA_PREFLIGHT: ["OPERACAO", "Contingência conferida no pré-voo"], CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: ["OPERACAO", "Aparelho do jurado conferido no pré-voo"],
 } as const satisfies Record<string, readonly [GrupoAuditoria, string]>;
 const mudancaSchema = z.strictObject({ campo: z.string().min(1), de: z.string().nullable(), para: z.string().nullable() });

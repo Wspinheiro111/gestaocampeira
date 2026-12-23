@@ -92,6 +92,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   /** Outro processo do Hub no mesmo banco, como depois de reiniciar o notebook. Sem nuvem configurada, a menos que o teste informe. */
   const reabrirHub = (extra: Partial<Parameters<typeof criarApi>[0]> = {}) => criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", ...extra });
   const no = (rodeioId: string, credenciais = tokensDe(rodeioId)) => ({
+    token: (papel: Papel) => credenciais[papel],
     get: (caminho: string, papel: Papel) => hub.inject({ method: "GET", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${credenciais[papel]}` } }),
     post: (caminho: string, papel: Papel, payload: object) => hub.inject({ method: "POST", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${credenciais[papel]}` }, payload }),
   });

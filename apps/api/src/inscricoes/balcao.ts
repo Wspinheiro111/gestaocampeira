@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, inArray, isNull, notInArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, max, notInArray, or } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { campoCadastroSchema, centavosSchema, decisaoCadastroSchema, metodoBalcaoSchema, tiroDeLacoConfigSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { insertIntoLiveQueue, TiroDeLacoEngine } from "@gestao-campeira/engines";
-import { audit_logs, competidores, creditos_competidores, inscricao_membros, inscricoes, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, competidores, creditos_competidores, hub_substituicoes, inscricao_membros, inscricoes, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { membroDoCadastro } from "./cadastro-balcao.js";
 import { gravarCavalosVinculados } from "./cavalo.js";
 import { conferirEquipe, ErroInscricao, exigirModalidadeAberta, proximoCodigo } from "./equipe.js";
@@ -168,7 +168,9 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
   if (!caixa) throw new ErroInscricao(409, "Abra um turno de caixa para registrar o pagamento.");
 
   const codigos = await tx.select({ codigo: inscricoes.codigo_formacao }).from(inscricoes).where(and(eq(inscricoes.tenant_id, tenant_id), eq(inscricoes.rodeio_id, rodeio_id)));
-  const codigo_formacao = proximoCodigo("SEC", codigos.map(({ codigo }) => codigo));
+  // Depois de uma troca de computador, a numeração pula: pode haver comprovante impresso de uma inscrição que não chegou à nuvem.
+  const [troca] = await tx.select({ piso: max(hub_substituicoes.piso_codigo) }).from(hub_substituicoes).where(eq(hub_substituicoes.rodeio_id, rodeio_id));
+  const codigo_formacao = proximoCodigo("SEC", codigos.map(({ codigo }) => codigo), troca?.piso ?? 0);
   await tx.insert(inscricoes).values({
     id: comando.inscricao_id, client_mutation_id: escopo.client_mutation_id, tenant_id, rodeio_id, modalidade_id: modalidade.id, categoria_id: comando.categoria_id, codigo_formacao,
     nome_equipe: raiz?.nome_equipe ?? null, entidade_representada_id: raiz?.entidade_representada_id ?? null, is_recompra: raiz ? 1 : 0, inscricao_origem_id: raiz?.id ?? null, modo_turbo: raiz ? 0 : 1,

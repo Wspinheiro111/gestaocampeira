@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ErroEntradas, receberEntradas, recusaDefinitiva } from "@gestao-campeira/api/entradas";
+import { ErroEntradas, ErroHubTrocado, receberEntradas, recusaDefinitiva } from "@gestao-campeira/api/entradas";
+import { foiTrocado, lembrarTroca, trocaNaRecusa } from "@gestao-campeira/api/troca";
 import type { ContatoNuvem } from "@gestao-campeira/api";
 import { canchaEventEnvelopeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { local_event_store, openDatabase } from "@gestao-campeira/db";
@@ -35,9 +36,13 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
   let falhaDeLeitura: string | undefined;
   let envio: ContatoNuvem["modo"] | undefined;
   let leitura: ContatoNuvem["modo"] | undefined;
+  let trocado = false;
 
   async function processar(): Promise<number> {
     envio = undefined;
+    // Trocado por outro computador, este nunca mais envia. O que ficou para trás continua guardado aqui, para ser conferido e lançado no novo.
+    trocado ||= await foiTrocado(db, config.hubDeviceId);
+    if (trocado) { envio = "SUBSTITUIDO"; return 0; }
     const candidatos = await db.select().from(local_event_store)
       .where(inArray(local_event_store.sync_status, ["PENDING", "FAILED"]))
       .orderBy(asc(local_event_store.seq)).limit(20);
@@ -76,6 +81,8 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
         signal: AbortSignal.any([encerramento.signal, AbortSignal.timeout(10_000)]),
       });
       if (!resposta.ok) {
+        const troca = await trocaNaRecusa(resposta, config.hubDeviceId);
+        if (troca) { await lembrarTroca(db, troca); trocado = true; throw new EnvioRecusado("Este computador foi trocado por outro antes deste envio."); }
         const recusa = `Nuvem recusou o lote (HTTP ${resposta.status}).`;
         throw recusaDefinitiva(resposta.status) ? new EnvioRecusado(recusa) : new Error(recusa);
       }
@@ -96,7 +103,7 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
       return pendentes.length;
     } catch (erro) {
       if (encerramento.signal.aborted) return 0;
-      envio = erro instanceof EnvioRecusado ? "RECUSADO" : "OFFLINE";
+      envio = trocado ? "SUBSTITUIDO" : erro instanceof EnvioRecusado ? "RECUSADO" : "OFFLINE";
       const motivo = erro instanceof EnvioRecusado || (erro instanceof Error && /^Nuvem recusou o lote \(HTTP \d+\)\.$/.test(erro.message))
         ? erro.message : "Falha de conexão ou confirmação da nuvem.";
       await db.transaction(async (tx) => {
@@ -113,6 +120,7 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
   /** Pré-filas e pagamentos que nasceram na nuvem. Uma falha aqui nunca segura o envio dos eventos, e o log só repete quando o motivo muda. */
   async function receber(): Promise<void> {
     leitura = undefined;
+    if (trocado) return;
     try {
       const { leituras } = await receberEntradas(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal });
       if (leituras) leitura = "ONLINE";
@@ -122,14 +130,15 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
       const motivo = erro instanceof ErroEntradas ? erro.message : "Falha de conexão ou resposta inválida da nuvem.";
       if (motivo !== falhaDeLeitura) console.error(`Leitura de pré-filas e pagamentos online interrompida: ${motivo}`);
       falhaDeLeitura = motivo;
-      leitura = erro instanceof ErroEntradas && erro.definitivo ? "RECUSADO" : "OFFLINE";
+      if (erro instanceof ErroHubTrocado) { await lembrarTroca(db, erro.troca); trocado = true; }
+      leitura = trocado ? "SUBSTITUIDO" : erro instanceof ErroEntradas && erro.definitivo ? "RECUSADO" : "OFFLINE";
     }
   }
 
   /** Vale a pior das duas direções. Um ciclo que não falou com a nuvem não prova nada e não avisa. */
   async function avisar(): Promise<void> {
     if (encerramento.signal.aborted) return;
-    const resultados = [envio, leitura], modo = (["RECUSADO", "OFFLINE", "ONLINE"] as const).find((pior) => resultados.includes(pior));
+    const resultados = [envio, leitura], modo = (["SUBSTITUIDO", "RECUSADO", "OFFLINE", "ONLINE"] as const).find((pior) => resultados.includes(pior));
     if (modo) await aoConcluirCiclo?.({ modo, em: new Date().toISOString() });
   }
 

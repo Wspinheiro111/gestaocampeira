@@ -103,10 +103,13 @@ export async function gravarCadastro(tx: Transacao, { competidor, situacao }: Ca
   }
 }
 
-/** Próximo número da sequência do rodeio: ON- nasce na nuvem, SEC- nasce no Hub. */
-export function proximoCodigo(prefixo: "ON" | "SEC", codigos: readonly string[]): string {
+export function maiorCodigo(prefixo: "ON" | "SEC", codigos: readonly string[]): number {
   const padrao = new RegExp(`^${prefixo}-(\\d+)$`);
-  const maior = codigos.reduce((atual, codigo) => Math.max(atual, Number(padrao.exec(codigo)?.[1] ?? 0)), 0);
+  return codigos.reduce((atual, codigo) => Math.max(atual, Number(padrao.exec(codigo)?.[1] ?? 0)), 0);
+}
+/** Próximo número da sequência do rodeio: ON- nasce na nuvem, SEC- nasce no Hub. `piso` é o último número que não pode mais ser usado, mesmo sem inscrição com ele. */
+export function proximoCodigo(prefixo: "ON" | "SEC", codigos: readonly string[], piso = 0): string {
+  const maior = Math.max(piso, maiorCodigo(prefixo, codigos));
   if (!Number.isSafeInteger(maior + 1)) throw new Error("Sequência de inscrições esgotada.");
   return `${prefixo}-${String(maior + 1).padStart(4, "0")}`;
 }

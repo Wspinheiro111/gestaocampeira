@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomInt } from "node:crypto";
-import { estadoJuradoSchema, fechamentoFinanceiroSchema, pendenciaOnlineSchema, previaHomologacaoSchema, TERMO_INSCRICAO, TERMO_RESPONSAVEL } from "@gestao-campeira/contracts";
+import { computadorParqueSchema, estadoJuradoSchema, fechamentoFinanceiroSchema, pendenciaOnlineSchema, previaHomologacaoSchema, TERMO_INSCRICAO, TERMO_RESPONSAVEL } from "@gestao-campeira/contracts";
 import type { FechamentoFinanceiro, ModalidadeCadastro } from "@gestao-campeira/contracts";
 import { audit_logs, competidores, inscricoes, julgamentos, openDatabase, rodeios, sessoes_caixa, transacoes_financeiras } from "@gestao-campeira/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -10,11 +10,12 @@ import { C1, RODEIO, SLUG, subirHub, VP } from "./apoio-hub.js";
 import type { Nuvem } from "./apoio-hub.js";
 import { CORTES, ligarInternet } from "./internet-de-teste.js";
 import type { Corte, Queda } from "./internet-de-teste.js";
-import { compararBancos, conferirIntegridade, lerTabela } from "./paridade.js";
+import { compararBancos, compararComputadores, conferirIntegridade, lerTabela } from "./paridade.js";
 
 /*
  * Cenário 1 da SPEC (seção 10): 300 inscrições, 1.200 julgamentos em duas canchas ao mesmo tempo e 10 quedas de internet no meio do envio.
  * No fim, o banco do Hub e o da nuvem têm de contar a mesma história, linha por linha, e as duas têm de bater com a conta feita aqui, à parte.
+ * Depois disso o computador do parque se perde, e outro refaz o banco inteiro a partir do que a nuvem guardou.
  * Tudo o que é sorteado depende só da semente, que aparece no nome do teste. Para repetir uma falha: CAOS_SEMENTE=<número> pnpm test:chaos.
  */
 const SEMENTE = z.coerce.number().int().positive().parse(process.env.CAOS_SEMENTE ?? randomInt(1, 2 ** 31));
@@ -23,6 +24,19 @@ const sorte = (...chave: readonly (string | number)[]) => createHash("sha256").u
 const sortearInteiro = (de: number, ate: number, ...chave: readonly (string | number)[]) => de + Math.floor(sorte(...chave) * (ate - de + 1));
 const embaralhar = <T>(itens: readonly T[], nome: string) => itens.map((item, indice) => ({ item, peso: sorte(nome, indice) })).sort((a, b) => a.peso - b.peso).map(({ item }) => item);
 const pausa = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+/** Espera até outro programa estar no meio de uma gravação neste banco. */
+async function gravandoAgora(url: string): Promise<void> {
+  const { client } = await openDatabase({ url });
+  try {
+    await client.execute("PRAGMA busy_timeout = 0");
+    await vi.waitFor(async () => {
+      const livre = await client.execute("BEGIN IMMEDIATE").then(() => true, () => false);
+      if (livre) await client.execute("ROLLBACK");
+      expect(livre).toBe(false);
+    }, { timeout: 60_000, interval: 10 });
+  } finally { client.close(); }
+}
 
 const QUEDAS = 10, ULTIMO_LIMIAR = 1400, RASCUNHO = "018f7f11-0000-7000-8000-000000000003";
 function sortearQuedas(): Queda[] {
@@ -425,6 +439,32 @@ it(`cenário 1: 300 inscrições, ${ARMADAS} armadas em duas canchas e ${QUEDAS}
     expect(fechamento.balcao).toEqual({ quantidade: noBalcao.length, metodos_centavos: esperado.balcao, total_centavos: somar(noBalcao.map(({ valor }) => valor)) });
     expect(fechamento.online.liquido_centavos).toBe(esperado.online.da_entidade);
     expect(fechamento.turnos.map(({ esperado_centavos, diferenca_centavos }) => ({ esperado_centavos, diferenca_centavos }))).toEqual(esperado.turnos.map((esperado_centavos) => ({ esperado_centavos, diferenca_centavos: 0 })));
-    process.stdout.write(`${JSON.stringify({ semente: SEMENTE, ...feito, eventos: eventos.length, lotes, recusadas, quedas: ocorridas, linhas, forcas: esperado.forcas })}\n`);
+
+    // ---- O computador do parque se perde com tudo dentro, e outro refaz o banco ----
+    await hub.derrubar("SIGKILL");
+    const novo = await hub.montarComputador("novo.db"), autorizacao = { authorization: `Bearer ${tokenNuvem}` };
+    const { atual, impedimento } = computadorParqueSchema.parse((await cloud.inject({ method: "GET", url: `/api/v1/rodeios/${RODEIO}/hub`, headers: autorizacao })).json());
+    expect({ atual, impedimento }).toMatchObject({ atual: { device_id: hub.device, ultima_seq: eventos.length }, impedimento: null });
+    const troca = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/trocar-hub`, headers: autorizacao, payload: { client_mutation_id: v7(), device_novo: novo.device, ultima_seq: eventos.length, motivo: "O notebook do parque caiu na água" } });
+    expect(troca.statusCode, troca.body).toBe(200);
+    await novo.ligar();
+    // A energia cai no meio da reconstrução. Ou o banco inteiro fica pronto, ou continua vazio e dá para tentar de novo.
+    const interrompida = novo.instalar("recuperar").catch(() => null);
+    await gravandoAgora(novo.url);
+    await novo.derrubar("SIGKILL");
+    expect(await interrompida).toBeNull();
+    expect(await novo.noBanco(async (db) => [await db.$count(rodeios), await db.$count(julgamentos), await db.$count(audit_logs)])).toEqual([0, 0, 0]);
+    await novo.ligar();
+    const comecou = Date.now(), refeito = await novo.instalar("recuperar"), segundos = Math.round((Date.now() - comecou) / 100) / 10;
+    expect([refeito.status, refeito.dados]).toEqual([200, { rodeio_id: RODEIO, tenant_id: expect.any(String), eventos: eventos.length, ultima_seq: eventos.length }]);
+    const bancoNovo = await openDatabase({ url: novo.url });
+    hub.aoEncerrar(async () => { bancoNovo.client.close(); });
+    // Linha por linha, é o banco que se perdeu. A única novidade é a própria troca, com a assinatura de quem mandou trocar.
+    const [assinatura] = await bancoNovo.db.select({ id: audit_logs.id }).from(audit_logs).where(eq(audit_logs.acao, "TROCAR_HUB"));
+    const contraAntigo = await compararComputadores(bancoNovo.client, bancoHub.client);
+    expect(contraAntigo.diferencas).toEqual([`audit_logs ${assinatura?.id} só no novo`, `hub_substituicoes ${novo.device} só no novo`]);
+    expect(contraAntigo.linhas).toMatchObject({ inscricoes: linhas.inscricoes, julgamentos: linhas.julgamentos, local_event_store: eventos.length });
+    expect(await conferirIntegridade(bancoNovo.client)).toEqual({ integridade: ["ok"], chavesQuebradas: 0 });
+    process.stdout.write(`${JSON.stringify({ semente: SEMENTE, ...feito, eventos: eventos.length, lotes, recusadas, quedas: ocorridas, linhas, forcas: esperado.forcas, reconstrucao: { segundos, linhas: contraAntigo.linhas } })}\n`);
   } finally { await hub.encerrar(); }
 }, 600_000);

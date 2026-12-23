@@ -12,11 +12,13 @@ const TABELAS: Readonly<Record<string, "COMPARADA" | "SO_HUB" | "SO_NUVEM" | "PR
   rodeios: "COMPARADA", preflight_checklists: "COMPARADA", canchas: "COMPARADA", modalidades: "COMPARADA", categorias: "COMPARADA",
   pre_inscricoes_fila: "COMPARADA", inscricoes: "COMPARADA", inscricao_membros: "COMPARADA", voltas_baterias: "COMPARADA", ordem_chamada: "COMPARADA",
   julgamentos: "COMPARADA", premiacoes_homologadas: "COMPARADA", sessoes_caixa: "COMPARADA", transacoes_financeiras: "COMPARADA",
-  patrocinadores_midia: "COMPARADA", audit_logs: "COMPARADA", homologacao_pin: "COMPARADA",
+  patrocinadores_midia: "COMPARADA", audit_logs: "COMPARADA", homologacao_pin: "COMPARADA", hub_substituicoes: "COMPARADA",
   // Fila de envio, papel que saiu na impressora do parque e até onde o Hub já leu a nuvem.
   local_event_store: "SO_HUB", impressoes: "SO_HUB", preflight_impressoes: "SO_HUB", entradas_hub_cursores: "SO_HUB",
   // Recebimento dos eventos, dono do rodeio, conversa com o provedor de pagamento, pessoas unidas por CPF e o que espera o Hub ler.
   hub_sync_receipts: "SO_NUVEM", hub_authorities: "SO_NUVEM", cobrancas_online: "SO_NUVEM", webhooks_gateway: "SO_NUVEM", competidores_vinculos_hub: "SO_NUVEM", entradas_hub: "SO_NUVEM",
+  // Material para refazer o banco de um Hub perdido: fica só na nuvem, e sai quando o rodeio termina.
+  hub_cargas: "SO_NUVEM", hub_eventos: "SO_NUVEM",
   // Cada lado guarda o recibo do pedido que atendeu; e o controle de migração é de cada banco.
   mutation_receipts: "PROPRIA", __drizzle_migrations: "PROPRIA",
 };
@@ -27,7 +29,22 @@ export async function lerTabela(cliente: Cliente, tabela: string): Promise<Linha
 }
 const listarTabelas = async (cliente: Cliente) => (await cliente.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).rows.map(({ name }) => String(name));
 
-export type Diferenca = { tabela: string; id: string; situacao: "SO_NO_HUB" | "SO_NA_NUVEM" } | { tabela: string; id: string; situacao: "DIFERENTE"; coluna: string; hub: unknown; nuvem: unknown };
+type Diferenca = { tabela: string; id: string; situacao: "SO_NO_HUB" | "SO_NA_NUVEM" } | { tabela: string; id: string; situacao: "DIFERENTE"; coluna: string; hub: unknown; nuvem: unknown };
+
+/** Linha a linha e coluna a coluna. `iguais` conta as linhas sem nenhuma diferença. */
+function compararLinhas(tabela: string, doHub: readonly Linha[], daNuvem: readonly Linha[], locais: readonly string[]): { diferencas: Diferenca[]; iguais: number } {
+  const indexar = (itens: readonly Linha[]) => new Map(itens.map((item) => [String(item.id ?? item.device_novo ?? item.seq), item]));
+  const noHub = indexar(doHub), naNuvem = indexar(daNuvem), diferencas: Diferenca[] = [];
+  let iguais = 0;
+  for (const id of new Set([...noHub.keys(), ...naNuvem.keys()])) {
+    const hub = noHub.get(id), nuvem = naNuvem.get(id);
+    if (!hub || !nuvem) { diferencas.push({ tabela, id, situacao: hub ? "SO_NO_HUB" : "SO_NA_NUVEM" }); continue; }
+    const divergentes = [...new Set([...Object.keys(hub), ...Object.keys(nuvem)])].filter((coluna) => !locais.includes(coluna) && hub[coluna] !== nuvem[coluna]);
+    for (const coluna of divergentes) diferencas.push({ tabela, id, situacao: "DIFERENTE", coluna, hub: hub[coluna], nuvem: nuvem[coluna] });
+    if (!divergentes.length) iguais++;
+  }
+  return { diferencas, iguais };
+}
 
 /**
  * Compara os dois bancos linha a linha e coluna a coluna, em todas as tabelas. `colunasLocais` são as que cada lado preenche do seu jeito.
@@ -42,20 +59,26 @@ export async function compararBancos(hub: Cliente, nuvem: Cliente, colunasLocais
 
   const diferencas: Diferenca[] = [], linhas: Record<string, number> = {};
   for (const tabela of tabelas.filter((nome) => TABELAS[nome] === "COMPARADA")) {
-    const locais = colunasLocais[tabela] ?? [];
-    const indexar = (itens: Linha[]) => new Map(itens.map((item) => [String(item.id), item]));
-    const noHub = indexar((await lerTabela(hub, tabela)).map((linha) => Object.fromEntries(Object.entries(linha).map(([coluna, valor]) => [coluna, traduzir(valor)])))), naNuvem = indexar(await lerTabela(nuvem, tabela));
-    let iguais = 0;
-    for (const id of new Set([...noHub.keys(), ...naNuvem.keys()])) {
-      const doHub = noHub.get(id), daNuvem = naNuvem.get(id);
-      if (!doHub || !daNuvem) { diferencas.push({ tabela, id, situacao: doHub ? "SO_NO_HUB" : "SO_NA_NUVEM" }); continue; }
-      const divergentes = [...new Set([...Object.keys(doHub), ...Object.keys(daNuvem)])].filter((coluna) => !locais.includes(coluna) && doHub[coluna] !== daNuvem[coluna]);
-      for (const coluna of divergentes) diferencas.push({ tabela, id, situacao: "DIFERENTE", coluna, hub: doHub[coluna], nuvem: daNuvem[coluna] });
-      if (!divergentes.length) iguais++;
-    }
+    const noHub = (await lerTabela(hub, tabela)).map((linha) => Object.fromEntries(Object.entries(linha).map(([coluna, valor]) => [coluna, traduzir(valor)])));
+    const { iguais, diferencas: daTabela } = compararLinhas(tabela, noHub, await lerTabela(nuvem, tabela), colunasLocais[tabela] ?? []);
+    diferencas.push(...daTabela);
     linhas[tabela] = iguais;
   }
   return { diferencas, linhas, canonicos };
+}
+
+/** O que cada computador do parque preenche por conta própria: papel que saiu na impressora dele, até onde leu a nuvem e em quantas tentativas enviou. */
+const DE_CADA_COMPUTADOR = ["impressoes", "preflight_impressoes", "entradas_hub_cursores"], DO_ENVIO = ["attempts", "sent_at", "last_error"];
+
+/** Compara o banco refeito em um computador novo com o do computador que saiu, fila de eventos incluída. */
+export async function compararComputadores(novo: Cliente, antigo: Cliente) {
+  const diferencas: string[] = [], linhas: Record<string, number> = {};
+  for (const tabela of (await listarTabelas(novo)).filter((nome) => (TABELAS[nome] === "COMPARADA" || TABELAS[nome] === "SO_HUB") && !DE_CADA_COMPUTADOR.includes(nome))) {
+    const { iguais, diferencas: daTabela } = compararLinhas(tabela, await lerTabela(novo, tabela), await lerTabela(antigo, tabela), tabela === "local_event_store" ? DO_ENVIO : []);
+    diferencas.push(...daTabela.map((item) => `${item.tabela} ${item.id} ${item.situacao === "DIFERENTE" ? `${item.coluna}: novo ${String(item.hub)}, antigo ${String(item.nuvem)}` : item.situacao === "SO_NO_HUB" ? "só no novo" : "só no antigo"}`));
+    linhas[tabela] = iguais;
+  }
+  return { diferencas, linhas };
 }
 
 /** O próprio SQLite confere as páginas do arquivo e as chaves entre tabelas. */

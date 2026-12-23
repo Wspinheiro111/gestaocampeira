@@ -89,6 +89,9 @@ export async function ligarInternet(origemNuvem: string, previstas: readonly Que
   if (!endereco || typeof endereco === "string") throw new Error("Porta de teste indisponível.");
   return {
     origem: `http://127.0.0.1:${endereco.port}`,
+    /** Fica fora até alguém religar. */
+    cortar: () => { voltaEm = Number.POSITIVE_INFINITY; },
+    religar: () => { voltaEm = 0; },
     relatorio: () => ({ ocorridas, faltam, recusadas, lotes, falhas }),
     async encerrar(): Promise<void> { servidor.closeAllConnections(); servidor.close(); await once(servidor, "close"); },
   };

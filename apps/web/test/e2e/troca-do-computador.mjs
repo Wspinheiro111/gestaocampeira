@@ -48,8 +48,8 @@ try {
 
   // O computador novo entra vazio, no mesmo endereço, e refaz o rodeio com o comando que a tela mostrou.
   await ambiente.ligarOutroHub(identificacao); assert.equal(consultar("hub", "select count(*) as total from rodeios")[0].total, 0);
-  assert.match(await ambiente.recuperarHub(), new RegExp(`Rodeio refeito neste computador: ${recebidos} registros, até o nº ${recebidos}\\.`));
-  assert.deepEqual(armadas("hub"), armadas("nuvem")); await assert.rejects(ambiente.recuperarHub(), /já tem um rodeio gravado/);
+  assert.match(await ambiente.rodarNoHub("recuperar"), new RegExp(`Rodeio refeito neste computador: ${recebidos} registros, até o nº ${recebidos}\\.`));
+  assert.deepEqual(armadas("hub"), armadas("nuvem")); await assert.rejects(ambiente.rodarNoHub("recuperar"), /já tem um rodeio gravado/);
 
   // O tablet percebe que o Hub é outro, para e só segue depois que o jurado confere: a armada confirmada pelo antigo volta, e a que estava guardada também.
   const conferencia = tablet.getByRole("alert", { name: "Conferência do histórico" }); await conferencia.waitFor({ timeout: 45_000 }); assert.equal(armadas("hub").length, 1);

@@ -15,6 +15,7 @@
     "test": "vitest run --exclude test/chaos-parity.test.ts",
     "test:chaos": "vitest run test/chaos-parity.test.ts",
     "start": "tsx src/index.ts",
+    "carregar": "tsx src/carregar.ts",
     "recuperar": "tsx src/recuperar.ts"
   },
   "dependencies": {

@@ -21,7 +21,7 @@ A tela só oferece o que a função da pessoa pode fazer. O serviço confere de 
 | Equipe | Pessoas, funções, PIN e senha. | Patrão |
 | Links e cartaz | Cartaz A4 com QR Code e um endereço para cada aparelho do parque. | Patrão, diretor |
 | CTGs | Inclui a entidade que falta na lista. | Patrão, diretor |
-| Computador do parque | Mostra quem comanda o rodeio e até onde a nuvem recebeu. Passa o rodeio para outro computador quando o do parque se perde. Ver [Troca do computador](troca-do-computador.md). | Patrão, diretor |
+| Computador do parque | Dá o comando que carrega o rodeio no computador do parque, depois de iniciada a operação. Mostra quem comanda o rodeio e até onde a nuvem recebeu. Passa o rodeio para outro computador quando o do parque se perde. Ver [Troca do computador](troca-do-computador.md). | Patrão, diretor |
 | Fechamento | [Fechamento financeiro](fechamento-financeiro.md). O endereço da contabilidade é só do patrão. | Patrão, tesoureiro |
 | Auditoria | Quem mudou o quê, quando e por quê. | Patrão, diretor |
 

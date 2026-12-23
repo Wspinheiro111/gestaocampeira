@@ -106,7 +106,7 @@ function Painel({ sessao, aoTrocarSessao, aoSair }: { sessao: Sessao; aoTrocarSe
     if (area === "equipe") return <Equipe />;
     if (area === "links") return <Enderecos />;
     if (area === "entidades") return <Entidades />;
-    if (area === "computador") return <Computador />;
+    if (area === "computador") return <Computador situacao={atual.status} />;
     if (area === "fechamento") return <><Fechamento aoAvisar={setRecado} />{podeFazer(sessao.papel, "EQUIPE") && <EnderecoErp />}</>;
     if (area === "auditoria") return <Auditoria />;
     return <Preparacao aoMudar={atualizar} />;

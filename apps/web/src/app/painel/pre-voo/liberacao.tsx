@@ -27,7 +27,7 @@ export function Liberacao({ rodeio, situacao, token, aprovado, completo, comTest
     finally { emAndamento.current = false; setOcupado(false); }
   }
   const liberar = () => enviar("preflight", {}, (r) => r.rodeio_id === rodeio && r.aprovado === true, "Rodeio liberado para operação. Falta iniciar a operação quando a organização decidir.");
-  const iniciar = () => enviar("iniciar-operacao", {}, (r) => r.status === "EM_ANDAMENTO", "Operação iniciada. O rodeio está em andamento.");
+  const iniciar = () => enviar("iniciar-operacao", {}, (r) => r.status === "EM_ANDAMENTO", "Operação iniciada. Falta carregar o rodeio no computador do parque.");
   const reabrir = (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
     void enviar("preflight/reabrir", { motivo: motivo.trim() }, (r) => r.rodeio_id === rodeio && r.aprovado === false, "Pré-voo reaberto. Repita os seis testes com os equipamentos que serão usados.");
@@ -36,7 +36,7 @@ export function Liberacao({ rodeio, situacao, token, aprovado, completo, comTest
   const explicacao = !emPreparacao ? "O pré-voo deste rodeio está encerrado." : aprovado
     ? situacao === "INSCRICOES_ABERTAS" ? "Iniciar a operação coloca o rodeio em andamento. Depois disso o pré-voo não pode mais ser reaberto." : "Abra as inscrições do rodeio antes de iniciar a operação."
     : completo ? "Os seis itens estão registrados. A liberação é uma decisão do patrão ou do diretor campeiro." : "A liberação depende da conferência dos seis itens e da aprovação responsável.";
-  return <section className="rodape" aria-label="Liberação do rodeio"><div className="rodape-texto"><h2>{titulo}</h2><p>{explicacao}</p>
+  return <section className="rodape" aria-label="Liberação do rodeio"><div className="rodape-texto"><h2>{titulo}</h2><p>{explicacao}</p>{situacao === "EM_ANDAMENTO" && <p>Quem comanda agora é o computador do parque, depois que o rodeio for carregado nele. <a href={`/painel/cadastro?rodeio=${encodeURIComponent(rodeio)}&area=computador`}>Ver o comando e se ele já assumiu</a></p>}
     {emPreparacao && (aprovado ? situacao === "INSCRICOES_ABERTAS" : completo) && <label className="conferencia"><input type="checkbox" checked={conferiu} disabled={ocupado} onChange={(e) => setConferiu(e.target.checked)} />
       {aprovado ? "Confirmo o início da operação deste rodeio." : "Conferi os seis itens no local, com os equipamentos que serão usados."}</label>}
     {emPreparacao && comTestes && <details><summary>Trocou o Hub, a impressora ou o tablet?</summary><form onSubmit={reabrir} className="confirmar"><label>Motivo da reabertura<input value={motivo} onChange={(e) => setMotivo(e.target.value)} minLength={10} maxLength={1000} required /></label><button className="secundario" disabled={ocupado || motivo.trim().length < 10}>Reabrir pré-voo</button></form>

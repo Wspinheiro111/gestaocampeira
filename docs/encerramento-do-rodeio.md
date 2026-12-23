@@ -23,7 +23,7 @@ Se algo mudar entre a prévia e a confirmação, o Hub recusa e pede uma nova co
 
 ## Carregar outro rodeio no mesmo Hub
 
-`POST /api/v1/sync/bootstrap/:rodeioId` aceita um Hub que já fez outro rodeio, com estas condições:
+O mesmo comando do primeiro rodeio, `pnpm --filter @gestao-campeira/hub-lan carregar <rodeio>`, serve para um Hub que já fez outro (`POST /api/v1/sync/bootstrap/:rodeioId`), com estas condições:
 
 - **Tudo enviado.** Se a nuvem ainda não recebeu algum registro deste Hub, a carga é recusada. Um registro atrasado pode mudar cadastro ou criar crédito que o rodeio novo precisa levar.
 - **O banco certo.** O Hub informa até que número foi o seu diário (`ultima_seq`) e a nuvem compara com o que recebeu dessa identidade. Banco vazio ou trocado com o mesmo `HUB_DEVICE_ID` é recusado na hora. Um computador que foi trocado por outro também é. Antes, a nuvem aceitaria a carga e recusaria todos os eventos no meio do rodeio.

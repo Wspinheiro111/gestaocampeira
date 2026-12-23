@@ -109,6 +109,14 @@ A secretaria executa e confirma os testes, mas não libera. A decisão, com os i
 
 **Liberar** e **Iniciar operação** são passos separados. O primeiro aceita os testes; o segundo muda o rodeio para `EM_ANDAMENTO` e exige inscrições abertas. O início sem pré-voo aprovado continua possível apenas com PIN e motivo, registrados na auditoria, como prevê a SPEC.
 
+**Carregar no computador do parque** é o passo seguinte, e só ele põe o rodeio no Hub. Com o Hub ligado e com internet, no próprio computador:
+
+```bash
+pnpm --filter @gestao-campeira/hub-lan carregar <rodeio>
+```
+
+O comando usa as variáveis com que o Hub foi ligado (`HUB_SYNC_TOKEN` e `HUB_PORT`). O painel da nuvem mostra a linha pronta para copiar em **Computador do parque**, enquanto nenhum computador assumiu, e muda sozinho quando a nuvem registra quem assumiu. Se a internet cair no meio, rode de novo no mesmo computador. Se o rodeio já estiver no banco, o Hub recusa e nada muda.
+
 `POST /api/v1/rodeios/:id/preflight/reabrir`, também da direção e com motivo, serve para troca de Hub, impressora ou tablet. Zera os seis itens e a aprovação e guarda na auditoria tudo o que valia antes. Só funciona enquanto o rodeio está em preparação.
 
 ### Limites

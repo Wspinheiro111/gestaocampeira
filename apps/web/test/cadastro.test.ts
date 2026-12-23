@@ -3,7 +3,7 @@ import { modalidadeRodeioSchema, patrocinadorRodeioSchema, pinNovoSchema, rodeio
 import type { MembroEquipe, ModalidadeCadastro } from "@gestao-campeira/contracts";
 import { MODELOS_MODALIDADE } from "@gestao-campeira/engines";
 import { v7 } from "uuid";
-import { armadasDosIntegrantes, avisoDasForcas, comandoDeRecuperacao, errosDosCampos, esperaComputadorNovo, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
+import { armadasDosIntegrantes, avisoDasForcas, comandoDoHub, errosDosCampos, esperaComputadorNovo, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
 import { caberNoLimite } from "../src/lib/imagem";
 import type { Desenhar } from "../src/lib/imagem";
 
@@ -164,7 +164,7 @@ describe("computador do parque", () => {
   it("vale a última troca quando houve mais de uma", () => {
     const terceiro = v7();
     expect(esperaComputadorNovo({ atual: atual(terceiro, 55), trocas: [troca(novo, 40), troca(terceiro, 55)] })).toBe(true);
-    expect(comandoDeRecuperacao("r1")).toBe("pnpm --filter @gestao-campeira/hub-lan recuperar r1");
+    expect(comandoDoHub("recuperar", "r1")).toBe("pnpm --filter @gestao-campeira/hub-lan recuperar r1"); expect(comandoDoHub("carregar", "r1")).toBe("pnpm --filter @gestao-campeira/hub-lan carregar r1");
   });
 });
 

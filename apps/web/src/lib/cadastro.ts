@@ -297,4 +297,5 @@ export function esperaComputadorNovo({ atual, trocas }: Pick<ComputadorParque, "
   const ultima = trocas.at(-1);
   return atual !== null && ultima !== undefined && ultima.device_novo === atual.device_id && ultima.ultima_seq === atual.ultima_seq;
 }
-export const comandoDeRecuperacao = (rodeio: string) => `pnpm --filter @gestao-campeira/hub-lan recuperar ${rodeio}`;
+/** O que a pessoa roda no computador do parque: `carregar` no início do rodeio, `recuperar` depois de uma troca. */
+export const comandoDoHub = (acao: "carregar" | "recuperar", rodeio: string) => `pnpm --filter @gestao-campeira/hub-lan ${acao} ${rodeio}`;

@@ -53,7 +53,7 @@ try {
   const origemWeb = `https://localhost:${portaPublica}`, origemApi = `https://localhost:${portaApi}`;
   const comBanco = (tarefa, url) => exec("pnpm", ["--filter", "@gestao-campeira/db", tarefa], { cwd: raiz, env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url }, timeout: 120_000 });
   await comBanco("db:migrate", urlNuvem); await comBanco("db:seed", urlNuvem); await comBanco("db:migrate", urlHub);
-  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
+  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
   const db = new DatabaseSync(arquivo);
   try {
     db.prepare("update rodeios set status = 'INSCRICOES_ABERTAS' where id = ?").run(rodeio);
@@ -157,7 +157,7 @@ try {
 
   assert.equal(await botao("Iniciar operação").isDisabled(), true);
   await liberacao.getByRole("checkbox").check(); await botao("Iniciar operação").click();
-  await liberacao.getByRole("heading", { name: "Rodeio em andamento" }).waitFor(); await capturar("7-em-andamento");
+  await liberacao.getByRole("heading", { name: "Rodeio em andamento" }).waitFor(); assert.equal(await liberacao.getByRole("link", { name: "Ver o comando e se ele já assumiu" }).getAttribute("href"), `/painel/cadastro?rodeio=${rodeio}&area=computador`); await capturar("7-em-andamento");
   assert.equal(await botao("Reabrir pré-voo").count(), 0);
   assert.equal(consultar("select status from rodeios where id = ?", rodeio)[0].status, "EM_ANDAMENTO");
   const acoes = consultar("select acao, count(*) as total from audit_logs where rodeio_id = ? group by acao", rodeio);

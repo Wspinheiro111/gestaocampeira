@@ -38,6 +38,8 @@ O banco local padrão é `data/cloud.db`. As variáveis estão descritas em `.en
 | Hub | `pnpm --filter @gestao-campeira/hub-lan start` |
 | Telas | `pnpm --filter @gestao-campeira/web dev` |
 
+Depois de iniciar a operação no painel, o rodeio vai para o Hub ligado com `pnpm --filter @gestao-campeira/hub-lan carregar <rodeio>`.
+
 As telas leem `NEXT_PUBLIC_CLOUD_API_URL` e `NEXT_PUBLIC_HUB_API_URL` no momento da compilação.
 
 | Verificação | Comando |

@@ -36,7 +36,7 @@ try {
     segredos = db.prepare("select cpf, telefone_whatsapp as telefone, data_nascimento as nascimento from competidores").all().flatMap(item => [item.cpf, item.telefone, item.nascimento]).filter(Boolean);
     assert.ok(segredos.length > 0 && protegido.length > 0);
   } finally { db.close(); }
-  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
+  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
   await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemHub }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   const subirHub = () => iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { HUB_DATABASE_URL: databaseUrl, HUB_PORT: String(portaHub), WEB_ORIGIN: origemWeb, JWT_SECRET: "chave-exclusiva-do-teste-e2e-sem-dados-reais" });
   hub = subirHub();

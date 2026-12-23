@@ -55,7 +55,7 @@ try {
     codigos.cpfAntonio = pessoa("Antônio Fagundes").cpf;
     db.prepare("update rodeios set status = 'EM_ANDAMENTO' where id = ?").run(rodeio);
   } finally { db.close(); }
-  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
+  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
   const contar = (sql, ...valores) => consultar(`select count(*) as total from ${sql}`, ...valores)[0].total;
   await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemHub }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   impressora.listen(0, "127.0.0.1"); await once(impressora, "listening");

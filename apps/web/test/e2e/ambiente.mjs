@@ -30,7 +30,8 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     const comBanco = (tarefa, qual) => exec("pnpm", ["--filter", "@gestao-campeira/db", tarefa], { cwd: raiz, env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url(qual) }, timeout: 120_000 });
     await comBanco("db:migrate", "nuvem"); await comBanco("db:seed", "nuvem"); await comBanco("db:migrate", "hub");
     const alterar = (qual, mudar) => { const db = new DatabaseSync(arquivos[qual]); try { return mudar(db); } finally { db.close(); } };
-    const consultar = (qual, sql, ...valores) => { const leitura = new DatabaseSync(arquivos[qual], { readOnly: true }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
+    // Quem acabou de ser desligado ainda pode estar fechando o banco: a leitura espera a vez.
+    const consultar = (qual, sql, ...valores) => { const leitura = new DatabaseSync(arquivos[qual], { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
     if (preparar) alterar("nuvem", preparar);
     await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemHub, NEXT_PUBLIC_CLOUD_API_URL: origemNuvem }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
     const comum = { WEB_ORIGIN: origemWeb, JWT_SECRET: segredo };
@@ -46,8 +47,8 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     };
     /** Outro computador no lugar do que se perdeu: identificação própria e banco vazio, na mesma rede. Daqui em diante, "hub" é o banco dele. */
     const ligarOutroHub = async identificacao => { arquivos.hub = join(pasta, `hub-${identificacao}.db`); device = identificacao; await comBanco("db:migrate", "hub"); await subirHub(); };
-    /** O mesmo comando que o painel manda rodar no computador novo. */
-    const recuperarHub = async () => (await exec("pnpm", ["--filter", "@gestao-campeira/hub-lan", "recuperar", RODEIO], { cwd: raiz, env: { ...process.env, HUB_PORT: String(portaHub), HUB_SYNC_TOKEN: credencial }, timeout: 60_000 })).stdout;
+    /** Os mesmos comandos que o painel manda rodar no computador do parque: `carregar` no início, `recuperar` depois de uma troca. */
+    const rodarNoHub = async acao => (await exec("pnpm", ["--filter", "@gestao-campeira/hub-lan", acao, RODEIO], { cwd: raiz, env: { ...process.env, HUB_PORT: String(portaHub), HUB_SYNC_TOKEN: credencial }, timeout: 60_000 })).stdout;
     const derrubar = async qual => { const servico = servicos[qual]; delete servicos[qual]; await encerrar(servico); };
     servicos.web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
     await Promise.all([subirNuvem(), aguardar(`${origemWeb}/`, servicos.web.processo)]);
@@ -60,12 +61,13 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     }
     const naNuvem = (caminho, opcoes) => chamar(origemNuvem, caminho, opcoes), noHub = (caminho, opcoes) => chamar(origemHub, caminho, opcoes);
     const entrarNoHub = async pin => (await noHub("/auth/login-pin", { dados: { rodeio_id: RODEIO, pin } })).token;
-    /** Passa a autoridade de escrita para o Hub, como no início real do rodeio. O serviço aceita poucas entradas por minuto: quem já tem acesso pode passar o seu. */
-    async function iniciarRodeio(acesso) {
+    /** A direção inicia a operação na nuvem. Daqui até o computador do parque carregar o rodeio, ninguém escreve. O serviço aceita poucas entradas por minuto: quem já tem acesso pode passar o seu. */
+    async function iniciarOperacao(acesso) {
       const token = acesso ?? (await naNuvem("/auth/login", { dados: { email: "patrao@sentinela.com.br", senha: "campeira123" } })).token;
       await naNuvem(`/rodeios/${RODEIO}/iniciar-operacao`, { token, dados: { client_mutation_id: v7() } });
-      await subirHub(); await noHub(`/sync/bootstrap/${RODEIO}`, { token: credencial, dados: { client_mutation_id: v7() } });
     }
+    /** O início inteiro: operação iniciada, Hub ligado e rodeio carregado nele. */
+    async function iniciarRodeio(acesso) { await iniciarOperacao(acesso); await subirHub(); await rodarNoHub("carregar"); }
     /** Aviso assinado do provedor de demonstração: é por ele, e não pela tela, que um pagamento entra. */
     async function avisarPagamento(inscricaoId, sentido = "PAGO") {
       const [transacao] = consultar("nuvem", "select id, valor_bruto_centavos as valor from transacoes_financeiras where inscricao_id = ? and tipo = 'INSCRICAO'", inscricaoId);
@@ -88,6 +90,6 @@ export async function montarAmbiente(nome, { preparar } = {}) {
       for (const [qual, servico] of Object.entries(servicos)) console.error(`--- ${qual} ---\n${servico.saida()}`);
       if (capturas) { await mkdir(capturas, { recursive: true }); for (const [i, contexto] of browser.contexts().entries()) for (const [j, pagina] of contexto.pages().entries()) await pagina.screenshot({ path: join(capturas, `falha-${i}-${j}.png`), fullPage: true }).catch(() => undefined); }
     };
-    return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, ligarOutroHub, recuperarHub, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };
+    return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarOperacao, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, ligarOutroHub, rodarNoHub, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };
   } catch (erro) { await fechar(); throw erro; }
 }

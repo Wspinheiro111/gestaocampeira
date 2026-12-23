@@ -39,11 +39,15 @@ export async function montarAmbiente(nome, { preparar } = {}) {
         PAYMENT_PROVIDER: "SANDBOX", SANDBOX_WEBHOOK_SECRET: segredoPagamento, GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299" });
       await aguardar(`${origemNuvem}/`, servicos.nuvem.processo);
     };
-    const device = v7();
+    let device = v7();
     const subirHub = async () => {
       servicos.hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { ...comum, HUB_DATABASE_URL: url("hub"), HUB_PORT: String(portaHub), CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, SYNC_PUSH_INTERVAL_MS: "600", PUBLIC_PORTAL_URL: origemWeb, PRINTER_MODE: "PREVIEW_ONLY" });
       await aguardar(`${origemHub}/`, servicos.hub.processo);
     };
+    /** Outro computador no lugar do que se perdeu: identificação própria e banco vazio, na mesma rede. Daqui em diante, "hub" é o banco dele. */
+    const ligarOutroHub = async identificacao => { arquivos.hub = join(pasta, `hub-${identificacao}.db`); device = identificacao; await comBanco("db:migrate", "hub"); await subirHub(); };
+    /** O mesmo comando que o painel manda rodar no computador novo. */
+    const recuperarHub = async () => (await exec("pnpm", ["--filter", "@gestao-campeira/hub-lan", "recuperar", RODEIO], { cwd: raiz, env: { ...process.env, HUB_PORT: String(portaHub), HUB_SYNC_TOKEN: credencial }, timeout: 60_000 })).stdout;
     const derrubar = async qual => { const servico = servicos[qual]; delete servicos[qual]; await encerrar(servico); };
     servicos.web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
     await Promise.all([subirNuvem(), aguardar(`${origemWeb}/`, servicos.web.processo)]);
@@ -84,6 +88,6 @@ export async function montarAmbiente(nome, { preparar } = {}) {
       for (const [qual, servico] of Object.entries(servicos)) console.error(`--- ${qual} ---\n${servico.saida()}`);
       if (capturas) { await mkdir(capturas, { recursive: true }); for (const [i, contexto] of browser.contexts().entries()) for (const [j, pagina] of contexto.pages().entries()) await pagina.screenshot({ path: join(capturas, `falha-${i}-${j}.png`), fullPage: true }).catch(() => undefined); }
     };
-    return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };
+    return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, ligarOutroHub, recuperarHub, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };
   } catch (erro) { await fechar(); throw erro; }
 }

@@ -17,6 +17,7 @@ import { usarConsulta } from "../../usar-consulta";
 import { Auditoria } from "../auditoria";
 import { Fechamento } from "../fechamento";
 import { Canchas } from "./canchas";
+import { Computador } from "./computador";
 import { CadastroProvider } from "./contexto";
 import type { Destino, Lugar } from "./contexto";
 import { Enderecos } from "./enderecos";
@@ -30,9 +31,9 @@ import { DadosRodeio, NovoRodeio } from "./rodeio";
 
 const ACESSO: AcessoNuvem = { papeis: ["PATRAO", "DIRETOR_CAMPEIRO", "TESOUREIRO"], recusa: "Este acesso não prepara o rodeio. Entram patrão, diretor campeiro e tesoureiro." };
 const AREAS: readonly (readonly [AreaCadastro, string, Acao])[] = [["preparacao", "Preparação", "CADASTRO"], ["dados", "Dados", "CADASTRO"], ["canchas", "Canchas", "CADASTRO"], ["provas", "Provas", "CADASTRO"], ["patrocinadores", "Patrocinadores", "CADASTRO"], ["equipe", "Equipe", "CADASTRO"],
-  ["links", "Links e cartaz", "CADASTRO"], ["entidades", "CTGs", "CADASTRO"], ["fechamento", "Fechamento", "FECHAMENTO"], ["auditoria", "Auditoria", "AUDITORIA"]];
+  ["links", "Links e cartaz", "CADASTRO"], ["entidades", "CTGs", "CADASTRO"], ["computador", "Computador do parque", "CADASTRO"], ["fechamento", "Fechamento", "FECHAMENTO"], ["auditoria", "Auditoria", "AUDITORIA"]];
 /** Continuam úteis com o rodeio correndo. A equipe vale para os próximos rodeios e tem aviso próprio. */
-const SEM_TRAVA: readonly AreaCadastro[] = ["equipe", "fechamento", "auditoria"];
+const SEM_TRAVA: readonly AreaCadastro[] = ["equipe", "computador", "fechamento", "auditoria"];
 const areasDe = (papel: Papel) => AREAS.filter(([, , acao]) => podeFazer(papel, acao));
 /** Rodeio novo ainda não tem identificador. */
 const NOVO = "novo";
@@ -105,6 +106,7 @@ function Painel({ sessao, aoTrocarSessao, aoSair }: { sessao: Sessao; aoTrocarSe
     if (area === "equipe") return <Equipe />;
     if (area === "links") return <Enderecos />;
     if (area === "entidades") return <Entidades />;
+    if (area === "computador") return <Computador />;
     if (area === "fechamento") return <><Fechamento aoAvisar={setRecado} />{podeFazer(sessao.papel, "EQUIPE") && <EnderecoErp />}</>;
     if (area === "auditoria") return <Auditoria />;
     return <Preparacao aoMudar={atualizar} />;

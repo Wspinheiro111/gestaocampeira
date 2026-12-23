@@ -130,6 +130,8 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:simultanea
       - name: Validar revisão, forças, racha, botão de pânico e fechamento com piso
         run: pnpm --filter @gestao-campeira/web test:e2e:comissao
+      - name: Validar troca do computador do parque no meio do rodeio
+        run: pnpm --filter @gestao-campeira/web test:e2e:troca
   caos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

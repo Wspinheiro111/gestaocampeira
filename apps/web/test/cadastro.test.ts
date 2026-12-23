@@ -3,7 +3,7 @@ import { modalidadeRodeioSchema, patrocinadorRodeioSchema, pinNovoSchema, rodeio
 import type { MembroEquipe, ModalidadeCadastro } from "@gestao-campeira/contracts";
 import { MODELOS_MODALIDADE } from "@gestao-campeira/engines";
 import { v7 } from "uuid";
-import { armadasDosIntegrantes, avisoDasForcas, errosDosCampos, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
+import { armadasDosIntegrantes, avisoDasForcas, comandoDeRecuperacao, errosDosCampos, esperaComputadorNovo, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
 import { caberNoLimite } from "../src/lib/imagem";
 import type { Desenhar } from "../src/lib/imagem";
 
@@ -148,6 +148,23 @@ describe("equipe e preparação", () => {
     const grupos = linksDoDia("https://rodeio.exemplo", "r1", [{ id: "c1", nome: "Principal", ativa: 1 }, { id: "c2", nome: "Antiga", ativa: 0 }]);
     expect(grupos.map(({ grupo }) => grupo)).toEqual(["Todo o rodeio", "Principal"]);
     expect(grupos[1]?.links.map(({ url }) => url)).toEqual(["https://rodeio.exemplo/jurado/c1/operacao?rodeio=r1", "https://rodeio.exemplo/narrador/c1?rodeio=r1", "https://rodeio.exemplo/telao/r1/c1", "https://rodeio.exemplo/overlay/r1/c1?chroma=green", "https://rodeio.exemplo/overlay/r1/c1?chroma=green&ensaio=1"]);
+  });
+});
+
+describe("computador do parque", () => {
+  const antigo = v7(), novo = v7(), em = "2026-12-23T10:00:00.000Z";
+  const atual = (device_id: string, ultima_seq: number) => ({ device_id, assumiu_em: em, ultima_seq, ultimo_registro_em: em });
+  const troca = (device_novo: string, ultima_seq: number) => ({ device_anterior: antigo, device_novo, ultima_seq, criado_em: em, motivo: "Notebook caiu na água", por: "Patrão" });
+  it("ensina a preparar o novo só enquanto ele não manda o primeiro registro", () => {
+    expect(esperaComputadorNovo({ atual: null, trocas: [] })).toBe(false);
+    expect(esperaComputadorNovo({ atual: atual(antigo, 40), trocas: [] })).toBe(false);
+    expect(esperaComputadorNovo({ atual: atual(novo, 40), trocas: [troca(novo, 40)] })).toBe(true);
+    expect(esperaComputadorNovo({ atual: atual(novo, 41), trocas: [troca(novo, 40)] })).toBe(false);
+  });
+  it("vale a última troca quando houve mais de uma", () => {
+    const terceiro = v7();
+    expect(esperaComputadorNovo({ atual: atual(terceiro, 55), trocas: [troca(novo, 40), troca(terceiro, 55)] })).toBe(true);
+    expect(comandoDeRecuperacao("r1")).toBe("pnpm --filter @gestao-campeira/hub-lan recuperar r1");
   });
 });
 

@@ -1,5 +1,5 @@
 import { armadasDaEquipePorVolta, criarPatrocinadorSchema, dateCivilSchema, membroEquipeCadastroSchema, modalidadeCadastroSchema, pinNovoSchema, rodeioCadastroSchema } from "@gestao-campeira/contracts";
-import type { EquipeRodeio, MembroEquipe, ModalidadeCadastro, ModalidadeRodeio, PatrocinadorRodeio, RodeioCadastro, RodeioConfigurado, TiroDeLacoConfig } from "@gestao-campeira/contracts";
+import type { ComputadorParque, EquipeRodeio, MembroEquipe, ModalidadeCadastro, ModalidadeRodeio, PatrocinadorRodeio, RodeioCadastro, RodeioConfigurado, TiroDeLacoConfig } from "@gestao-campeira/contracts";
 import { z } from "zod";
 import { centavosDe, dataBrasileira, faixaDaCategoria, reais } from "./balcao-secretaria";
 import type { CampoRecusado } from "./balcao-secretaria";
@@ -43,7 +43,7 @@ const dinheiro = (texto: string) => centavosDe(texto) ?? Number.NaN;
 const textoDecimal = (valor: number) => String(valor).replace(".", ",");
 /** Valor em reais do jeito que se digita, sem o símbolo da moeda. */
 export const textoDeCentavos = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const listar = (itens: readonly string[]) => itens.length > 1 ? `${itens.slice(0, -1).join(", ")} e ${itens.at(-1) ?? ""}` : itens[0] ?? "";
+export const listar = (itens: readonly string[]) => itens.length > 1 ? `${itens.slice(0, -1).join(", ")} e ${itens.at(-1) ?? ""}` : itens[0] ?? "";
 const flag = (valor: boolean) => valor ? 1 as const : 0 as const;
 
 function canonico(valor: unknown): string {
@@ -265,7 +265,7 @@ export function sortearPin(sortear: () => number = () => crypto.getRandomValues(
 }
 
 // ---- Preparação
-export type AreaCadastro = "preparacao" | "dados" | "canchas" | "provas" | "patrocinadores" | "equipe" | "links" | "entidades" | "fechamento" | "auditoria";
+export type AreaCadastro = "preparacao" | "dados" | "canchas" | "provas" | "patrocinadores" | "equipe" | "links" | "entidades" | "computador" | "fechamento" | "auditoria";
 export type PassoPreparo = { area: AreaCadastro; titulo: string; texto: string; situacao: "PRONTO" | "FALTA" | "OPCIONAL" };
 export function passosDoPreparo({ canchas, provas, equipe, patrocinadores }: { canchas: readonly { ativa: 0 | 1 }[]; provas: readonly { nome: string; valor_online_centavos: number; valor_balcao_centavos: number }[]; equipe: EquipeRodeio["equipe"]; patrocinadores: readonly { ativo: 0 | 1 }[] }): PassoPreparo[] {
   const ativas = canchas.filter(({ ativa }) => ativa === 1).length, faltas = faltasDaEquipe(equipe, ativas), marcas = patrocinadores.filter(({ ativo }) => ativo === 1).length;
@@ -290,3 +290,11 @@ export function linksDoDia(origem: string, rodeio: string, canchas: readonly { i
     ] })),
   ];
 }
+
+// ---- Computador do parque
+/** Trocado e ainda calado: a tela continua ensinando a preparar o novo até chegar o primeiro registro dele. */
+export function esperaComputadorNovo({ atual, trocas }: Pick<ComputadorParque, "atual" | "trocas">): boolean {
+  const ultima = trocas.at(-1);
+  return atual !== null && ultima !== undefined && ultima.device_novo === atual.device_id && ultima.ultima_seq === atual.ultima_seq;
+}
+export const comandoDeRecuperacao = (rodeio: string) => `pnpm --filter @gestao-campeira/hub-lan recuperar ${rodeio}`;

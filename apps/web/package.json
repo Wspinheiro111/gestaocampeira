@@ -20,7 +20,8 @@
     "test:e2e:painel": "node test/e2e/painel.mjs",
     "test:e2e:cadastro": "node test/e2e/cadastro.mjs",
     "test:e2e:simultanea": "node test/e2e/operacao-simultanea.mjs",
-    "test:e2e:comissao": "node test/e2e/decisao-comissao.mjs"
+    "test:e2e:comissao": "node test/e2e/decisao-comissao.mjs",
+    "test:e2e:troca": "node test/e2e/troca-do-computador.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",

@@ -23,7 +23,8 @@ export function conferirHubVazio(banco: Banco): () => Promise<boolean> {
 export function registrarGuardaDoHubVazio(api: FastifyInstance, vazio: () => Promise<boolean>): void {
   api.addHook("onRequest", async (request, reply) => {
     const [caminho = ""] = request.url.split("?");
-    if (!caminho.startsWith("/api/v1/") || ANTES_DO_RODEIO.test(caminho) || !await vazio()) return;
+    // Endereço que não existe no Hub, como os da nuvem, continua não existindo com ou sem rodeio.
+    if (request.is404 || !caminho.startsWith("/api/v1/") || ANTES_DO_RODEIO.test(caminho) || !await vazio()) return;
     return reply.header("cache-control", "no-store").code(503).send({ codigo: "HUB_SEM_RODEIO", erro: HUB_VAZIO });
   });
 }

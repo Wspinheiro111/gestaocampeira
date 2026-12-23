@@ -16,10 +16,11 @@ A SPEC (7.2) define os três campos e não lista os valores de `modo`. Foram ado
 | `OFFLINE` | Não há contato confirmado, por falta de internet, demora ou falha passageira da nuvem. É também o modo inicial. | Nada na cancha. O Hub tenta de novo a cada 2,5 segundos. |
 | `RECUSADO` | A nuvem respondeu e não aceitou. Repetir não resolve: credencial errada, nuvem desatualizada ou evento divergente. | Chamar o suporte. A prova segue, mas nada chega à nuvem. |
 | `LOCAL` | O Hub está sem nuvem configurada. | Conferir a configuração antes do rodeio. |
+| `SUBSTITUIDO` | A direção passou o rodeio para outro computador. Este não lança mais nada. | Desligar este e usar o novo. Ver [Troca do computador do parque](troca-do-computador.md). |
 
 - `lastSyncAt` é o horário do último ciclo completo. Se a leitura funciona e o envio é recusado, o horário não avança. Depois de reiniciar o Hub, ele vem do banco local. Fica nulo se nunca houve confirmação.
 - `pendingEventsCount` conta os eventos do rodeio que a nuvem ainda não confirmou.
 - O aviso sai quando o modo ou a contagem muda e, sem mudança, no máximo a cada 30 segundos.
 - A nuvem não envia este evento, porque não sabe o que está parado no Hub.
 
-Testes: `apps/api/test/sincronizacao.test.ts` e `apps/hub-lan/test/sync.test.ts`. Ainda não há indicador nas telas.
+Testes: `apps/api/test/sincronizacao.test.ts` e `apps/hub-lan/test/sync.test.ts`. A secretaria e o painel do rodeio mostram o aviso no alto da tela.

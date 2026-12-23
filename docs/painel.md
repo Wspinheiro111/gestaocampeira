@@ -21,6 +21,7 @@ A tela só oferece o que a função da pessoa pode fazer. O serviço confere de 
 | Equipe | Pessoas, funções, PIN e senha. | Patrão |
 | Links e cartaz | Cartaz A4 com QR Code e um endereço para cada aparelho do parque. | Patrão, diretor |
 | CTGs | Inclui a entidade que falta na lista. | Patrão, diretor |
+| Computador do parque | Mostra quem comanda o rodeio e até onde a nuvem recebeu. Passa o rodeio para outro computador quando o do parque se perde. Ver [Troca do computador](troca-do-computador.md). | Patrão, diretor |
 | Fechamento | [Fechamento financeiro](fechamento-financeiro.md). O endereço da contabilidade é só do patrão. | Patrão, tesoureiro |
 | Auditoria | Quem mudou o quê, quando e por quê. | Patrão, diretor |
 
@@ -28,7 +29,7 @@ A tela só oferece o que a função da pessoa pode fazer. O serviço confere de 
 
 **PIN e senha.** O PIN é sorteado, mostrado uma vez e único na entidade. Nem ele nem a senha aparecem de novo, nem na auditoria. A equipe é da entidade: vale para todos os rodeios dela.
 
-Com o rodeio em andamento, o cadastro fica só para leitura e aponta para o painel do Hub. A equipe continua editável, porque vale para os próximos rodeios, com o aviso de que a mudança não chega ao parque.
+Com o rodeio em andamento, o cadastro fica só para leitura e aponta para o painel do Hub. **Computador do parque** é a exceção: é nessa hora que ele serve. A equipe continua editável, porque vale para os próximos rodeios, com o aviso de que a mudança não chega ao parque.
 
 ### Rotas da nuvem (prefixo `/api/v1`)
 
@@ -41,6 +42,7 @@ Com o rodeio em andamento, o cadastro fica só para leitura e aponta para o pain
 | `GET` e `POST /rodeios/:id/equipe`, `/:usuarioId/editar`, `/pin`, `/senha` | Só o patrão grava. Ninguém muda a própria função. |
 | `POST /rodeios/:id/entidades` | Inclui um CTG. |
 | `POST /rodeios/:id/erp` | Endereço da contabilidade. Só o patrão. |
+| `GET /rodeios/:id/hub`, `POST /rodeios/:id/trocar-hub` | Computador do parque e a troca dele. A gravação exige motivo e o último registro que a pessoa viu. |
 
 Toda gravação tem `client_mutation_id`, recibo na mesma transação e registro em `audit_logs`.
 

@@ -113,7 +113,7 @@ A secretaria executa e confirma os testes, mas não libera. A decisão, com os i
 
 ### Limites
 
-- A nuvem não exige que o Hub que assume a operação seja o mesmo das provas. Trocar de computador depois da liberação, sem reabrir o pré-voo, não é detectado. Essa amarração depende do procedimento de recuperação de Hub, previsto para a Etapa 6.
+- A nuvem não exige que o Hub que assume a operação seja o mesmo das provas. Trocar de computador depois da liberação, sem reabrir o pré-voo, não é detectado. Depois que o rodeio começa, a troca tem caminho próprio, com motivo e auditoria: [Troca do computador do parque](troca-do-computador.md). Ela não refaz o pré-voo.
 - Nenhum teste automatizado comprova papel impresso, tablet, rede ou certificado do local. O teste de navegador usa uma impressora TCP simulada e um certificado criado para a execução.
 
 ## Testes automatizados

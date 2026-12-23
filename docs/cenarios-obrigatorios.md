@@ -40,6 +40,7 @@ O gate final da SPEC é `pnpm test && pnpm test:chaos && pnpm test:e2e`.
 - **Movimento:** 300 inscrições (online e balcão) e 1.200 armadas, metade em cada cancha, lançadas ao mesmo tempo.
 - **Quedas:** 10, em pontos sorteados, de cinco jeitos: antes de enviar, no meio do envio, sem confirmação, com a confirmação pela metade e linha muda. Em três deles a nuvem grava e o Hub não fica sabendo.
 - **Conferência:** toda tabela que existe nos dois lados, linha a linha e coluna a coluna, e os dois lados contra uma conta feita à parte: forças, acertos por equipe, dinheiro e turnos de caixa. Uma tabela nova sem classificação faz o teste falhar.
+- **Computador perdido:** no fim, o rodeio inteiro é refeito em outro computador a partir da nuvem, com uma queda de energia no meio, e comparado linha a linha com o banco do antigo.
 - **Repetir uma falha:** o sorteio muda a cada execução e a semente aparece no nome do teste. Use `CAOS_SEMENTE=<número> pnpm test:chaos`.
 - **O teste sabe falhar?** Em 2026-12-22 foram plantados quatro defeitos, um por vez: evento perdido, evento repetido, um centavo a mais e força trocada. Os quatro foram acusados.
 
@@ -54,6 +55,10 @@ O gate final da SPEC é `pnpm test && pnpm test:chaos && pnpm test:e2e`.
 | 5. Revisão e homologação com PIN, forças A, B e C, racha, botão de pânico e fechamento com piso | `decisao-comissao.mjs` |
 
 `pnpm test:e2e` roda esses cinco e os demais testes de navegador, um por vez. O fluxo 3 usa o provedor de demonstração do próprio sistema, com aviso de pagamento assinado. Falta repetir com uma conta de testes do Asaas.
+
+### Além da SPEC: computador do parque perdido no meio do rodeio
+
+Descrito em [Troca do computador do parque](troca-do-computador.md), com a lista dos testes. O fluxo no navegador é `troca-do-computador.mjs`.
 
 ### Cenário 14: offline real no tablet
 

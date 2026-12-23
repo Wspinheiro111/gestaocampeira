@@ -34,6 +34,17 @@ describe.each(perfis)("Bobina $larguraMm mm, $codificacao", (perfil) => {
     expect(contem(impressao, "-".repeat(perfil.larguraMm === 58 ? 32 : 48))).toBe(true);
   });
 
+  it("troca pelo equivalente o que a tabela da impressora não tem, em vez de imprimir interrogação", () => {
+    const impressao = Buffer.from(imprimirInscricao(perfil, {
+      ...rodeio, evento: "Rodeio “Taça d’Oeste”…", codigo: "SEC-0043", modalidade: "Vaca Parada — Piá e Prendinha", integrantes: ["Otto Böhm", "É laço?"],
+      posicao: 1, valorCentavos: 4000, pagamento: "PIX", origemPortal: "https://rodeio.example", slug: "rodeio-da-semana",
+    })).toString("latin1");
+    expect(impressao).toContain("Vaca Parada - Pi\xa0 e Prendinha");
+    expect(impressao).toContain("d'Oeste\"...");
+    // O "ö" existe na cp850 e falta na cp860: só perde o sinal onde não há outro jeito.
+    expect(impressao).toContain(perfil.codificacao === "cp850" ? "Otto B\x94hm" : "Otto Bohm");
+    expect(impressao.split("?")).toHaveLength(2);
+  });
   it("identifica a recompra no comprovante, mesmo emitida no balcão", () => {
     const impressao = imprimirInscricao(perfil, {
       ...rodeio, codigo: "SEC-0043", modalidade: "Duelo Individual", integrantes: ["Pedro Souza"], posicao: null, valorCentavos: 15000, pagamento: "DINHEIRO",

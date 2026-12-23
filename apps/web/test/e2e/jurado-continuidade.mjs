@@ -37,7 +37,7 @@ try {
   const derrubarHub = async () => { await encerrar(hub); hub = undefined; };
   web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
   await Promise.all([subirHub(), aguardar(`${origemWeb}/`, web.processo)]);
-  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(banco, { readOnly: true }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
+  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(banco, { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
   const armadas = () => consultar("select client_mutation_id from julgamentos order by client_mutation_id").map(item => item.client_mutation_id);
   const ordem = () => consultar("select o.inscricao_id, o.status, o.volta_id, i.codigo_formacao as codigo from ordem_chamada o join inscricoes i on i.id = o.inscricao_id order by o.posicao");
   const post = async (caminho, dados, token) => {
@@ -70,7 +70,7 @@ try {
   // 1. O Hub cai logo depois de confirmar a única armada da fila, sem responder a nenhuma consulta depois dela.
   await contexto.route(/\/estado-jurado/, rota => rota.abort("failed"));
   await lancar(1); await confirmadas(1); await derrubarHub();
-  await pagina.getByText("Sem resposta do Hub.", { exact: false }).waitFor();
+  await pagina.getByText("Sem conexão com o Hub.", { exact: false }).waitFor();
   await lancar(1); await naBrete(dois); await lancar(2); await capturar("1-hub-fora-do-ar");
   assert.equal(armadas().length, 1);
   await contexto.unroute(/\/estado-jurado/); await subirHub(); await confirmadas(2);

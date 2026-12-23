@@ -34,13 +34,15 @@ export async function emitirInterno(api: FastifyInstance, banco: Banco, canchaId
   } catch { api.log.error("Não foi possível entregar atualização interna da cancha."); }
 }
 
-export function criarSalas(api: FastifyInstance, banco: Banco, origem: string, aoEntrarNoRodeio?: (socket: Socket, rodeioId: string) => Promise<void>): Server {
+export function criarSalas(api: FastifyInstance, banco: Banco, origem: string, aoEntrarNoRodeio?: (socket: Socket, rodeioId: string) => Promise<void>, hubVazio: (() => Promise<boolean>) | null = null): Server {
   const io = new Server(api.server, { cors: { origin: origem }, maxHttpBufferSize: 16_384 });
   api.decorate("salas", io);
   io.use(async (socket, next) => {
     try {
       const token = z.string().min(1).max(4096).parse(socket.handshake.auth.token);
       const claims = claimsSchema.parse(api.jwt.verify(token));
+      // Recusar é definitivo para o aparelho. Com sessão boa e Hub ainda vazio, fechar a conexão faz ele tentar de novo até o rodeio chegar.
+      if (await hubVazio?.()) { socket.conn.close(); return next(new Error("Hub sem rodeio.")); }
       const [usuario] = await banco.select({ role: usuarios.role }).from(usuarios)
         .innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
         .where(and(eq(usuarios.id, claims.sub), eq(usuarios.tenant_id, claims.tenant_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));

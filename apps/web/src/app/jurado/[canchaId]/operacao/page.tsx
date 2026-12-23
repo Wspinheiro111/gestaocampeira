@@ -43,7 +43,7 @@ function ConsultaJurado() {
   const [avisoArmada, setAvisoArmada] = useState("");
   // O que o Hub diz agora, mesmo quando a fila local impede de trocar o retrato de trabalho.
   const [noHub, setNoHub] = useState<EstadoJurado | null>(null);
-  const [hubResponde, setHubResponde] = useState<boolean | null>(null);
+  const [contatoHub, setContatoHub] = useState<{ responde: boolean; motivo: string | null } | null>(null);
   const [divergente, setDivergente] = useState(false);
   const [ausentes, setAusentes] = useState<ItemArquivo[] | null>(null);
   /** Sem um retrato que inclua as armadas confirmadas, o próximo laçador é desconhecido e nada é lançado. */
@@ -64,7 +64,7 @@ function ConsultaJurado() {
   const recusar = useRef<(status: number) => void>(() => {});
   function encerrarSessao(mensagem = "") {
     geracao.current++; token.current = null; soltarOperador(); apagarSessaoJurado(canchaId, rodeio);
-    setExpiraEm(null); setEstado(null); setFilaLocal(null); setModoOperacao(false); setUltimaArmada(null); setNoHub(null); setHubResponde(null); setDivergente(false); setAusentes(null); setAguardandoRetrato(false); setComissao(false); setErro(mensagem);
+    setExpiraEm(null); setEstado(null); setFilaLocal(null); setModoOperacao(false); setUltimaArmada(null); setNoHub(null); setContatoHub(null); setDivergente(false); setAusentes(null); setAguardandoRetrato(false); setComissao(false); setErro(mensagem);
   }
   recusar.current = (status) => encerrarSessao(status === 404 ? "A cancha não foi encontrada ou não está disponível para esta sessão. As armadas permanecem guardadas." : "A sessão foi recusada pelo Hub. Entre novamente; as armadas permanecem guardadas.");
   useEffect(() => {
@@ -150,7 +150,7 @@ function ConsultaJurado() {
     try { hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true); } catch { return; }
     const controle = acompanharCancha<EstadoJurado>({
       ler: async (sinal) => { const marco = marcoLocal.current, retrato = await ler(credencial, sinal); await receber.current(retrato, marco); return retrato; },
-      aoMudar: (situacao) => { if (ativa.current && token.current === credencial) setHubResponde(situacao.confirmado); },
+      aoMudar: (situacao) => { if (ativa.current && token.current === credencial) setContatoHub({ responde: situacao.confirmado, motivo: situacao.mensagem }); },
       aoRecusar: (falha) => { if (ativa.current && token.current === credencial) recusar.current(falha.status); },
     });
     acompanhamento.current = controle;
@@ -400,7 +400,7 @@ function ConsultaJurado() {
       <section aria-live="polite" className="consulta-brete"><h2>{divergente || parada ? "Na brete, só neste aparelho (sem confirmação do Hub)" : "Na brete"}</h2>
         {equipe && membro && equipe.ponteiro ? <><p className="consulta-nome">{membro.nome}</p><p>Equipe {equipe.codigo} · Laçador {equipe.ponteiro.ordem_membro} de {equipe.membros.length} · Armada {equipe.ponteiro.numero_tentativa}</p></> : <p>Não há equipe na brete.</p>}
         {estado.volta && <p>{estado.volta.modalidade_nome} · Volta {estado.volta.numero}</p>}
-        <p className={hubResponde === false ? "jurado-conexao sem-hub" : "jurado-conexao"}>{hubResponde === null ? "Consultando o Hub…" : hubResponde ? "Hub respondendo." : "Sem resposta do Hub. O que está nesta tela pode ter mudado; os lançamentos ficam guardados neste aparelho."}</p>
+        <p className={contatoHub?.responde === false ? "jurado-conexao sem-hub" : "jurado-conexao"}>{!contatoHub ? "Consultando o Hub…" : contatoHub.responde ? "Hub respondendo." : `${contatoHub.motivo ?? "Sem conexão com o Hub."} O que está nesta tela pode ter mudado; os lançamentos ficam guardados neste aparelho.`}</p>
       </section>
       {(divergente || parada) && <PainelConferencia parada={parada} divergente={divergente} ausentes={ausentes} retrato={estado} noHub={noHub} ocupado={ocupado || enviando}
         aoConferirHistorico={() => void conferirHistorico()} aoAdotarHistorico={() => void adotarHistorico()} aoTentar={(id) => void repetirRecusada(id)} aoChamarComissao={() => setComissao(true)} />}

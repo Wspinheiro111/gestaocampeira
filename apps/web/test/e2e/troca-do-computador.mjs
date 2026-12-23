@@ -48,18 +48,20 @@ try {
 
   // O computador novo entra vazio, no mesmo endereço, e refaz o rodeio com o comando que a tela mostrou.
   await ambiente.ligarOutroHub(identificacao); assert.equal(consultar("hub", "select count(*) as total from rodeios")[0].total, 0);
+  // Ligado e ainda vazio, ele já atende o tablet, que espera sem perder a sessão nem a armada guardada.
+  await tablet.getByText("O computador do parque ainda está sem o rodeio.", { exact: false }).first().waitFor({ timeout: 20_000 }); await tablet.getByText("1 armada(s) preservada(s) neste aparelho.").waitFor(); await capturar(tablet, "5-tablet-espera");
   assert.match(await ambiente.rodarNoHub("recuperar"), new RegExp(`Rodeio refeito neste computador: ${recebidos} registros, até o nº ${recebidos}\\.`));
   assert.deepEqual(armadas("hub"), armadas("nuvem")); await assert.rejects(ambiente.rodarNoHub("recuperar"), /já tem um rodeio gravado/);
 
   // O tablet percebe que o Hub é outro, para e só segue depois que o jurado confere: a armada confirmada pelo antigo volta, e a que estava guardada também.
   const conferencia = tablet.getByRole("alert", { name: "Conferência do histórico" }); await conferencia.waitFor({ timeout: 45_000 }); assert.equal(armadas("hub").length, 1);
-  await noTablet("Conferir armadas com o Hub").click(); await conferencia.getByText("1 armada(s) confirmada(s) antes não estão neste Hub:").waitFor(); await capturar(tablet, "5-tablet-confere");
+  await noTablet("Conferir armadas com o Hub").click(); await conferencia.getByText("1 armada(s) confirmada(s) antes não estão neste Hub:").waitFor(); await capturar(tablet, "6-tablet-confere");
   await noTablet("Reenviar 1 armada(s) a este Hub").click(); await vazia(); await esperar(() => armadas("hub").length === 3, "as três armadas no computador novo");
   for (const perdida of perdidas) assert.deepEqual(armadas("hub").find(({ id }) => id === perdida.id), perdida);
   await lancar("POSITIVA (1/P)"); await vazia(); await esperar(() => armadas("nuvem").length === 4, "a nuvem receber tudo do computador novo"); assert.deepEqual(armadas("nuvem"), armadas("hub"));
 
   // Chegou registro novo: o quadro de preparo sai, e a troca fica na auditoria com quem mandou e por quê.
-  await preparar.waitFor({ state: "detached", timeout: 20_000 }); await capturar(mesa, "6-funcionando");
+  await preparar.waitFor({ state: "detached", timeout: 20_000 }); await capturar(mesa, "7-funcionando");
   await naMesa("Auditoria").click(); await mesa.getByRole("heading", { name: "Computador do parque trocado" }).waitFor();
   assert.deepEqual(ambiente.errosPagina, []);
   console.log(`Troca do computador do parque: ${recebidos} registros refeitos em outro computador pelo comando do painel; armada confirmada e não enviada voltou pelo tablet; quatro armadas iguais no Hub novo e na nuvem.`);

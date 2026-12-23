@@ -13,6 +13,7 @@ import { compararBancos, compararComputadores, conferirIntegridade } from "./par
 
 const PINS = { diretor: "222222", juizC1: "444444", narrador: "555555", secretaria: "666666" } as const;
 const RASCUNHO = "018f7f11-0000-7000-8000-000000000003", TROCADO = { codigo: "HUB_SUBSTITUIDO", erro: "Este computador foi trocado por outro pela direção do rodeio. Desligue-o e use o computador novo." };
+const SEM_RODEIO = { status: 503, dados: { codigo: "HUB_SEM_RODEIO", erro: "O computador do parque ainda está sem o rodeio. Aguarde a organização carregar e tente de novo." } };
 
 it("o computador do parque queima sem internet e outro assume: refaz o banco, os mesmos aparelhos seguem e o antigo não volta a mandar", async () => {
   let ligada: Awaited<ReturnType<typeof ligarInternet>> | undefined;
@@ -76,6 +77,15 @@ it("o computador do parque queima sem internet e outro assume: refaz o banco, os
     const { atual, impedimento } = computadorParqueSchema.parse(painel.json());
     expect({ atual, impedimento }).toMatchObject({ atual: { device_id: hub.device, ultima_seq: enviados.length }, impedimento: null });
     await novo.ligar();
+    // Ligado e ainda vazio, ele já atende no endereço do antigo. Ninguém perde a sessão nem a armada: tablet e telas esperam o rodeio chegar.
+    expect(await novo.chamar("juizC1", "GET", `canchas/${C1}/estado-jurado`)).toEqual(SEM_RODEIO);
+    expect(await novo.chamar("juizC1", "POST", `canchas/${C1}/julgamentos`, { ...perdida, device_id: "aparelho-juizC1" })).toEqual(SEM_RODEIO);
+    expect(await novo.chamar("juizC1", "POST", "auth/login-pin", { rodeio_id: RODEIO, pin: PINS.juizC1 })).toEqual(SEM_RODEIO);
+    const tela = io(novo.base, { auth: { token: hub.token("juizC1") }, transports: ["websocket"] }), avisos: string[] = [], recusas: string[] = [];
+    aoEncerrar(async () => { tela.disconnect(); });
+    tela.on("connect_error", ({ message }) => { recusas.push(message); });
+    tela.on("sistema:sync_status", (aviso: unknown) => { avisos.push(syncStatusSchema.parse(aviso).modo); });
+    await new Promise<void>((resolve) => { tela.io.once("reconnect_attempt", () => resolve()); });
     expect((await novo.instalar("recuperar")).status).toBe(409);
     const troca = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/trocar-hub`, headers: autorizacao, payload: { client_mutation_id: v7(), device_novo: novo.device, ultima_seq: enviados.length, motivo: "O notebook do parque queimou na chuva" } });
     expect(troca.statusCode, troca.body).toBe(200);
@@ -92,10 +102,9 @@ it("o computador do parque queima sem internet e outro assume: refaz o banco, os
     // Com a sessão que já tinham, as telas veem a cancha como ela estava no último registro que chegou à nuvem.
     const { gerado_em: _depois, ...canchaDepois } = await verCancha(novo);
     expect(canchaDepois).toEqual(canchaAntes);
-    const tela = io(novo.base, { auth: { token: hub.token("juizC1") }, transports: ["websocket"], reconnection: false }), avisos: string[] = [];
-    aoEncerrar(async () => { tela.disconnect(); });
-    tela.on("sistema:sync_status", (aviso: unknown) => { avisos.push(syncStatusSchema.parse(aviso).modo); });
-    await new Promise<void>((resolve, reject) => { tela.once("connect", resolve); tela.once("connect_error", reject); });
+    // A tela que esperava se liga sozinha, sem recarregar.
+    await vi.waitFor(() => { expect(tela.connected).toBe(true); }, { timeout: 10_000, interval: 50 });
+    expect(recusas).toEqual([]);
     expect(await tela.timeout(3000).emitWithAck("rodeio:entrar", RODEIO)).toEqual({ ok: true });
 
     // A armada que só o tablet ainda tinha entra de novo com o mesmo número, e o rodeio continua. A inscrição perdida é refeita no balcão.

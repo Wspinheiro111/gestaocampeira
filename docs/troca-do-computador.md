@@ -52,6 +52,8 @@ A tela passa a mostrar a identificação do computador novo e o comando para ref
 
 O rodeio inteiro fica pronto, ou nada é gravado. Se a internet ou a energia cair no meio, é só repetir. O comando não toca em banco que já tenha algum rodeio.
 
+Entre ligar o Hub e o comando terminar, ele responde `503` com o código `HUB_SEM_RODEIO` a tudo que não seja carga, sincronização ou pré-voo. Os tablets e as telas esperam com o aviso "O computador do parque ainda está sem o rodeio", sem perder a sessão nem as armadas guardadas, e voltam sozinhos quando o rodeio chega. Isso vale também no dia da instalação, antes da primeira carga.
+
 **Na cancha:**
 
 1. Em cada tablet de jurado, toque em **Conferir armadas com o Hub** e reenvie as que faltarem.
@@ -93,6 +95,6 @@ A autoridade do rodeio continua imutável no banco, com uma única saída: uma t
 | :--- | :--- |
 | `apps/api/test/troca-hub.test.ts` | O banco refeito sai igual ao perdido, tabela por tabela. Papéis, registro novo no meio da conferência, identificação repetida, falha no meio, segunda perda, troca antes do primeiro registro e a hora de apagar as cópias. |
 | `apps/api/test/segundo-rodeio.test.ts` | O mesmo Hub com dois rodeios: a troca de um não mistura o outro. |
-| `apps/hub-lan/test/troca-do-computador.test.ts` | Dois processos reais do Hub. O antigo cai sem internet, o novo assume, os aparelhos seguem com a mesma sessão e o antigo, religado, não manda mais. Também a cópia do banco para outro computador, sem perda. |
+| `apps/hub-lan/test/troca-do-computador.test.ts` | Dois processos reais do Hub. O antigo cai sem internet, o novo assume, os aparelhos esperam enquanto ele está vazio e seguem com a mesma sessão, e o antigo, religado, não manda mais. Também a cópia do banco para outro computador, sem perda. |
 | `apps/hub-lan/test/chaos-parity.test.ts` | O rodeio de 1.200 armadas refeito em outro computador, com queda de energia no meio. Levou 6,4 segundos para 1.604 registros na máquina de testes. |
 | `apps/web/test/e2e/troca-do-computador.mjs` | O caminho completo pelas telas, com o tablet do jurado aberto. |

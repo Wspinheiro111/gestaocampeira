@@ -108,14 +108,15 @@ it("cenários 12 e 18: telão, transmissão e portal só publicam depois do inte
     // O lançamento certo aparece depois do intervalo, com aviso no canal.
     const certo = await op.julgar(volta, primeira, "POSITIVA");
     expect((await local.overlay()).corpo).not.toContain("POSITIVA");
+    // A nuvem conta o intervalo a partir da chegada, que acontece no meio do envio: antes dele é o único instante garantido.
+    const enviadoEm = Date.now();
     await op.sincronizar();
-    const recebidoEm = Date.now();
     expect((await nuvem.placar()).corpo).not.toContain("POSITIVA");
     const antes = tela.avisos.length;
     await expect.poll(async () => (await local.overlay()).dados.ultimas.length, { timeout: ATRASO + 1000, interval: 50 }).toBe(1);
     await expect.poll(() => tela.avisos.length, { timeout: 500 }).toBeGreaterThan(antes);
     await expect.poll(async () => (await nuvem.telao()).dados.ultimas.length, { timeout: ATRASO + 1000, interval: 50 }).toBe(1);
-    expect(Date.now() - recebidoEm).toBeGreaterThanOrEqual(ATRASO - 50);
+    expect(Date.now() - enviadoEm).toBeGreaterThanOrEqual(ATRASO);
     const publicado = (await local.telao()).dados;
     expect(publicado).toMatchObject({ volta: { equipes_concluidas: 1 }, brete: { equipe: { inscricao_id: segunda } }, ultimas: [{ julgamento_id: certo, resultado: "POSITIVA", revisada: false, positivas_equipe: 1 }],
       classificacao: [{ equipe: { inscricao_id: primeira }, positivas: 1, armadas_feitas: 1, armadas_total: 1, resultado: null, forca: null }], total_na_classificacao: 1 });

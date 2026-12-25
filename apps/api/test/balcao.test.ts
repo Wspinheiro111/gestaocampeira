@@ -187,6 +187,32 @@ it("só reduz o descanso com aceite da secretaria, e registra a decisão", async
   expect(await retrato(nuvem)).toEqual(await retrato(local));
 }, 30_000);
 
+it("não usa equipe pulada para completar o descanso de quem é encaixado", async () => {
+  const { local, nuvem, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, sincronizar, retrato } = await iniciar((db) => pagar(db, INDIVIDUAL, 0, 4, { intervalo_minimo_descanso: 0 }));
+  const caixa = await abrirCaixa(), voltaId = await sortear(INDIVIDUAL);
+  await chamarPrimeira();
+  const [primeira, segunda] = await ordem(voltaId);
+  if (!primeira || !segunda) throw new Error("Fila incompleta.");
+  await julgar(voltaId, primeira.inscricao_id, "POSITIVA");
+  const pulo = await post(`canchas/${CANCHA}/pular`, "NARRADOR", { client_mutation_id: v7(), device_id: "narrador", volta_id: voltaId, inscricao_id: segunda.inscricao_id, motivo: "Não apareceu na brete" });
+  expect(pulo.statusCode, pulo.body).toBe(200);
+  const [integrante] = await integrantes(primeira.inscricao_id);
+  const [pessoa] = await local.db.select().from(competidores).where(eq(competidores.id, integrante?.competidor_id ?? ""));
+  if (!pessoa) throw new Error("Competidor ausente.");
+  await sincronizar();
+  for (const { db } of [local, nuvem]) await db.update(modalidades).set({ intervalo_minimo_descanso: 3 }).where(eq(modalidades.id, INDIVIDUAL));
+  // Até o fim da fila há três posições no meio, mas só duas equipes vão correr.
+  const equipe = { modalidade_id: INDIVIDUAL, membros: [{ cpf: pessoa.cpf, nome: pessoa.nome }] };
+  expect((await post(previa, "SECRETARIA", equipe)).json()).toMatchObject({ encaixe: { posicao: 5, equipes_na_frente: 2, descanso_reduzido: true } });
+  expect((await post(turbo, "SECRETARIA", { ...pagamento(caixa), ...equipe })).json()).toEqual({ erro: "Não há posição que respeite o descanso configurado." });
+  // Com mais uma equipe na fila o intervalo se completa, e a nuvem chega ao mesmo lugar.
+  expect((await post(turbo, "SECRETARIA", { ...pagamento(caixa), modalidade_id: INDIVIDUAL, membros: [MARIA] })).statusCode).toBe(201);
+  const aceita = await post(turbo, "SECRETARIA", { ...pagamento(caixa), ...equipe });
+  expect([aceita.statusCode, aceita.json().posicao]).toEqual([201, 6]);
+  await sincronizar();
+  expect(await retrato(nuvem)).toEqual(await retrato(local));
+}, 30_000);
+
 it("elimina na hora, vende uma recompra dentro da volta de corte e recusa a segunda", async () => {
   const { local, nuvem, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, sincronizar, retrato } = await iniciar((db) => pagar(db, DUELO, 0, 3, { intervalo_minimo_descanso: 0 }));
   const caixa = await abrirCaixa(), voltaId = await sortear(DUELO);

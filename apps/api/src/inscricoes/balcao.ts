@@ -90,7 +90,7 @@ export async function encontrarLugar(tx: Transacao, volta: Volta, modalidade: Mo
   const chaves = new Map(vinculados.map(({ membro_id, chave }) => [membro_id, chave]));
   const ordem = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta.id)).orderBy(asc(ordem_chamada.posicao));
   const membros = ordem.length ? await tx.select().from(inscricao_membros).where(inArray(inscricao_membros.inscricao_id, ordem.map((item) => item.inscricao_id))) : [];
-  const fila = ordem.map((item) => ({ entrada: { id: item.inscricao_id, membros: membros.filter((m) => m.inscricao_id === item.inscricao_id).map((m) => ({ ...m, chave_cavalo_compartilhado: chaves.get(m.id) ?? m.chave_cavalo_compartilhado })) }, status: statusFilaSchema.parse(item.status) }));
+  const fila = ordem.map((item) => ({ entrada: { id: item.inscricao_id, membros: membros.filter((m) => m.inscricao_id === item.inscricao_id).map((m) => ({ ...m, chave_cavalo_compartilhado: chaves.get(m.id) ?? m.chave_cavalo_compartilhado })) }, status: statusFilaSchema.parse(item.status), chamado_em: item.chamado_em }));
   const lugar = insertIntoLiveQueue(fila, { id: v7(), membros: integrantes.map((m) => ({ ...m, inscricao_id: volta.id })) }, modalidade.intervalo_minimo_descanso);
   const indice = lugar ? lugar.posicao - 1 : ordem.length;
   return { volta, seguintes: ordem.slice(indice), posicao: ordem[indice]?.posicao ?? ((ordem.at(-1)?.posicao ?? 0) + 1), descanso_reduzido: !lugar,

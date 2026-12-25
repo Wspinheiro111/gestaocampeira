@@ -11,7 +11,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,6 +19,12 @@ jobs:
           node-version: '22.16.0'
       - name: Habilitar Corepack
         run: corepack enable
+      - name: Instalar o restic das cópias de segurança
+        run: |
+          recipiente=$(docker create restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a)
+          sudo docker cp "$recipiente:/usr/bin/restic" /usr/local/bin/restic
+          docker rm "$recipiente"
+          restic version
       - name: Gate obrigatório (banco descartável)
         shell: bash
         env:

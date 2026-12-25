@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openDatabase } from "@gestao-campeira/db";
 import { criarEmail } from "../src/adapters/email.js";
 import { criarApi } from "../src/app.js";
-import { lerNuvem } from "../src/nuvem/ambiente.js";
+import { conferirConfiguracao, lerNuvem } from "../src/nuvem/ambiente.js";
 import { conferirCopias } from "../src/nuvem/conferencias.js";
 import type { EstadoCopias } from "../src/nuvem/copia.js";
 import { conferirUmaVez, tudoBem } from "../src/nuvem/vigia.js";
@@ -129,3 +129,15 @@ async function envelhecerEnvio(pasta: string): Promise<void> {
   estado.email.tentado_em = new Date(Date.now() - 301_000).toISOString();
   await writeFile(caminho, JSON.stringify(estado));
 }
+
+it("diz o que está errado na configuração antes de ela ir para o ar, sem repetir nenhum valor", () => {
+  const asaas = { NODE_ENV: "production", PAYMENT_PROVIDER: "ASAAS", ASAAS_API_URL: "https://api-sandbox.asaas.com", ASAAS_API_KEY: "$aact_hmlg_chave-de-teste-bem-comprida", ASAAS_WEBHOOK_TOKEN: "t".repeat(32), ASAAS_ALERT_EMAIL: "avisos@exemplo.com.br",
+    PUBLIC_API_URL: "https://nuvem.exemplo.com.br", GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299" };
+  expect(conferirConfiguracao({})).toEqual([]);
+  expect(conferirConfiguracao(asaas)).toEqual([]);
+  expect(conferirConfiguracao({ ...asaas, ASAAS_API_KEY: "curta" })).toEqual(["Pagamento, chaveApi: A chave da API do Asaas está incompleta."]);
+  const varias = conferirConfiguracao({ ...asaas, ASAAS_ALERT_EMAIL: "", SMTP_URL: "smtps://alguem:segredo-do-correio@correio.exemplo.com:465", GESTAOCTG_URL: "http://sistema.exemplo.com", GESTAOCTG_SECRET: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
+  expect(varias).toEqual(["Defina EMAIL_FROM com o remetente das mensagens.", "Defina ASAAS_ALERT_EMAIL para usar o provedor de pagamento ASAAS.",
+    "GestãoCTG, url: O endereço do GestãoCTG deve usar HTTPS e não pode ter caminho.", "GestãoCTG, segredo: A senha da ligação com o GestãoCTG precisa ser variada. Gere com: openssl rand -hex 32"]);
+  expect(varias.join()).not.toContain("segredo-do-correio");
+});

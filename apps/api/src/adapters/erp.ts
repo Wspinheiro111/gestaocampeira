@@ -14,7 +14,7 @@ export function enderecoErpValido(valor: string): boolean {
   return url?.protocol === "https:" && !url.username && !url.password && servidorExterno(url.hostname);
 }
 export const servidorErp = (valor: string | null) => valor && URL.canParse(valor) ? new URL(valor).hostname : null;
-export const erpSchema = z.strictObject({ urlPadrao: enderecoPadraoSchema.optional(), segredo: z.string().min(32) });
+export const erpSchema = z.strictObject({ urlPadrao: enderecoPadraoSchema.optional(), segredo: z.string().min(32, "EXTERNAL_ERP_WEBHOOK_SECRET tem 32 caracteres ou mais.") });
 export type ConfiguracaoErp = z.infer<typeof erpSchema>;
 
 export type EnvioErp = { id: string; enviado_em: string; conteudo: object };

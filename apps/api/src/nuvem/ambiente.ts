@@ -2,7 +2,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { databaseUrl } from "@gestao-campeira/db";
-import { lerEmail } from "../adapters/ambiente.js";
+import { lerEmail, lerErp, lerGestaoCtg, lerInstalacao, lerPagamentos } from "../adapters/ambiente.js";
+import { emailConfigSchema } from "../adapters/email.js";
+import { erpSchema } from "../adapters/erp.js";
+import { gestaoctgConfigSchema } from "../adapters/gestaoctg.js";
+import { pagamentosSchema } from "../adapters/index.js";
+import { instalacaoSchema } from "../parque/instalacao.js";
 import type { Cofre } from "./cofre.js";
 
 /** Falha que a pessoa entende e resolve. Qualquer outra é defeito, e sai com o registro técnico. */
@@ -40,3 +45,21 @@ export function lerNuvem(env: Readonly<Record<string, string | undefined>>) {
   };
 }
 export type Nuvem = ReturnType<typeof lerNuvem>;
+
+/** Tudo o que faria a API recusar a configuração ao ligar, dito antes de trocar a que está no ar. Só o nome do campo aparece, nunca o valor. */
+export function conferirConfiguracao(env: Readonly<Record<string, string | undefined>>): string[] {
+  const problemas: string[] = [], conferir = (parte: string, ler: () => unknown, schema: z.ZodType): void => {
+    try {
+      const lido = ler();
+      if (lido === undefined) return;
+      const conferido = schema.safeParse(lido);
+      if (!conferido.success) problemas.push(...conferido.error.issues.map(({ path, message }) => `${parte}, ${path.join(".")}: ${message}`));
+    } catch (erro) { problemas.push(erro instanceof Error ? erro.message : String(erro)); }
+  };
+  conferir("E-mail", () => lerEmail(env), emailConfigSchema);
+  conferir("Pagamento", () => lerPagamentos(env), pagamentosSchema);
+  conferir("GestãoCTG", () => lerGestaoCtg(env), gestaoctgConfigSchema);
+  conferir("ERP", () => lerErp(env), erpSchema);
+  conferir("Computador do parque", () => lerInstalacao(env), instalacaoSchema);
+  return problemas;
+}

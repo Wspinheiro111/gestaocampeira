@@ -1,7 +1,6 @@
 import { parseArgs } from "node:util";
 import { criarEmail } from "../adapters/email.js";
-import { lerErp, lerGestaoCtg, lerInstalacao, lerPagamentos, lerProxies } from "../adapters/ambiente.js";
-import { ErroNuvem, lerNuvem } from "./ambiente.js";
+import { ErroNuvem, conferirConfiguracao, lerNuvem } from "./ambiente.js";
 import type { Nuvem } from "./ambiente.js";
 import { listarCofre } from "./cofre.js";
 import { conferirNuvem } from "./conferencias.js";
@@ -61,9 +60,11 @@ async function executar(): Promise<boolean> {
       return true;
     }
     case "situacao": return mostrarSituacao(nuvem);
-    case "conferir-configuracao":
-      lerPagamentos(process.env); lerErp(process.env); lerGestaoCtg(process.env); lerInstalacao(process.env); lerProxies(process.env);
+    case "conferir-configuracao": {
+      const problemas = conferirConfiguracao(process.env);
+      if (problemas.length) throw new ErroNuvem(`A configuração tem problema:\n${problemas.join("\n")}`);
       return true;
+    }
     case "testar-aviso": {
       if (!nuvem.email || !nuvem.avisarPara) throw new ErroNuvem("O aviso por e-mail está desligado. Configure com: sudo nuvem email");
       const email = criarEmail(nuvem.email);

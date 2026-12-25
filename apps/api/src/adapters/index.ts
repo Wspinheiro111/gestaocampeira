@@ -11,15 +11,15 @@ const origemSegura = z.url().refine((valor) => {
   const url = new URL(valor);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   return (url.protocol === "https:" || (url.protocol === "http:" && local)) && !url.username && !url.password && valor === url.origin;
-});
+}, "Use um endereço https, sem nada depois do domínio.");
 const taxasSchema = z.strictObject({ pix: taxaSchema, cartao: taxaSchema });
 export const pagamentosSchema = z.discriminatedUnion("provedor", [
   z.strictObject({ provedor: z.literal("SANDBOX"), segredoWebhook: z.string().min(32), taxas: taxasSchema }),
   z.strictObject({
-    provedor: z.literal("ASAAS"), chaveApi: z.string().min(20), tokenWebhook: z.string().min(32), taxas: taxasSchema,
+    provedor: z.literal("ASAAS"), chaveApi: z.string().min(20, "A chave da API do Asaas está incompleta."), tokenWebhook: z.string().min(32, "ASAAS_WEBHOOK_TOKEN tem 32 caracteres ou mais."), taxas: taxasSchema,
     apiUrl: origemSegura,
     /** Endereço desta API na internet: é para onde o Asaas avisa a situação da conta de cada CTG. */ apiPublica: origemSegura,
-    /** Quem o Asaas avisa quando esses avisos param de ser entregues. */ emailAvisos: z.email(),
+    /** Quem o Asaas avisa quando esses avisos param de ser entregues. */ emailAvisos: z.email("ASAAS_ALERT_EMAIL é um e-mail."),
   }),
 ]);
 export type ConfiguracaoPagamentos = z.infer<typeof pagamentosSchema>;

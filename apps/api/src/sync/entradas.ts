@@ -7,9 +7,9 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, lacadores_entidade, ligacoes_gestaoctg, openDatabase, pre_inscricoes_fila, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
 import { repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
-import { conferirToken } from "./snapshot.js";
 import { avisoDeTroca, trocaDe, trocaNaRecusa } from "./troca-registro.js";
 import type { AvisoDeTroca, Troca } from "./troca-registro.js";
+import type { CredenciaisHub } from "./credenciais.js";
 
 /*
  * Depois que o Hub assume o rodeio, só duas coisas ainda nascem na nuvem: o código de pré-fila e o dinheiro recebido online.
@@ -43,10 +43,10 @@ export async function anotarEntrada(tx: Transacao, anotacao: Anotacao): Promise<
   await tx.insert(entradas_hub).values(anotacao);
 }
 
-export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.get("/api/v1/sync/entradas/:rodeioId", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.strictObject({ rodeioId: uuidV7Schema }).safeParse(request.params);
     const consulta = z.strictObject({ desde: z.coerce.number().int().nonnegative().safe() }).safeParse(request.query);

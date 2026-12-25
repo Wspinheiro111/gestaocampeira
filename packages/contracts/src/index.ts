@@ -232,10 +232,80 @@ export const configuracaoRodeioSchema = z.strictObject({
 });
 export type ConfiguracaoRodeio = z.infer<typeof configuracaoRodeioSchema>;
 
+/** Faixas de rede local (RFC 1918): é onde fica o computador do parque, qualquer que seja o roteador ou o celular que faz a rede. */
+export function ipPrivado(ip: string): boolean {
+  if (!/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(ip)) return false;
+  const [a = 0, b = 0, c = 0, d = 0] = ip.split(".").map(Number);
+  return Math.max(a, b, c, d) <= 255 && (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
+}
+/** Endereço do computador do parque para os aparelhos: sempre HTTPS, sempre pelo número da rede local, sem nada depois. */
+export const enderecoParqueSchema = z.string().refine((valor) => valor.startsWith("https://") && ipPrivado(valor.slice(8)), "Endereço da rede do parque inválido.");
+/** O que o computador do parque confere em si mesmo ao terminar a instalação, com o nome que se lê na tela. */
+export const ITENS_CONFERENCIA = {
+  REDE: "Rede do parque", CERTIFICADO: "Certificado", HUB: "Programa do rodeio", TELAS: "Telas", NUVEM: "Conversa com a nuvem", RELOGIO: "Relógio", IMPRESSORA: "Impressora", ENERGIA: "Energia e descanso de tela", DISCO: "Espaço em disco",
+} as const satisfies Record<string, string>;
+export const itemConferenciaSchema = z.enum(["REDE", "CERTIFICADO", "HUB", "TELAS", "NUVEM", "RELOGIO", "IMPRESSORA", "ENERGIA", "DISCO"]);
+export type ItemConferencia = z.infer<typeof itemConferenciaSchema>;
+/** `ATENCAO` deixa trabalhar, mas alguém precisa olhar; `FALHA` impede o rodeio de funcionar. */
+export const conferenciaParqueSchema = z.array(z.strictObject({ item: itemConferenciaSchema, situacao: z.enum(["OK", "ATENCAO", "FALHA"]), detalhe: z.string().trim().min(1).max(400) })).min(1).max(20)
+  .refine((itens) => new Set(itens.map(({ item }) => item)).size === itens.length, "Cada item da conferência aparece uma vez só.");
+export type ConferenciaParque = z.infer<typeof conferenciaParqueSchema>;
+
+/** Letras e números que não se confundem (base32 de Crockford). Lido de volta, O vale 0, e I ou L valem 1. */
+export const ALFABETO_CODIGO = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const codigoDigitadoSchema = z.string().max(60).transform((valor) => valor.toUpperCase().replace(/[\s-]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1")).refine((valor) => /^[0-9A-HJKMNP-TV-Z]{12}$/.test(valor), "Confira o código: são 12 letras e números, como aparecem no painel.");
+export const VALIDADE_CODIGO_HORAS = 24;
+/** `codigo` vem com traços, como a pessoa lê. */
+const codigoInstalacaoSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), device_id: uuidV7Schema, codigo: z.string().regex(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/), comando: z.string(), expira_em: utcTimestampSchema });
+export type CodigoInstalacao = z.infer<typeof codigoInstalacaoSchema>;
+/** PRONTO: instalado e livre. OPERANDO: comanda um rodeio que ainda não terminou. TROCADO: a direção pôs outro no lugar. RETIRADO: a nuvem não aceita mais. */
+export const situacaoComputadorSchema = z.enum(["PRONTO", "OPERANDO", "TROCADO", "RETIRADO"]);
+const computadorInstaladoSchema = z.strictObject({
+  device_id: uuidV7Schema, nome: z.string(), maquina: z.string(), versao: z.string(), endereco: enderecoParqueSchema.nullable(), /** Número da autoridade do certificado: igual nos computadores que os mesmos aparelhos já aceitam. */ certificado: z.string().regex(/^[0-9A-F]{8}$/).nullable(), instalado_em: utcTimestampSchema,
+  conferido_em: utcTimestampSchema.nullable(), conferencia: conferenciaParqueSchema.nullable(), situacao: situacaoComputadorSchema, /** Rodeios em andamento que ele comanda. */ rodeios: z.array(z.string()), retirado_em: utcTimestampSchema.nullable(),
+});
+export type ComputadorInstalado = z.infer<typeof computadorInstaladoSchema>;
+/** `disponivel`: esta nuvem sabe instalar com código. Sem isso, a instalação é feita à mão por quem cuida do sistema. */
+export const computadoresSchema = z.strictObject({ disponivel: z.boolean(), codigos: z.array(codigoInstalacaoSchema), computadores: z.array(computadorInstaladoSchema) });
+export type Computadores = z.infer<typeof computadoresSchema>;
+/** `device_id` só quando a direção já registrou uma troca e este é o computador que vai entrar. */
+export const gerarCodigoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, nome: z.string().trim().min(3, "Dê um nome que a equipe reconheça, como Notebook da secretaria.").max(60), device_id: uuidV7Schema.optional() });
+export const cancelarCodigoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo_id: uuidV7Schema });
+export const retirarComputadorSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: uuidV7Schema, motivo: motivoCadastroSchema });
+
+/** O que o próprio computador manda ao se instalar. */
+const maquinaSchema = z.string().trim().min(1).max(80), versaoPacoteSchema = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._-]{0,59}$/);
+export const instalarComputadorSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo: codigoDigitadoSchema, maquina: maquinaSchema, versao: versaoPacoteSchema });
+export const computadorConfiguradoSchema = z.strictObject({ device_id: uuidV7Schema, nome: z.string(), entidade: z.string(), token: z.string().min(32), jwt_secret: z.string().min(32), portal_url: z.url(),
+  /** Chave da autoridade que assina os certificados do parque: a mesma nos computadores do CTG, para os aparelhos confiarem uma vez só. */
+  autoridade_pem: z.string().regex(/^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END PRIVATE KEY-----\n$/) });
+export type ComputadorConfigurado = z.infer<typeof computadorConfiguradoSchema>;
+export const situacaoParqueSchema = z.strictObject({ client_mutation_id: uuidV7Schema, maquina: maquinaSchema, versao: versaoPacoteSchema, endereco: enderecoParqueSchema.nullable(), certificado_pem: z.string().min(1).max(8_192).nullable(), conferencia: conferenciaParqueSchema });
+/** O pacote de programas que a nuvem entrega ao computador, com a conta que prova que chegou inteiro. */
+export const pacoteParqueSchema = z.strictObject({ versao: versaoPacoteSchema, sistema: z.literal("linux-x64"), arquivo: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._-]{0,99}$/), bytes: z.number().int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/) });
+export type PacoteParque = z.infer<typeof pacoteParqueSchema>;
+/** CARREGAR traz o rodeio que começou; RECUPERAR refaz o de um computador trocado; AGUARDAR ainda não é hora; OUTRO já é de outro computador. */
+export const rodeiosDoComputadorSchema = z.strictObject({ computador: z.string(), entidade: z.string(), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), data_inicio: z.string(), acao: z.enum(["CARREGAR", "RECUPERAR", "AGUARDAR", "OUTRO"]),
+  /** Só em RECUPERAR: onde os aparelhos ainda procuram o rodeio. Quem entra assume esse endereço. */
+  endereco_anterior: enderecoParqueSchema.nullable() })) });
+export type RodeiosDoComputador = z.infer<typeof rodeiosDoComputadorSchema>;
+
+/** O Hub contando de si para quem cuida do computador em que ele roda. */
+export const situacaoHubSchema = z.strictObject({ device_id: uuidV7Schema, trocado: z.boolean(), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema })), /** Registros que a nuvem ainda não confirmou. */ por_enviar: count });
+export type SituacaoHub = z.infer<typeof situacaoHubSchema>;
+
+/** O que o computador do parque mostra a quem abre o endereço dele sem saber a tela: os rodeios que estão nele e as canchas. Sem PIN, só vai o que já é público. */
+export const inicioParqueSchema = z.strictObject({ rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, canchas: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string() })) })) });
+export type InicioParque = z.infer<typeof inicioParqueSchema>;
+
 /** O computador que opera o rodeio no parque, visto da nuvem, e as trocas já feitas. */
 export const computadorParqueSchema = z.strictObject({
-  /** Nulo enquanto nenhum computador assumiu o rodeio. */
-  atual: z.strictObject({ device_id: uuidV7Schema, assumiu_em: utcTimestampSchema, ultima_seq: count, ultimo_registro_em: utcTimestampSchema.nullable() }).nullable(),
+  /** Nulo enquanto nenhum computador assumiu o rodeio. `nome` é nulo no computador instalado à mão. */
+  atual: z.strictObject({ device_id: uuidV7Schema, nome: z.string().nullable(), assumiu_em: utcTimestampSchema, ultima_seq: count, ultimo_registro_em: utcTimestampSchema.nullable() }).nullable(),
+  /** Instalados e que nunca comandaram rodeio: podem entrar numa troca. */
+  reservas: z.array(z.strictObject({ device_id: uuidV7Schema, nome: z.string(), maquina: z.string() })),
+  /** Esta nuvem instala computador com código. Sem isso, a tela ensina a instalação à mão. */
+  instalacao: z.boolean(),
   /** Por que a troca não pode ser feita agora. Nulo quando pode. */
   impedimento: z.string().nullable(),
   /** Outros rodeios que o mesmo computador ainda opera: cada um precisa da própria troca. */
@@ -1003,6 +1073,7 @@ export const ACOES_ENTIDADE = {
   LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados", LACADORES_SEM_AUTORIZACAO: "Laçadores apagados: sem autorização no GestãoCTG",
   ABRIR_CONTA_RECEBIMENTO: "Conta de recebimento aberta", INFORMAR_CONTA_RECEBIMENTO: "Conta de recebimento informada", TROCAR_CONTA_RECEBIMENTO: "Conta de recebimento anterior fora de uso",
   SITUACAO_CONTA_RECEBIMENTO: "Situação da conta de recebimento", TESTAR_RECEBIMENTO: "Cobrança de teste criada", RECEBIMENTO_COMPROVADO: "Cobrança de teste paga e repassada", CONFIRMAR_CONTA_RECEBIMENTO: "Conta de recebimento confirmada pela administração",
+  GERAR_CODIGO_INSTALACAO: "Código para instalar um computador do parque", CANCELAR_CODIGO_INSTALACAO: "Código de instalação cancelado", INSTALAR_COMPUTADOR: "Computador do parque instalado", RETIRAR_COMPUTADOR: "Computador do parque retirado",
 } as const satisfies Record<string, string>;
 const registroEntidadeSchema = z.strictObject({ id: uuidV7Schema, em: utcTimestampSchema, acao: z.string(), titulo: z.string(), origem: origemAuditoriaSchema, por: z.string().nullable(), motivo: z.string(), alvo: z.string().nullable(), mudancas: z.array(mudancaSchema), mudancas_omitidas: count });
 export type RegistroEntidade = z.infer<typeof registroEntidadeSchema>;

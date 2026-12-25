@@ -9,16 +9,17 @@ import { avisarLote } from "../midia/sincronia.js";
 import { aplicarEvento, ErroSync, eventoSchema, recusaDoEvento } from "./aplicar.js";
 import type { EventoDoHub } from "./aplicar.js";
 import { dispensarRecuperacao, guardarEvento } from "./carga.js";
-import { conferirToken, ultimaSequencia } from "./snapshot.js";
+import { ultimaSequencia } from "./snapshot.js";
 import { avisoDeTroca, trocaDe } from "./troca-registro.js";
+import type { CredenciaisHub } from "./credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const loteSchema = z.array(eventoSchema).min(1).max(100);
 
-export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarEventos(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/sync/events", async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
     const lote = loteSchema.safeParse(request.body);

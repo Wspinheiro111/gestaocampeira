@@ -6,6 +6,7 @@ import { utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { mutation_receipts, openDatabase, preflight_checklists, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, coleta_id: uuidV7Schema, hub_device_id: uuidV7Schema });
@@ -24,13 +25,13 @@ export function validarAutorizacaoColeta(entrada: unknown, chave: string, hubDev
   return inicio <= agora + 60_000 && fim > agora && fim > inicio && fim - inicio <= 5 * 60_000 ? conteudo : null;
 }
 
-export function registrarAutorizacaoColeta(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarAutorizacaoColeta(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/rodeios/:id/preflight/autorizar-coleta", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
     const pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success || pedido.data.client_mutation_id === pedido.data.coleta_id) return reply.code(422).send({ erro: "Confira os dados da solicitação." });
     const sessao = await exigirSessao(banco, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
-    const credencial = credenciais.find((item) => item.tenantId === sessao.tenantId);
+    const credencial = await credenciais.doComputador(sessao.tenantId, pedido.data.hub_device_id);
     if (!credencial) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const hash = createHash("sha256").update(JSON.stringify(["autorizar-coleta-v1", params.data.id, sessao.actorId, pedido.data.coleta_id, pedido.data.hub_device_id])).digest("hex");
     try {

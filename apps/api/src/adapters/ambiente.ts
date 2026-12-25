@@ -3,6 +3,7 @@ import type { emailConfigSchema } from "./email.js";
 import type { erpSchema } from "./erp.js";
 import type { gestaoctgConfigSchema } from "./gestaoctg.js";
 import type { pagamentosSchema } from "./index.js";
+import type { instalacaoSchema } from "../parque/instalacao.js";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 
@@ -55,6 +56,14 @@ export function lerEmail(env: Ambiente): z.input<typeof emailConfigSchema> | und
   if (smtpUrl && remetente) return { smtpUrl, remetente };
   if (smtpUrl) throw new Error("Defina EMAIL_FROM com o remetente das mensagens.");
   return undefined;
+}
+
+/** Sem as duas, o computador do parque é configurado à mão. Só uma delas impede a API de subir. */
+export function lerInstalacao(env: Ambiente): z.input<typeof instalacaoSchema> | undefined {
+  const segredo = env.HUB_INSTALL_SECRET?.trim(), pacoteDir = env.PARQUE_PACOTE_DIR?.trim(), apiPublica = env.PUBLIC_API_URL?.trim();
+  if (!segredo && !pacoteDir) return undefined;
+  if (segredo && pacoteDir && apiPublica) return { segredo, pacoteDir, apiPublica };
+  throw new Error("Defina HUB_INSTALL_SECRET, PARQUE_PACOTE_DIR e PUBLIC_API_URL para instalar o computador do parque com código.");
 }
 
 /** Lista separada por vírgulas; aceita IP, faixa CIDR e os nomes loopback, linklocal e uniquelocal. */

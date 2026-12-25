@@ -12,6 +12,7 @@ import type { Checklist, Transacao } from "./conferencia.js";
 import { provaContingenciaSchema, verificarProvaContingencia } from "./contingencia.js";
 import { provaImpressoraSchema, verificarProvaImpressora } from "./impressora.js";
 import { provaTabletSchema, verificarProvaTablet } from "./tablet.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 // Liberar o rodeio é decisão da direção; a secretaria pode executar e registrar os testes.
@@ -52,13 +53,13 @@ function conferirProvas(checklist: Checklist, detalhes: Record<string, unknown>,
   return { tecnica: tecnica.client_mutation_id, impressora: impressora.conteudo.client_mutation_id, tablet: tablet.conteudo.client_mutation_id, contingencia: contingencia.conteudo.client_mutation_id };
 }
 
-export function registrarLiberacao(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarLiberacao(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   const limite = { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } };
   api.post("/api/v1/rodeios/:id/preflight", limite, async (request, reply) => {
     const params = paramsSchema.safeParse(request.params), pedido = liberarSchema.safeParse(request.body);
     if (!params.success || !pedido.success) return reply.code(422).send({ erro: "Confira os dados da liberação." });
     const sessao = await exigirSessao(banco, request, PAPEIS, params.data.id);
-    const emissor = credenciais.find((item) => item.tenantId === sessao.tenantId);
+    const emissor = await credenciais.doPreVoo(sessao.tenantId, params.data.id);
     if (!emissor) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const { client_mutation_id } = pedido.data, hash = resumir(["liberar-preflight-v1", params.data.id, sessao.actorId]);
     try {

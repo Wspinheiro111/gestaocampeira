@@ -53,7 +53,7 @@ export async function lembrarTroca(banco: Banco, troca: Troca): Promise<void> {
 export const RECIBO_RECUPERADO = "recuperado:";
 const JA_GRAVADO = "Este pedido já estava gravado quando o computador do parque foi trocado. Atualize a tela para ver o resultado.";
 /** Continuam abertas para tirar deste computador o que não chegou à nuvem e precisa ser lançado de novo. */
-const CONSULTA_NO_TROCADO = /^\/api\/v1\/(auth\/|canchas\/[^/]+\/contingencia\/export$|rodeios\/[^/]+\/auditoria$)/;
+const CONSULTA_NO_TROCADO = /^\/api\/v1\/(auth\/|sync\/situacao$|canchas\/[^/]+\/contingencia\/export$|rodeios\/[^/]+\/auditoria$)/;
 
 /**
  * No computador que saiu, nada mais é lançado nem mostrado como atual. A resposta é 503 porque o pedido continua valendo: quando o computador novo

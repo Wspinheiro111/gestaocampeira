@@ -16,9 +16,12 @@ import { criarSalas } from "./realtime/salas.js";
 import { criarSincronizacao } from "./realtime/sincronizacao.js";
 import { criarPlacar } from "./realtime/placar.js";
 import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
+import { criarCredenciais, ErroDeComputador } from "./sync/credenciais.js";
 import { registrarEventos } from "./sync/eventos.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { conferirHubVazio, registrarGuardaDoHubVazio } from "./sync/hub-vazio.js";
+import { registrarInicioDoParque } from "./sync/inicio.js";
+import { registrarSituacaoDoHub } from "./sync/situacao.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
 import { registrarEntradas } from "./sync/entradas.js";
 import { registrarRecuperacaoNuvem } from "./sync/recuperacao.js";
@@ -82,6 +85,10 @@ import { registrarWebhooks } from "./financeiro/webhooks.js";
 import { criarCanalMidia } from "./midia/canal.js";
 import { registrarMidia } from "./midia/rotas.js";
 import { ErroDocumento } from "./impressoes/documentos.js";
+import { instalacaoSchema, prepararInstalacao } from "./parque/instalacao.js";
+import { registrarMaquinaDoParque } from "./parque/maquina.js";
+import { origemDoParque } from "./parque/origem.js";
+import { registrarComputadores } from "./parque/rotas.js";
 import { registrarImpressoes } from "./impressoes/rotas.js";
 import type { EnviarImpressora } from "./impressoes/rotas.js";
 
@@ -119,6 +126,8 @@ const configSchema = z.object({
   erp: erpSchema.optional(),
   /** Só a nuvem consulta: CTG, patrão e laçadores do GestãoCTG. Sem isso, o cadastro é digitado. */
   gestaoctg: gestaoctgConfigSchema.optional(),
+  /** Só a nuvem usa: instala o computador do parque com um código e dá a ele uma senha própria. */
+  instalacao: instalacaoSchema.optional(),
   /** Só a nuvem envia: link para quem esqueceu a senha. Sem isso, o link sai pela patronagem ou pela administração. */
   email: emailConfigSchema.optional(),
   // Endereços do proxy HTTPS. Sem isso, todos os aparelhos chegam com o IP do proxy e dividem o mesmo limite de tentativas.
@@ -133,6 +142,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
   if (configuracao.servico === "HUB" && !configuracao.databaseUrl.startsWith("file:")) {
     throw new Error("O Hub exige um banco LibSQL em arquivo local.");
   }
+  const instalacao = configuracao.servico === "NUVEM" && configuracao.instalacao ? await prepararInstalacao(configuracao.instalacao) : null;
   const audiencia = configuracao.servico === "NUVEM" ? "campeira-cloud" : "campeira-hub";
   const api = Fastify({
     logger: configuracao.log ?? false,
@@ -145,7 +155,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
   });
   api.addHook("onClose", () => client.close());
   try {
-    await api.register(cors, { origin: configuracao.webOrigin });
+    await api.register(cors, { origin: instalacao ? origemDoParque(db, configuracao.webOrigin) : configuracao.webOrigin });
     await api.register(jwt, {
       secret: configuracao.jwtSecret,
       sign: { algorithm: "HS256", iss: "gestaocampeira", aud: audiencia, expiresIn: "8h" },
@@ -155,7 +165,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
     }) });
     api.setErrorHandler((erro, request, reply) => {
-      if (erro instanceof ErroDeSessao || erro instanceof ErroDocumento) return reply.code(erro.statusCode).send({ erro: erro.message });
+      if (erro instanceof ErroDeSessao || erro instanceof ErroDeComputador || erro instanceof ErroDocumento) return reply.code(erro.statusCode).send({ erro: erro.message });
       if (typeof erro === "object" && erro !== null && "statusCode" in erro && typeof erro.statusCode === "number"
           && erro.statusCode >= 400 && erro.statusCode < 500) {
         return reply.code(erro.statusCode).send({ erro: erro.statusCode === 429 ? "Muitas tentativas. Aguarde um minuto." : "Requisição inválida." });
@@ -189,6 +199,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
+      registrarSituacaoDoHub(api, db, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarInicioDoParque(api, db);
       registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarRecuperacaoHub(api, db, placar, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarCaixa(api, db, configuracao.perfilTermico);
@@ -247,6 +259,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
           .where(and(eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, params.data.id), eq(canchas.ativa, 1))).orderBy(canchas.nome);
         return reply.header("cache-control", "no-store").send({ canchas: itens });
       });
+      const credenciais = criarCredenciais(db, configuracao.hubSyncCredentials, instalacao?.segredos ?? null);
       const pagamentos = configuracao.pagamentos ? criarPagamentos(configuracao.pagamentos) : undefined;
       registrarCadastro(api, db);
       registrarOrganizacao(api, db);
@@ -264,21 +277,23 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarFechamentoNuvem(api, db, erp);
       registrarPreFilaPublica(api, db);
       registrarRecompraPublica(api, db);
-      registrarSnapshot(api, db, configuracao.hubSyncCredentials);
-      registrarEventos(api, db, configuracao.hubSyncCredentials);
-      registrarEntradas(api, db, configuracao.hubSyncCredentials);
-      registrarTrocaDeHub(api, db);
-      registrarRecuperacaoNuvem(api, db, configuracao.hubSyncCredentials);
-      registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
-      registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
-      registrarSessaoJurado(api, db, configuracao.hubSyncCredentials);
-      registrarConfirmacaoTablet(api, db, configuracao.hubSyncCredentials);
-      registrarConfirmacaoContingencia(api, db, configuracao.hubSyncCredentials);
-      registrarLiberacao(api, db, configuracao.hubSyncCredentials);
+      registrarSnapshot(api, db, credenciais);
+      registrarEventos(api, db, credenciais);
+      registrarEntradas(api, db, credenciais);
+      registrarTrocaDeHub(api, db, instalacao !== null);
+      registrarComputadores(api, db, instalacao);
+      if (instalacao) registrarMaquinaDoParque(api, db, instalacao, credenciais, configuracao.webOrigin);
+      registrarRecuperacaoNuvem(api, db, credenciais);
+      registrarRecepcaoEvidencias(api, db, credenciais);
+      registrarConfirmacaoImpressora(api, db, credenciais);
+      registrarSessaoJurado(api, db, credenciais);
+      registrarConfirmacaoTablet(api, db, credenciais);
+      registrarConfirmacaoContingencia(api, db, credenciais);
+      registrarLiberacao(api, db, credenciais);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
-      registrarAutorizacaoColeta(api, db, configuracao.hubSyncCredentials);
-      registrarAutorizacaoImpressora(api, db, configuracao.hubSyncCredentials);
-      registrarAutorizacaoTablet(api, db, configuracao.hubSyncCredentials);
+      registrarAutorizacaoColeta(api, db, credenciais);
+      registrarAutorizacaoImpressora(api, db, credenciais);
+      registrarAutorizacaoTablet(api, db, credenciais);
     }
 
     api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {

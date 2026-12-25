@@ -7,6 +7,7 @@
     "@fastify/cors": "11.4.3",
     "@fastify/jwt": "10.2.9",
     "@fastify/rate-limit": "11.3.0",
+    "@fastify/send": "4.2.1",
     "@gestao-campeira/contracts": "workspace:*",
     "@gestao-campeira/db": "workspace:*",
     "@gestao-campeira/engines": "workspace:*",
@@ -40,6 +41,7 @@
   "exports": {
     ".": "./src/app.ts",
     "./entradas": "./src/sync/entradas.ts",
-    "./troca": "./src/sync/troca-registro.ts"
+    "./troca": "./src/sync/troca-registro.ts",
+    "./autoridade": "./src/parque/autoridade.ts"
   }
 }

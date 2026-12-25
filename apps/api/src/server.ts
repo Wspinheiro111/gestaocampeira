@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lerEmail, lerErp, lerGestaoCtg, lerPagamentos, lerProxies } from "./adapters/ambiente.js";
+import { lerEmail, lerErp, lerGestaoCtg, lerInstalacao, lerPagamentos, lerProxies } from "./adapters/ambiente.js";
 import { criarApi } from "./app.js";
 
 const portas = z.coerce.number().int().min(1).max(65_535);
@@ -13,6 +13,7 @@ const api = await criarApi({
   erp: lerErp(process.env),
   gestaoctg: lerGestaoCtg(process.env),
   email: lerEmail(process.env),
+  instalacao: lerInstalacao(process.env),
   proxiesConfiaveis: lerProxies(process.env),
   log: true,
 });

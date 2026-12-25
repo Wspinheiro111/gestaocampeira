@@ -8,6 +8,7 @@ import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { evidenciaSchema, hashEvidencia, verificarEvidencia } from "./evidencias.js";
 import { provaImpressoraSchema, verificarProvaImpressora } from "./impressora.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const nome = z.string().trim().min(1).max(100).refine((v) => !/[\u0000-\u001f\u007f-\u009f]/u.test(v));
@@ -26,12 +27,12 @@ export function validarAutorizacaoImpressora(entrada: unknown, chave: string, di
   const agora = Date.now(), inicio = Date.parse(conteudo.emitida_em), fim = Date.parse(conteudo.expira_em);
   return inicio <= agora + 60_000 && fim > agora && fim > inicio && fim - inicio <= 5 * 60_000 ? conteudo : null;
 }
-export function registrarAutorizacaoImpressora(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarAutorizacaoImpressora(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/rodeios/:id/preflight/autorizar-impressao", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params), pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success || pedido.data.client_mutation_id === pedido.data.ticket_id) return reply.code(422).send({ erro: "Confira os dados da solicitação." });
     const sessao = await exigirSessao(banco, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
-    const credencial = credenciais.find((c) => c.tenantId === sessao.tenantId);
+    const credencial = await credenciais.doComputador(sessao.tenantId, pedido.data.hub_device_id);
     if (!credencial) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const hash = createHash("sha256").update(JSON.stringify(["autorizar-impressao-v1", params.data.id, sessao.actorId, pedido.data.ticket_id, pedido.data.hub_device_id])).digest("hex");
     try {

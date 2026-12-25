@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import type { LinkAcesso } from "@gestao-campeira/contracts";
+import { origemDoPortal } from "../lib/api";
 import { convite } from "../lib/entidade";
 import { quando } from "../lib/painel";
 
 /** O link aparece só aqui, uma vez, para quem vai entregá-lo. Quem abrir primeiro é que cria a senha, então ele vai para uma pessoa só. */
 export function LinkDeAcesso({ link, nome, aoEntregar }: { link: LinkAcesso; nome: string; aoEntregar: () => void }) {
-  const [aviso, setAviso] = useState(""), url = `${window.location.origin}${link.caminho}`, ate = quando(link.expira_em), mensagem = convite(link, nome, url, ate);
+  const [aviso, setAviso] = useState(""), url = `${origemDoPortal()}${link.caminho}`, ate = quando(link.expira_em), mensagem = convite(link, nome, url, ate);
   async function copiar() {
     try { await navigator.clipboard.writeText(mensagem); setAviso("Mensagem copiada, com o link."); }
     catch { setAviso("Não deu para copiar. Selecione o endereço acima e copie à mão."); }

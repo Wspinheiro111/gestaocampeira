@@ -8,8 +8,8 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
  */
 const recusaSchema = z.object({ erro: z.string() });
 
-export async function pedirAoHub(rota: "bootstrap" | "recuperar"): Promise<unknown> {
-  const rodeio = uuidV7Schema.safeParse(process.argv[2]), token = process.env.HUB_SYNC_TOKEN;
+export async function pedirAoHub(rota: "bootstrap" | "recuperar", rodeioId: string | undefined, token = process.env.HUB_SYNC_TOKEN): Promise<unknown> {
+  const rodeio = uuidV7Schema.safeParse(rodeioId);
   if (!rodeio.success) throw new Error("Informe o identificador do rodeio, como o painel mostra em Computador do parque.");
   if (!token) throw new Error("Falta HUB_SYNC_TOKEN, a mesma credencial com que o Hub foi ligado.");
   const lida = z.coerce.number().int().min(1).max(65_535).safeParse(process.env.HUB_PORT ?? "3444");

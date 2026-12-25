@@ -17,8 +17,11 @@ export const PINS = { PATRAO: "111111", DIRETOR: "222222", JUIZ_CHEFE: "333333",
 const segredo = "chave-exclusiva-do-teste-e2e-sem-dados-reais", credencial = "credencial-exclusiva-do-teste-e2e-sem-dados-reais", segredoPagamento = "segredo-do-sandbox-exclusivo-do-teste-e2e";
 export const PRIVADOS = ["cpf", "telefone_whatsapp", "data_nascimento", "email", "responsavel_legal_cpf"];
 
-/** `preparar` recebe o banco da nuvem antes de qualquer serviço subir, e `nuvem` são variáveis a mais para ela. O Hub só liga quando o teste pede. */
-export async function montarAmbiente(nome, { preparar, nuvem = {} } = {}) {
+/**
+ * `preparar` recebe o banco da nuvem antes de qualquer serviço subir. `nuvem` são variáveis a mais para ela, e pode ser uma função que recebe os endereços sorteados.
+ * `telas` troca variáveis da compilação: sem o endereço do Hub, sai a cópia que fica na internet, e `null` não liga tela nenhuma. O Hub só liga quando o teste pede.
+ */
+export async function montarAmbiente(nome, { preparar, nuvem = {}, telas = {} } = {}) {
   const pasta = await mkdtemp(join(tmpdir(), `gestaocampeira-${nome}-e2e-`)), servicos = {}, errosPagina = [];
   const capturas = process.env.CAPTURAS;
   let browser;
@@ -33,30 +36,30 @@ export async function montarAmbiente(nome, { preparar, nuvem = {} } = {}) {
     // Quem acabou de ser desligado ainda pode estar fechando o banco: a leitura espera a vez.
     const consultar = (qual, sql, ...valores) => { const leitura = new DatabaseSync(arquivos[qual], { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
     if (preparar) alterar("nuvem", preparar);
-    await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemHub, NEXT_PUBLIC_CLOUD_API_URL: origemNuvem }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
-    const comum = { WEB_ORIGIN: origemWeb, JWT_SECRET: segredo };
+    if (telas) await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemHub, NEXT_PUBLIC_CLOUD_API_URL: origemNuvem, ...telas }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
+    const comum = { WEB_ORIGIN: origemWeb, JWT_SECRET: segredo }, daNuvem = typeof nuvem === "function" ? await nuvem({ origemNuvem, pasta }) : nuvem;
     const subirNuvem = async () => {
       servicos.nuvem = iniciar(["--filter", "@gestao-campeira/api", "start"], { ...comum, NODE_ENV: "test", DATABASE_URL: url("nuvem"), PORT: String(portaNuvem), HUB_SYNC_CREDENTIALS: JSON.stringify([{ tenantId: TENANT, token: credencial }]),
-        PAYMENT_PROVIDER: "SANDBOX", SANDBOX_WEBHOOK_SECRET: segredoPagamento, GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299", ...nuvem });
+        PAYMENT_PROVIDER: "SANDBOX", SANDBOX_WEBHOOK_SECRET: segredoPagamento, GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299", ...daNuvem });
       await aguardar(`${origemNuvem}/`, servicos.nuvem.processo);
     };
-    let device = v7();
+    let device = v7(), senha = credencial;
     const subirHub = async () => {
-      servicos.hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { ...comum, HUB_DATABASE_URL: url("hub"), HUB_PORT: String(portaHub), CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, SYNC_PUSH_INTERVAL_MS: "600", PUBLIC_PORTAL_URL: origemWeb, PRINTER_MODE: "PREVIEW_ONLY" });
+      servicos.hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { ...comum, HUB_DATABASE_URL: url("hub"), HUB_PORT: String(portaHub), CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: senha, HUB_DEVICE_ID: device, SYNC_PUSH_INTERVAL_MS: "600", PUBLIC_PORTAL_URL: origemWeb, PRINTER_MODE: "PREVIEW_ONLY" });
       await aguardar(`${origemHub}/`, servicos.hub.processo);
     };
-    /** Outro computador no lugar do que se perdeu: identificação própria e banco vazio, na mesma rede. Daqui em diante, "hub" é o banco dele. */
-    const ligarOutroHub = async identificacao => { arquivos.hub = join(pasta, `hub-${identificacao}.db`); device = identificacao; await comBanco("db:migrate", "hub"); await subirHub(); };
+    /** Outro computador no lugar do que se perdeu: identificação própria e banco vazio, na mesma rede. Daqui em diante, "hub" é o banco dele. O instalado com código traz a própria senha. */
+    const ligarOutroHub = async (identificacao, propria = credencial) => { arquivos.hub = join(pasta, `hub-${identificacao}.db`); [device, senha] = [identificacao, propria]; await comBanco("db:migrate", "hub"); await subirHub(); };
     /** Os mesmos comandos que o painel manda rodar no computador do parque: `carregar` no início, `recuperar` depois de uma troca. */
-    const rodarNoHub = async acao => (await exec("pnpm", ["--filter", "@gestao-campeira/hub-lan", acao, RODEIO], { cwd: raiz, env: { ...process.env, HUB_PORT: String(portaHub), HUB_SYNC_TOKEN: credencial }, timeout: 60_000 })).stdout;
+    const rodarNoHub = async acao => (await exec("pnpm", ["--filter", "@gestao-campeira/hub-lan", acao, RODEIO], { cwd: raiz, env: { ...process.env, HUB_PORT: String(portaHub), HUB_SYNC_TOKEN: senha }, timeout: 60_000 })).stdout;
     /** O comando que abre a primeira conta da administração, no servidor da nuvem. Devolve o endereço para criar a senha. */
     const liberarAdministracao = async (nomePessoa, email) => {
       const { stdout } = await exec("pnpm", ["--filter", "@gestao-campeira/api", "acesso-plataforma", nomePessoa, email], { cwd: raiz, env: { ...process.env, ...comum, NODE_ENV: "test", DATABASE_URL: url("nuvem") }, timeout: 60_000 });
       const achado = /^https?:\/\/\S+\/acesso#\S+$/m.exec(stdout); assert.ok(achado, `o comando não mostrou o endereço: ${stdout}`); return achado[0];
     };
     const derrubar = async qual => { const servico = servicos[qual]; delete servicos[qual]; await encerrar(servico); };
-    servicos.web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
-    await Promise.all([subirNuvem(), aguardar(`${origemWeb}/`, servicos.web.processo)]);
+    if (telas) servicos.web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
+    await Promise.all([subirNuvem(), telas ? aguardar(`${origemWeb}/`, servicos.web.processo) : undefined]);
 
     async function chamar(origem, caminho, { token, dados } = {}) {
       const resposta = await fetch(`${origem}/api/v1${caminho}`, { method: dados ? "POST" : "GET", headers: { ...(dados ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(dados ? { body: JSON.stringify(dados) } : {}) });

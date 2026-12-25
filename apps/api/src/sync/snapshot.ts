@@ -12,6 +12,8 @@ import { repetirTransacao } from "../db/transacao.js";
 import { autoridadeDoRodeio, guardarCarga } from "./carga.js";
 import type { SnapshotRodeio } from "./contrato.js";
 import { assumiuPorTroca, avisoDeTroca, trocaDe } from "./troca-registro.js";
+import { mesmoComputador } from "./credenciais.js";
+import type { CredenciaisHub } from "./credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -80,18 +82,19 @@ export async function montarSnapshot(tx: Transacao, tenantId: string, rodeioId: 
   };
 }
 
-export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/sync/claim/:rodeioId", {
     config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
   }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.object({ rodeioId: uuidV7Schema }).safeParse(request.params);
     const corpo = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: uuidV7Schema, ultima_seq: z.number().int().nonnegative().safe() }).safeParse(request.body);
     if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Confira os dados do Hub." });
     const { rodeioId } = params.data;
     const { client_mutation_id, device_id, ultima_seq } = corpo.data;
+    mesmoComputador(credencial, device_id);
     const hash = createHash("sha256").update(JSON.stringify(["claim-hub", rodeioId, device_id])).digest("hex");
     const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
       const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
@@ -127,8 +130,8 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
   api.get("/api/v1/sync/snapshot/:rodeioId", {
     config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
   }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.object({ rodeioId: uuidV7Schema }).safeParse(request.params);
     if (!params.success) return reply.code(422).send({ erro: "Rodeio inválido." });

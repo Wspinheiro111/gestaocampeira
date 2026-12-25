@@ -843,5 +843,48 @@ export const lacadores_entidade = sqliteTable("lacadores_entidade", {
   check("ck_lacadores_entidade_genero", sql`genero IS NULL OR genero IN ('M', 'F')`),
 ]);
 
+// Pedido de instalação do computador do parque. O código que se digita na máquina não fica no banco: sai do identificador com o segredo do servidor, e aqui fica só a impressão dele, para achar o pedido.
+export const codigos_instalacao = sqliteTable("codigos_instalacao", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  nome: text("nome").notNull(),
+  // A identidade nasce com o pedido. Numa troca, é a mesma que a direção já registrou para o computador que vai entrar.
+  device_id: text("device_id").notNull(),
+  codigo_hash: text("codigo_hash").notNull().unique("uq_codigos_instalacao_codigo"),
+  criado_por: text("criado_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  expira_em: text("expira_em").notNull(),
+  usado_em: text("usado_em"),
+  cancelado_em: text("cancelado_em"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_codigos_instalacao_validade", sql`expira_em > created_at`),
+  check("ck_codigos_instalacao_desfecho", sql`usado_em IS NULL OR cancelado_em IS NULL`),
+  uniqueIndex("uq_codigos_instalacao_device").on(t.device_id).where(sql`cancelado_em IS NULL`),
+  index("idx_codigos_instalacao_tenant").on(t.tenant_id, t.created_at),
+]);
+
+// Computador que se instalou com um código. A senha dele com a nuvem é calculada, nunca gravada, e deixa de valer quando a direção o retira.
+export const computadores_parque = sqliteTable("computadores_parque", {
+  device_id: text("device_id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  codigo_id: text("codigo_id").notNull().unique("uq_computadores_parque_codigo").references((): AnySQLiteColumn => codigos_instalacao.id),
+  nome: text("nome").notNull(),
+  maquina: text("maquina").notNull(),
+  versao: text("versao").notNull(),
+  // Endereço dele na rede do parque e a parte pública do certificado que os aparelhos precisam aceitar.
+  endereco: text("endereco"),
+  certificado_pem: text("certificado_pem"),
+  conferencia_json: text("conferencia_json"),
+  conferido_em: text("conferido_em"),
+  instalado_em: text("instalado_em").notNull(),
+  retirado_em: text("retirado_em"),
+  retirado_por: text("retirado_por").references((): AnySQLiteColumn => usuarios.id),
+}, (t) => [
+  check("ck_computadores_parque_retirada", sql`(retirado_em IS NULL) = (retirado_por IS NULL)`),
+  check("ck_computadores_parque_conferencia", sql`(conferencia_json IS NULL) = (conferido_em IS NULL)`),
+  check("ck_computadores_parque_endereco", sql`endereco IS NULL OR endereco GLOB 'https://[0-9]*'`),
+  index("idx_computadores_parque_tenant").on(t.tenant_id, t.instalado_em),
+]);
+
 export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));
 export const sync_outbox = sqliteView("sync_outbox").as((qb) => qb.select().from(local_event_store));

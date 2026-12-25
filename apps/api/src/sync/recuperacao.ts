@@ -8,10 +8,10 @@ import type { Transacao } from "../inscricoes/equipe.js";
 import { eventoSchema } from "./aplicar.js";
 import { autoridadeDoRodeio } from "./carga.js";
 import { snapshotSchema } from "./contrato.js";
-import { conferirToken } from "./snapshot.js";
 import { impedimento, recebidos } from "./troca.js";
 import { avisoDeTroca, trocaDe } from "./troca-registro.js";
 import type { AvisoDeTroca } from "./troca-registro.js";
+import type { CredenciaisHub } from "./credenciais.js";
 
 /*
  * O que o computador novo baixa para refazer o banco do que se perdeu: a carga do início, tudo o que a nuvem guardou por fora dela e,
@@ -68,13 +68,13 @@ async function reunir(tx: Transacao, tenant_id: string, rodeio_id: string): Prom
   };
 }
 
-export function registrarRecuperacaoNuvem(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarRecuperacaoNuvem(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   const caminho = "/api/v1/sync/recuperacao/:rodeioId";
   const paramsSchema = z.strictObject({ rodeioId: uuidV7Schema });
 
   api.get(caminho, { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = paramsSchema.safeParse(request.params), hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
     if (!params.success || !hub.success) return reply.code(422).send({ erro: "Confira o rodeio e a identificação do computador." });
@@ -86,8 +86,8 @@ export function registrarRecuperacaoNuvem(api: FastifyInstance, banco: Banco, cr
   });
 
   api.get(`${caminho}/eventos`, { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = paramsSchema.safeParse(request.params), hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
     const consulta = z.strictObject({ desde: z.coerce.number().int().nonnegative().safe() }).safeParse(request.query);

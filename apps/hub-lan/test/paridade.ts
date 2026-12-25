@@ -23,6 +23,8 @@ const TABELAS: Readonly<Record<string, "COMPARADA" | "SO_HUB" | "SO_NUVEM" | "PR
   auditoria_entidades: "SO_NUVEM", links_acesso: "SO_NUVEM",
   // Para onde vai o dinheiro da internet. O parque recebe no balcão e não fala com o provedor.
   contas_recebimento: "SO_NUVEM", cobrancas_teste: "SO_NUVEM",
+  // Quem pode falar com a nuvem é a nuvem que sabe: o computador guarda só a própria senha, fora do banco.
+  codigos_instalacao: "SO_NUVEM", computadores_parque: "SO_NUVEM",
   // A ligação é da nuvem. A cópia do quadro social vai com a carga para o balcão e sai do Hub no encerramento.
   ligacoes_gestaoctg: "SO_NUVEM", lacadores_entidade: "PROPRIA",
   // Cada lado guarda o recibo do pedido que atendeu; e o controle de migração é de cada banco.

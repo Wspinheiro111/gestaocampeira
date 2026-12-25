@@ -135,7 +135,7 @@ it("só troca com quem dirige, no número que a pessoa viu, e nunca para um comp
     expect((await trocar(op, { device_novo: v7(), ultima_seq: 2 }, papel)).statusCode, papel).toBe(403);
   }
   const antes = await verComputador(op);
-  expect(antes).toEqual({ atual: { device_id: ligacao.hubDeviceId, assumiu_em: expect.any(String), ultima_seq: 2, ultimo_registro_em: expect.any(String) }, impedimento: null, outros_rodeios: [], trocas: [] });
+  expect(antes).toEqual({ atual: { device_id: ligacao.hubDeviceId, nome: null, assumiu_em: expect.any(String), ultima_seq: 2, ultimo_registro_em: expect.any(String) }, impedimento: null, outros_rodeios: [], trocas: [], reservas: [], instalacao: false });
 
   const NOVO = v7(), novo = await ligar(op, "novo.db", NOVO);
   expect([(await novo.recuperar()).statusCode, (await novo.recuperar()).json()]).toEqual([409, { erro: "A direção ainda não passou este rodeio para este computador. Faça a troca no painel e confira a identificação." }]);

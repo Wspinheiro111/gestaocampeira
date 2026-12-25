@@ -5,6 +5,7 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { configuracaoRodeioSchema, equipeRodeioSchema, rodeioConfiguradoSchema } from "@gestao-campeira/contracts";
 import type { ConfiguracaoRodeio } from "@gestao-campeira/contracts";
+import { origemDoPortal } from "../../../lib/api";
 import { diaPorExtenso, passosDoPreparo } from "../../../lib/cadastro";
 import { usarTerminal } from "../../terminal";
 import { canchasSchema } from "./canchas";
@@ -19,7 +20,7 @@ function AbrirInscricoes({ configuracao: { rodeio, pendencias }, faltas, aoMudar
   const { ocupado, conectado, enviar } = usarTerminal(), { avisar } = usarCadastro(), [confirmando, setConfirmando] = useState(false), [recusa, setRecusa] = useState("");
   if (pendencias.length) return <section className="bloco" aria-label="Abrir as inscrições"><h3>Abrir as inscrições</h3><p>Antes disso, falta:</p><ul className="faltas">{pendencias.map((texto) => <li key={texto}>{texto}</li>)}</ul></section>;
   return <section className="bloco" aria-label="Abrir as inscrições"><h3>Abrir as inscrições</h3>
-    <p>A página <strong>{window.location.origin}/r/{rodeio.slug}</strong> entra no ar, com inscrição, Pix e pré-fila. O endereço não muda mais, e trocar data, lugar ou cartão passa a pedir motivo.</p>
+    <p>A página <strong>{origemDoPortal()}/r/{rodeio.slug}</strong> entra no ar, com inscrição, Pix e pré-fila. O endereço não muda mais, e trocar data, lugar ou cartão passa a pedir motivo.</p>
     {recusa && <p className="alerta" role="alert">{recusa}</p>}
     {!confirmando ? <div className="botoes"><button type="button" className="principal" disabled={ocupado || !conectado} onClick={() => { setRecusa(""); setConfirmando(true); }}>Abrir as inscrições…</button></div>
       : <div className="confirmacao" role="group" aria-label="Confirmar a abertura"><p>Abrir as inscrições do <strong>{rodeio.nome}</strong>, que começa {diaPorExtenso(rodeio.data_inicio)}?</p>{faltas.length > 0 && <><p>Dá para abrir assim e completar depois:</p><ul className="marcadores">{faltas.map((texto) => <li key={texto}>{texto}</li>)}</ul></>}
@@ -36,6 +37,6 @@ export function Preparacao({ aoMudar }: { aoMudar: () => void }) {
     <p>Começa {diaPorExtenso(pronto.configuracao.rodeio.data_inicio)}, em {pronto.configuracao.rodeio.local_parque}, {pronto.configuracao.rodeio.cidade}. {pronto.configuracao.inscricoes > 0 && (pronto.configuracao.inscricoes === 1 ? "1 equipe inscrita até agora." : `${pronto.configuracao.inscricoes} equipes inscritas até agora.`)}</p>
     <ol className="passos">{pronto.passos.map(({ area, titulo, texto, situacao }) => <li key={area} className="ficha"><div className="ficha-texto"><h3>{titulo} <span className={situacao === "PRONTO" ? "etiqueta etiqueta-ok" : "etiqueta"}>{SITUACAO[situacao]}</span></h3><p>{texto}</p></div><button type="button" aria-label={`Abrir ${titulo}`} onClick={() => irPara({ area })}>Abrir</button></li>)}</ol>
     {pronto.configuracao.rodeio.status === "RASCUNHO" && <AbrirInscricoes configuracao={pronto.configuracao} faltas={pronto.passos.filter(({ situacao }) => situacao === "FALTA").map(({ titulo, texto }) => `${titulo}: ${texto}`)} aoMudar={() => { configuracao.atualizar(); aoMudar(); }} />}
-    {pronto.configuracao.rodeio.status !== "RASCUNHO" && <section className="bloco" aria-label="Página do rodeio"><h3>Página do rodeio</h3><p><a href={`/r/${pronto.configuracao.rodeio.slug}`} target="_blank" rel="noreferrer">{window.location.origin}/r/{pronto.configuracao.rodeio.slug}</a></p><div className="botoes"><button type="button" onClick={() => irPara({ area: "links" })}>Cartaz com QR Code</button></div></section>}
+    {pronto.configuracao.rodeio.status !== "RASCUNHO" && <section className="bloco" aria-label="Página do rodeio"><h3>Página do rodeio</h3><p><a href={`${origemDoPortal()}/r/${pronto.configuracao.rodeio.slug}`} target="_blank" rel="noreferrer">{origemDoPortal()}/r/{pronto.configuracao.rodeio.slug}</a></p><div className="botoes"><button type="button" onClick={() => irPara({ area: "links" })}>Cartaz com QR Code</button></div></section>}
     {aberto && <section className="bloco" aria-label="No parque"><h3>No parque, antes de começar</h3><p>O pré-voo confere o Hub, a impressora, os tablets e o plano de contingência. Sem ele aprovado, o rodeio não começa.</p><p><a href={`/painel/pre-voo?rodeio=${pronto.configuracao.rodeio.id}`}>Abrir o pré-voo</a></p></section>}</>}</EstadoLeitura></section>;
 }

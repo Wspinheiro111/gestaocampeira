@@ -5,7 +5,7 @@ import { io } from "socket.io-client";
 import { avisoMidiaSchema } from "@gestao-campeira/contracts";
 import { acompanharMidia, buscarMidia } from "../../lib/acompanhar-midia";
 import type { SituacaoMidia } from "../../lib/acompanhar-midia";
-import { ehRegistro, origem } from "../../lib/api";
+import { ehRegistro, origemDoHub, SO_NO_PARQUE, TEM_HUB } from "../../lib/api";
 
 export type Endereco = { rodeioId: string; canchaId: string };
 type Leitor<T> = { parse(valor: unknown): T };
@@ -24,7 +24,7 @@ export function usarMidia<T extends { cancha: { id: string }; rodeio: { id: stri
   const esquema = useRef(leitor); esquema.current = leitor;
   useEffect(() => {
     let servico: string;
-    try { servico = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true); } catch { setFalha("O endereço do Hub não está configurado nesta tela."); return; }
+    try { servico = origemDoHub(); } catch { setFalha(TEM_HUB ? "O endereço do Hub não está configurado nesta tela." : SO_NO_PARQUE); return; }
     setBase(servico);
     const sala = { rodeio_id: rodeioId, cancha_id: canchaId };
     let naSala = false, selo: ReturnType<typeof setTimeout> | undefined;

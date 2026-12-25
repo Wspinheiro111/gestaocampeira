@@ -8,12 +8,13 @@ import { escreverAncora, estadoJuradoSchema, situacaoArmadasSchema, uuidV7Schema
 import { ancoraDoEndereco, BancoJurado, desfazerArmadaLocal, drenarFilaLocal, ErroFilaLocal, ErroHistoricoDivergente, guardarRetrato, lerAncora, lerRetrato, listarFilaLocal, registrarArmadaLocal } from "../../../../lib/offline-db";
 import type { EscopoJurado, EstadoJurado, ItemArquivo, ItemOutbox } from "../../../../lib/offline-db";
 import { acompanharCancha } from "../../../../lib/acompanhar-cancha";
-import { ehRegistro, ErroHttp, origem, requisitar } from "../../../../lib/api";
+import { ehRegistro, ErroHttp, origemDoHub, requisitar } from "../../../../lib/api";
 import { adotarHistoricoDoHub, concluirDecididas, localizarAusentes, tentarNovamente } from "../../../../lib/conferencia-jurado";
 import type { ConsultarArmadas } from "../../../../lib/conferencia-jurado";
 import { prepararShellJurado } from "../../../../lib/shell-jurado";
 import { criarSinaisJurado } from "../../../../lib/audio-haptics";
 import { apagarSessaoJurado, guardarSessaoJurado, lancamentosEstavamAbertos, lerSessaoJurado, marcarLancamentosAbertos } from "../../../../lib/sessao-jurado";
+import { SoNoParque } from "../../../so-no-parque";
 import { DialogoComissao, PainelConferencia } from "./conferencia";
 
 type Decisao = "POSITIVA" | "NEGATIVA" | "REPETICAO" | "FALTA" | "WO";
@@ -111,7 +112,7 @@ function ConsultaJurado() {
   }, [ultimaArmada]);
 
   async function ler(tokenAtual: string, sinal?: AbortSignal): Promise<EstadoJurado> {
-    const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true), conhecida = await comBanco((banco) => ancoraDoEndereco(banco, rodeio, canchaId));
+    const hub = origemDoHub(), conhecida = await comBanco((banco) => ancoraDoEndereco(banco, rodeio, canchaId));
     const resposta = await requisitar(`/api/v1/canchas/${encodeURIComponent(canchaId)}/estado-jurado${conhecida ? `?ancora=${escreverAncora(conhecida)}` : ""}`, tokenAtual, undefined, hub, sinal);
     const retrato = estadoJuradoSchema.parse(resposta);
     if (retrato.cancha_id !== canchaId || retrato.rodeio_id !== rodeio) throw new Error("O Hub respondeu com dados de outra cancha ou rodeio.");
@@ -135,7 +136,7 @@ function ConsultaJurado() {
     recuperacao.current = controle; setExpiraEm(validade);
     void controle.atualizar();
   }
-  const consultarArmadas = (credencial: string): ConsultarArmadas => async (ids) => situacaoArmadasSchema.parse(await requisitar(`/api/v1/canchas/${encodeURIComponent(canchaId)}/armadas/situacao?ids=${ids.join(",")}`, credencial, undefined, origem(process.env.NEXT_PUBLIC_HUB_API_URL, true), AbortSignal.timeout(10_000))).armadas;
+  const consultarArmadas = (credencial: string): ConsultarArmadas => async (ids) => situacaoArmadasSchema.parse(await requisitar(`/api/v1/canchas/${encodeURIComponent(canchaId)}/armadas/situacao?ids=${ids.join(",")}`, credencial, undefined, origemDoHub(), AbortSignal.timeout(10_000))).armadas;
   async function verificarFila(retrato: EstadoJurado) {
     const leitura = ++leituraFila.current, geracaoAtual = geracao.current, escopo = escopoDe(retrato);
     const vale = () => ativa.current && leitura === leituraFila.current && geracaoAtual === geracao.current;
@@ -177,7 +178,7 @@ function ConsultaJurado() {
     if (!logado || !token.current) return;
     const credencial = token.current;
     let hub: string;
-    try { hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true); } catch { return; }
+    try { hub = origemDoHub(); } catch { return; }
     const controle = acompanharCancha<EstadoJurado>({
       ler: async (sinal) => { const marco = marcoLocal.current, retrato = await ler(credencial, sinal); await receber.current(retrato, marco); return retrato; },
       aoMudar: (situacao) => { if (ativa.current && token.current === credencial) setContatoHub({ responde: situacao.confirmado, motivo: situacao.mensagem }); },
@@ -219,7 +220,7 @@ function ConsultaJurado() {
     encerrarSessao(); setSituacaoSync(""); setErroFila(""); setAvisoArmada(""); setOcupado(true);
     try {
       if (!uuidV7Schema.safeParse(canchaId).success || !uuidV7Schema.safeParse(rodeio).success) throw new Error("O endereço da cancha está incompleto. Peça outro link à organização.");
-      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const hub = origemDoHub();
       const login = await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin: pinInformado }, hub);
       if (!ehRegistro(login) || typeof login.token !== "string" || !["JUIZ", "JUIZ_CHEFE"].includes(String(login.papel))) throw new Error("Este PIN não pertence a um jurado autorizado.");
       const retrato = await ler(login.token);
@@ -277,7 +278,7 @@ function ConsultaJurado() {
       }
       if (!atual()) return;
       setEnviando(true); setSituacaoSync("");
-      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const hub = origemDoHub();
       const resultado = await comBanco((banco) => drenarFilaLocal(banco, escopo, async (item, contexto) => {
         const caminho = item.cancelamento ? "julgamentos-desfeitos-offline" : "julgamentos";
         const consulta = `?confirmacao=${contexto.confirmacao}${contexto.ancora ? `&ancora=${escreverAncora(contexto.ancora)}` : ""}`;
@@ -444,7 +445,7 @@ function ConsultaJurado() {
     <p className="jurado-aviso">Terminal em desenvolvimento: não utilize em rodeio oficial antes da validação completa. A autenticação inicial exige conexão com o Hub.</p>
     <button type="button" disabled={ocupado} onClick={() => void prepararTela()}>Guardar tela básica neste aparelho</button>
     {situacaoTela && <p role="status">{situacaoTela}</p>}
-    {!estado ? <form onSubmit={entrar}><label>PIN do jurado<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} required /></label><button disabled={ocupado}>{ocupado ? "Consultando…" : "Consultar cancha"}</button></form> : <>
+    {!estado ? <SoNoParque><form onSubmit={entrar}><label>PIN do jurado<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} required /></label><button disabled={ocupado}>{ocupado ? "Consultando…" : "Consultar cancha"}</button></form></SoNoParque> : <>
       <section aria-live="polite" className="consulta-brete"><h2>{divergente || parada ? "Na brete, só neste aparelho (sem confirmação do Hub)" : "Na brete"}</h2>
         {equipe && membro && equipe.ponteiro ? <><p className="consulta-nome">{membro.nome}</p><p>Equipe {equipe.codigo} · Laçador {equipe.ponteiro.ordem_membro} de {equipe.membros.length} · Armada {equipe.ponteiro.numero_tentativa}</p></> : <p>Não há equipe na brete.</p>}
         {estado.volta && <p>{estado.volta.modalidade_nome} · Volta {estado.volta.numero}</p>}

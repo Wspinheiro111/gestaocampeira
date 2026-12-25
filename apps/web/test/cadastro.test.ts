@@ -153,7 +153,7 @@ describe("equipe e preparação", () => {
 
 describe("computador do parque", () => {
   const antigo = v7(), novo = v7(), em = "2026-12-23T10:00:00.000Z";
-  const atual = (device_id: string, ultima_seq: number) => ({ device_id, assumiu_em: em, ultima_seq, ultimo_registro_em: em });
+  const atual = (device_id: string, ultima_seq: number) => ({ device_id, nome: null, assumiu_em: em, ultima_seq, ultimo_registro_em: em });
   const troca = (device_novo: string, ultima_seq: number) => ({ device_anterior: antigo, device_novo, ultima_seq, criado_em: em, motivo: "Notebook caiu na água", por: "Patrão" });
   it("ensina a preparar o novo só enquanto ele não manda o primeiro registro", () => {
     expect(esperaComputadorNovo({ atual: null, trocas: [] })).toBe(false);

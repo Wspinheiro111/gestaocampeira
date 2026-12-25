@@ -280,7 +280,7 @@ export function passosDoPreparo({ canchas, provas, equipe, patrocinadores }: { c
 
 // ---- Links do dia
 export type LinkDoDia = { nome: string; para: string; url: string };
-/** Endereços de cada terminal. A origem é a do próprio painel: é o mesmo site que os aparelhos do parque abrem. */
+/** Endereços de cada terminal. A origem é o computador do parque, que entrega as telas dentro da rede de lá. */
 export function linksDoDia(origem: string, rodeio: string, canchas: readonly { id: string; nome: string; ativa: 0 | 1 }[]): { grupo: string; links: LinkDoDia[] }[] {
   return [
     { grupo: "Todo o rodeio", links: [{ nome: "Secretaria", para: "Computador do balcão, com o PIN da secretaria", url: `${origem}/secretaria?rodeio=${rodeio}` }, { nome: "Painel do rodeio", para: "Sorteio, homologação e prêmios, com PIN da comissão", url: `${origem}/painel/rodeio?rodeio=${rodeio}` }] },

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { configuracaoRodeioSchema, rodeioConfiguradoSchema, UFS } from "@gestao-campeira/contracts";
 import type { RodeioConfigurado } from "@gestao-campeira/contracts";
+import { origemDoPortal } from "../../../lib/api";
 import { lerDataDigitada, mostrarData, reais } from "../../../lib/balcao-secretaria";
 import { diaPorExtenso, formularioDoRodeio, lerRodeio, rodeioExigeMotivo, rodeioNovo, slugDoNome, ultimoDiaDoCartao } from "../../../lib/cadastro";
 import type { FormularioRodeio } from "../../../lib/cadastro";
@@ -24,7 +25,7 @@ function Campos({ valores, mudar, enderecoTravado }: { valores: FormularioRodeio
     <Secao titulo="O rodeio">
       <Texto rotulo="Nome do rodeio" caminho="nome" valor={valores.nome} maxLength={120} placeholder="12º Rodeio Crioulo da Querência" largo aoMudar={(nome) => mudar({ nome, ...(acompanha ? { slug: slugDoNome(nome) } : {}) })} />
       <Texto rotulo="Endereço na internet" caminho="slug" valor={valores.slug} maxLength={80} largo autoCapitalize="none" readOnly={enderecoTravado} aoMudar={(slug) => mudar({ slug: slug.toLowerCase() })}
-        dica={enderecoTravado ? <>As inscrições já abriram e o endereço foi divulgado: ele não muda mais. <strong>{window.location.origin}/r/{valores.slug}</strong></> : <>O público abre <strong>{window.location.origin}/r/{valores.slug || "…"}</strong>. Depois de abrir as inscrições, não muda mais.</>} />
+        dica={enderecoTravado ? <>As inscrições já abriram e o endereço foi divulgado: ele não muda mais. <strong>{origemDoPortal()}/r/{valores.slug}</strong></> : <>O público abre <strong>{origemDoPortal()}/r/{valores.slug || "…"}</strong>. Depois de abrir as inscrições, não muda mais.</>} />
       <Texto rotulo="Parque" caminho="local_parque" valor={valores.local_parque} maxLength={120} aoMudar={(local_parque) => mudar({ local_parque })} />
       <Texto rotulo="Cidade" caminho="cidade" valor={valores.cidade} maxLength={80} aoMudar={(cidade) => mudar({ cidade })} />
       <Escolha rotulo="Estado" caminho="uf" valor={valores.uf} opcoes={ESTADOS} curto aoMudar={(uf) => mudar({ uf })} />

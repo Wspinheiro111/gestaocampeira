@@ -4,7 +4,7 @@ import type { ACOES_ENTIDADE } from "@gestao-campeira/contracts";
 import type { Transacao } from "../rodeios/mutacao.js";
 
 type Autor = { origem: "ADMINISTRACAO" | "ENTIDADE"; actorId: string } | { origem: "PROPRIA_PESSOA" | "COMANDO" | "PROVEDOR"; actorId: null };
-type Registro = { tenantId: string; autor: Autor; agora: string; entidade: "tenants" | "usuarios" | "ligacoes_gestaoctg" | "contas_recebimento" | "cobrancas_teste"; id: string; acao: keyof typeof ACOES_ENTIDADE; motivo: string; anterior: unknown; novo: unknown };
+type Registro = { tenantId: string; autor: Autor; agora: string; entidade: "tenants" | "usuarios" | "ligacoes_gestaoctg" | "contas_recebimento" | "cobrancas_teste" | "codigos_instalacao" | "computadores_parque"; id: string; acao: keyof typeof ACOES_ENTIDADE; motivo: string; anterior: unknown; novo: unknown };
 
 /** Registra o que muda na entidade fora de um rodeio. Dentro de um rodeio, o lugar é `audit_logs`. */
 export async function auditarEntidade(tx: Transacao, { tenantId, autor, agora, entidade, id, acao, motivo, anterior, novo }: Registro): Promise<void> {

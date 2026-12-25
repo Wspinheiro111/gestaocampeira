@@ -9,6 +9,7 @@ import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { evidenciaSchema, hashEvidencia, verificarEvidencia } from "./evidencias.js";
 import { provaImpressoraSchema, verificarProvaImpressora } from "./impressora.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, prova: provaImpressoraSchema,
@@ -17,13 +18,13 @@ const retornoSchema = z.strictObject({ rodeio_id: uuidV7Schema, impressora_confi
 const tecnicaSchema = z.object({ versao: z.literal(1), hub_device_id: uuidV7Schema, client_mutation_id: uuidV7Schema, assinatura: z.string().regex(/^[0-9a-f]{64}$/) });
 const reciboTecnicoSchema = z.object({ evidencia: evidenciaSchema });
 
-export function registrarConfirmacaoImpressora(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarConfirmacaoImpressora(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/rodeios/:id/preflight/confirmar-impressora", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
     const pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success) return reply.code(422).send({ erro: "Confira o ticket impresso e a solicitação." });
     const sessao = await exigirSessao(banco, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
-    const emissor = credenciais.find((item) => item.tenantId === sessao.tenantId);
+    const emissor = await credenciais.doComputador(sessao.tenantId, pedido.data.prova.conteudo.device_id);
     if (!emissor) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const { prova, client_mutation_id, codigo_impresso } = pedido.data;
     const codigoHash = createHash("sha256").update(codigo_impresso).digest("hex");

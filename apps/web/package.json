@@ -24,7 +24,8 @@
     "test:e2e:recebimento": "node test/e2e/recebimento.mjs",
     "test:e2e:simultanea": "node test/e2e/operacao-simultanea.mjs",
     "test:e2e:comissao": "node test/e2e/decisao-comissao.mjs",
-    "test:e2e:troca": "node test/e2e/troca-do-computador.mjs"
+    "test:e2e:troca": "node test/e2e/troca-do-computador.mjs",
+    "test:e2e:computadores": "node test/e2e/computadores.mjs"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:^",

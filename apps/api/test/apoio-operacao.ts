@@ -56,12 +56,12 @@ export async function prepararFinais(db: Banco["db"], quantidade: number, ajuste
 }
 
 /** Nuvem e Hub reais com o rodeio de demonstração em andamento. `preparar` ajusta a nuvem antes de o Hub copiar os dados. */
-export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["db"], cloud: Cloud) => Promise<unknown>) {
+export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["db"], cloud: Cloud) => Promise<unknown>, instalacao?: Parameters<typeof criarApi>[0]["instalacao"]) {
   const copia = await modelo.copiar();
   const hubDeviceId = v7();
   const nuvem = await openDatabase({ url: copia.url("cloud.db") }), local = await openDatabase({ url: copia.url("hub.db") });
   const opcoes = { jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example" };
-  const cloud = await criarApi({ ...opcoes, databaseUrl: copia.url("cloud.db"), hubSyncCredentials: [{ tenantId: TENANT, token: syncToken }],
+  const cloud = await criarApi({ ...opcoes, databaseUrl: copia.url("cloud.db"), hubSyncCredentials: [{ tenantId: TENANT, token: syncToken }], ...(instalacao ? { instalacao } : {}),
     pagamentos: { provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } });
   await preparar?.(nuvem.db, cloud);
   const cloudApiUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });

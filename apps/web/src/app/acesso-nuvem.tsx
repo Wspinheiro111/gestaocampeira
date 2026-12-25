@@ -8,6 +8,7 @@ import { esqueciSenhaRespostaSchema, esqueciSenhaSchema, roleSchema, VALIDADE_PE
 import { origem, requisitar } from "../lib/api";
 import { lerUsuarioDaNuvem } from "../lib/sessao-jurado";
 import { esquecerSessao, sessaoRecente } from "../lib/sessao-recente";
+import { QuandoPronta } from "./quando-pronta";
 import type { Sessao } from "./terminal";
 
 export type AcessoNuvem = { papeis: readonly Sessao["papel"][]; recusa: string };
@@ -54,8 +55,12 @@ function EsqueciSenha({ inicial, aoVoltar }: { inicial: string; aoVoltar: () => 
     {erro && <p className="alerta" role="alert">{erro}</p>}<button className="principal" disabled={ocupado}>{ocupado ? "Pedindo…" : "Pedir o link"}</button><button type="button" className="link" disabled={ocupado} onClick={aoVoltar}>Voltar à entrada</button></form>;
 }
 
+type Entrada = { botao: string; acesso: AcessoNuvem; aoEntrar: (sessao: Sessao) => string | null };
+
 /** Entrada pela internet, com e-mail e senha. `aoEntrar` devolve o motivo quando a pessoa certa não é esta. */
-export function FormularioNuvem({ botao, acesso, aoEntrar }: { botao: string; acesso: AcessoNuvem; aoEntrar: (sessao: Sessao) => string | null }) {
+export function FormularioNuvem(entrada: Entrada) { return <QuandoPronta><Preencher {...entrada} /></QuandoPronta>; }
+
+function Preencher({ botao, acesso, aoEntrar }: Entrada) {
   const [email, setEmail] = useState(""), [senha, setSenha] = useState(""), [entidade, setEntidade] = useState("");
   const [erro, setErro] = useState(""), [ocupado, setOcupado] = useState(false), [esqueceu, setEsqueceu] = useState(false), campo = useRef<HTMLInputElement>(null), campoSenha = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!esqueceu) campo.current?.focus(); }, [esqueceu]);

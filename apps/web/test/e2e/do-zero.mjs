@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { CHAVE_DO_CTG, subirAsaas } from "./asaas-local.mjs";
 import { montarParque } from "./maquina-limpa.mjs";
 import { CORREIO, DOMINIO, montarServidor, ORIGEM } from "./servidor-nuvem.mjs";
+import { naTela } from "./servicos.mjs";
 
 // Do servidor alugado ao computador do parque pronto, só com o que uma pessoa sem programação faz: comandos do guia, telas e nada de banco semeado.
 // Um CTG nasce pela tela, recebe pela internet, monta o rodeio, vende uma inscrição e instala o computador dele numa máquina vazia.
@@ -69,6 +70,7 @@ try {
   etapa("Do zero ao computador do parque: CTG, conta, rodeio, inscrição paga e instalação, só por telas e comandos. O Asaas é uma imitação local.");
 } catch (erro) {
   if (capturas) for (const contexto of navegador?.navegador.contexts() ?? []) for (const pagina of contexto.pages()) { await mkdir(capturas, { recursive: true }); await pagina.screenshot({ path: join(capturas, `falhou-${Date.now()}.png`), fullPage: true }).catch(() => undefined); }
+  for (const contexto of navegador?.navegador.contexts() ?? []) for (const pagina of contexto.pages()) console.error(`== página ${await naTela(pagina)}`);
   if (servidor) console.error(await servidor.rodar("bash", ["-c", 'for nome in api vigia; do echo "== $nome"; docker logs --tail 40 "campeira-nuvem-$nome-1" 2>&1; done']).catch(() => "Sem registros da nuvem."));
   if (computador) console.error(await parque.diario(computador)); throw erro;
 } finally { await navegador?.navegador.close(); await parque?.fechar(); await servidor?.fechar(); await asaas.fechar(); }

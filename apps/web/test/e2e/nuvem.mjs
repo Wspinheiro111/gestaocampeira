@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { v7 } from "uuid";
 import { COPIAS, CORREIO, docker, DOMINIO, montarServidor, ORIGEM } from "./servidor-nuvem.mjs";
+import { naTela } from "./servicos.mjs";
 
 // A nuvem publicada como numa hospedagem: instalar, ligar correio e cópias de fora, trocar de versão, desfazer a versão que não liga, voltar uma cópia e recuperar tudo em outro servidor.
 const DONA = "dona@campeira.test", SENHA = "galpao-de-madeira", capturas = process.env.CAPTURAS_E2E, hora = () => new Date().toISOString().slice(11, 19);
@@ -93,4 +94,5 @@ try {
   assert.deepEqual(await configuracao(), antesDePerder); assert.deepEqual(await ctgs(), ["CTG Primeiro", "CTG Segundo"]); certo(await nuvem(["copiar"]), "Cópia guardada fora do servidor."); certo(await nuvem(["ensaiar"])); certo(await nuvem(["situacao"]), "Certo     Sistema na internet", "Certo     Cópia fora do servidor");
   await recarregar(); await pagina.getByRole("button", { name: /CTG Primeiro/ }).waitFor(); await capturar("3-servidor-novo"); assert.deepEqual(erros, []);
   etapa("Nuvem validada: instalação, certificado, troca de versão, volta sozinha, avisos, cópia e servidor novo.");
+} catch (erro) { for (const contexto of navegador?.navegador.contexts() ?? []) for (const pagina of contexto.pages()) console.error(`== página ${await naTela(pagina)}`); throw erro;
 } finally { await navegador?.navegador.close(); await servidor.fechar(); }

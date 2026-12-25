@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { v7 } from "uuid";
-import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
+import { aguardar, encerrar, exec, iniciar, naTela, portaLivre, raiz } from "./servicos.mjs";
 
 // Nuvem, Hub e web de verdade, cada um no seu processo e com o seu banco temporário de demonstração.
 export const TENANT = "018f7f11-0000-7000-8000-000000000001", RODEIO = "018f7f11-0000-7000-8000-000000000002", SLUG = "38-rodeio-santo-angelo";
@@ -105,8 +105,7 @@ export async function montarAmbiente(nome, { preparar, nuvem = {}, telas = {} } 
     const falhou = async () => {
       for (const [qual, servico] of Object.entries(servicos)) console.error(`--- ${qual} ---\n${servico.saida()}`);
       for (const [pagina, linhas] of diarios) {
-        const tela = pagina.isClosed() ? "página fechada" : await pagina.evaluate(() => `${location.pathname} (${document.visibilityState})\n${[...document.querySelectorAll("h1, h2, [role=alert], [role=status], dialog[open]")].map(item => item.textContent.trim()).filter(Boolean).join(" | ").slice(0, 600)}`).catch(erro => `sem resposta da página: ${erro.message}`);
-        console.error(`--- página ${tela} ---\n${linhas.join("\n")}`);
+        console.error(`--- página ${await naTela(pagina)} ---\n${linhas.join("\n")}`);
       }
       if (capturas) { await mkdir(capturas, { recursive: true }); for (const [i, contexto] of browser.contexts().entries()) for (const [j, pagina] of contexto.pages().entries()) await pagina.screenshot({ path: join(capturas, `falha-${i}-${j}.png`), fullPage: true }).catch(() => undefined); }
     };

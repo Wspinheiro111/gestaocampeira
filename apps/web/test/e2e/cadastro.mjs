@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { RODEIO, montarAmbiente } from "./ambiente.mjs";
+import { C1, RODEIO, SLUG as DEMONSTRACAO, montarAmbiente } from "./ambiente.mjs";
 
 // Painel de antes do rodeio com nuvem, Hub e web reais: do rodeio em branco à página pública no ar, com quem pode e quem não pode mexer em cada coisa.
 const ambiente = await montarAmbiente("cadastro", { preparar: db => {
@@ -25,6 +25,14 @@ try {
   const recado = (texto, pagina = mesa) => pagina.getByRole("status").getByText(texto, { exact: false }).waitFor();
   const abas = (pagina = mesa) => pagina.getByRole("navigation", { name: "Áreas do cadastro" }), aba = nome => abas().getByRole("button", { name: nome, exact: true }).click();
   const campo = (nome, escopo = mesa) => escopo.getByLabel(nome, { exact: true }), botao = (nome, escopo = mesa) => escopo.getByRole("button", { name: nome, exact: true });
+
+  // Com internet lenta, a página aparece antes do programa que a faz funcionar. Até ele chegar não há onde digitar: o que alguém escrevesse ali se perderia, sem aviso.
+  const semPrograma = await novaPagina({ javaScriptEnabled: false });
+  for (const caminho of ["/painel", "/painel/cadastro", "/painel/ctg", "/painel/computadores", "/painel/pre-voo", `/painel/rodeio?rodeio=${RODEIO}`, "/plataforma", "/acesso", `/secretaria?rodeio=${RODEIO}`, `/jurado/${C1}?rodeio=${RODEIO}`, `/jurado/${C1}/operacao?rodeio=${RODEIO}`, `/narrador/${C1}?rodeio=${RODEIO}`, `/r/${DEMONSTRACAO}`]) {
+    assert.equal((await semPrograma.goto(`${origemWeb}${caminho}`)).status(), 200, caminho); assert.equal(await semPrograma.locator("form, input, select, textarea").count(), 0, `campo morto em ${caminho}`);
+  }
+  const lenta = await novaPagina(); await lenta.route(/\.js(\?|$)/, async rota => { await new Promise(resolve => setTimeout(resolve, 1_500)); await rota.continue(); }); await lenta.goto(endereco, { waitUntil: "commit" });
+  await entrar(lenta, "patrao@sentinela.com.br", SENHA); await lenta.getByRole("heading", { name: "Rodeios da entidade" }).waitFor(); await lenta.close();
 
   // A raiz leva às três portas do painel; um link com o rodeio marcado continua marcado.
   await mesa.goto(origemWeb); await mesa.waitForURL(`${origemWeb}/painel`); await mesa.getByRole("heading", { name: "O que você vai fazer?" }).waitFor(); await capturar(mesa, "1-portas");

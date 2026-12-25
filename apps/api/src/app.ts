@@ -6,15 +6,29 @@ import Fastify, { LogController } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { bancoOcupado, canchas, databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
+import { registrarAcesso } from "./acesso/rotas.js";
+import { criarEmail, emailConfigSchema } from "./adapters/email.js";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { registrarMinhaEntidade } from "./gestaoctg/rotas.js";
+import { registrarRecebimento } from "./financeiro/rotas-recebimento.js";
+import { registrarPlataforma } from "./plataforma/rotas.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarSincronizacao } from "./realtime/sincronizacao.js";
 import { criarPlacar } from "./realtime/placar.js";
 import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
+import { criarCredenciais, ErroDeComputador } from "./sync/credenciais.js";
 import { registrarEventos } from "./sync/eventos.js";
+import { registrarReenvio } from "./sync/reenvio.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
+import { conferirHubVazio, registrarGuardaDoHubVazio } from "./sync/hub-vazio.js";
+import { registrarInicioDoParque } from "./sync/inicio.js";
+import { registrarSituacaoDoHub } from "./sync/situacao.js";
 import { registrarSnapshot } from "./sync/snapshot.js";
 import { registrarEntradas } from "./sync/entradas.js";
+import { registrarRecuperacaoNuvem } from "./sync/recuperacao.js";
+import { registrarRecuperacaoHub } from "./sync/recuperar.js";
+import { registrarGuardaDaTroca } from "./sync/troca-registro.js";
+import { registrarTrocaDeHub } from "./sync/troca.js";
 import { registrarCaixa } from "./caixa/rotas.js";
 import { registrarOrdem } from "./voltas/ordem.js";
 import { registrarChamada } from "./cancha/chamar.js";
@@ -23,7 +37,9 @@ import { registrarDesfazer } from "./cancha/desfazer.js";
 import { registrarDesfazerOffline } from "./cancha/desfazer-offline.js";
 import { registrarRevisao } from "./cancha/revisar.js";
 import { registrarRecusadas } from "./cancha/recusadas.js";
+import { registrarWo } from "./cancha/wo.js";
 import { registrarPrevia } from "./cancha/previa.js";
+import { registrarArmadas } from "./cancha/armadas.js";
 import { registrarHomologacao } from "./cancha/homologar.js";
 import { registrarAcordoRacha } from "./cancha/racha.js";
 import { registrarPremiacao } from "./cancha/premiacao.js";
@@ -45,20 +61,36 @@ import { registrarAutorizacaoTablet, registrarVerificacaoTabletOperador } from "
 import { registrarEstadoJurado, registrarEstadoNarrador } from "./cancha/estado-jurado.js";
 import { registrarEncerramento } from "./rodeios/encerrar.js";
 import { registrarInicioRodeio } from "./rodeios/iniciar.js";
-import { PAPEIS_CADASTRO, registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
+import { registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadastro.js";
+import { PAPEIS_CADASTRO } from "./rodeios/mutacao.js";
+import { registrarEquipe } from "./rodeios/equipe.js";
+import { registrarOrganizacao } from "./rodeios/organizacao.js";
+import { registrarAuditoria } from "./rodeios/auditoria.js";
+import { registrarPainel } from "./rodeios/painel.js";
+import { registrarPatrocinadores } from "./rodeios/patrocinadores.js";
 import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 import { registrarRecompraPublica } from "./prefila/recompra.js";
 import { criarErp, erpSchema } from "./adapters/erp.js";
+import { criarGestaoCtg, gestaoctgConfigSchema } from "./adapters/gestaoctg.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
+import { registrarBuscaEntidades, registrarCadastroEntidades } from "./inscricoes/entidades.js";
 import { registrarBalcao } from "./inscricoes/rotas-balcao.js";
+import { registrarConsultaBalcao } from "./inscricoes/consulta-balcao.js";
 import { registrarDecisoesOnline } from "./inscricoes/rotas-online.js";
 import { registrarCreditos } from "./financeiro/creditos.js";
 import { registrarPagamentoPremio, registrarPremios } from "./financeiro/premios.js";
 import { registrarFechamento, registrarFechamentoNuvem } from "./financeiro/rotas-fechamento.js";
 import { registrarWebhooks } from "./financeiro/webhooks.js";
+import { criarCanalMidia } from "./midia/canal.js";
+import { registrarMidia } from "./midia/rotas.js";
 import { ErroDocumento } from "./impressoes/documentos.js";
+import { instalacaoSchema, prepararInstalacao } from "./parque/instalacao.js";
+import { registrarMaquinaDoParque } from "./parque/maquina.js";
+import { origemDoParque } from "./parque/origem.js";
+import { registrarComputadores } from "./parque/rotas.js";
+import { registrarSaude } from "./nuvem/saude.js";
 import { registrarImpressoes } from "./impressoes/rotas.js";
 import type { EnviarImpressora } from "./impressoes/rotas.js";
 
@@ -94,6 +126,12 @@ const configSchema = z.object({
   pagamentos: pagamentosSchema.optional(),
   /** Só a nuvem envia: é ela que recebe tudo o que entra online depois do encerramento. */
   erp: erpSchema.optional(),
+  /** Só a nuvem consulta: CTG, patrão e laçadores do GestãoCTG. Sem isso, o cadastro é digitado. */
+  gestaoctg: gestaoctgConfigSchema.optional(),
+  /** Só a nuvem usa: instala o computador do parque com um código e dá a ele uma senha própria. */
+  instalacao: instalacaoSchema.optional(),
+  /** Só a nuvem envia: link para quem esqueceu a senha. Sem isso, o link sai pela patronagem ou pela administração. */
+  email: emailConfigSchema.optional(),
   // Endereços do proxy HTTPS. Sem isso, todos os aparelhos chegam com o IP do proxy e dividem o mesmo limite de tentativas.
   proxiesConfiaveis: z.array(z.string().trim().min(1)).default([]),
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
@@ -106,6 +144,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
   if (configuracao.servico === "HUB" && !configuracao.databaseUrl.startsWith("file:")) {
     throw new Error("O Hub exige um banco LibSQL em arquivo local.");
   }
+  const instalacao = configuracao.servico === "NUVEM" && configuracao.instalacao ? await prepararInstalacao(configuracao.instalacao) : null;
   const audiencia = configuracao.servico === "NUVEM" ? "campeira-cloud" : "campeira-hub";
   const api = Fastify({
     logger: configuracao.log ?? false,
@@ -118,7 +157,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
   });
   api.addHook("onClose", () => client.close());
   try {
-    await api.register(cors, { origin: configuracao.webOrigin });
+    await api.register(cors, { origin: instalacao ? origemDoParque(db, configuracao.webOrigin) : configuracao.webOrigin });
     await api.register(jwt, {
       secret: configuracao.jwtSecret,
       sign: { algorithm: "HS256", iss: "gestaocampeira", aud: audiencia, expiresIn: "8h" },
@@ -128,7 +167,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
     }) });
     api.setErrorHandler((erro, request, reply) => {
-      if (erro instanceof ErroDeSessao || erro instanceof ErroDocumento) return reply.code(erro.statusCode).send({ erro: erro.message });
+      if (erro instanceof ErroDeSessao || erro instanceof ErroDeComputador || erro instanceof ErroDocumento) return reply.code(erro.statusCode).send({ erro: erro.message });
       if (typeof erro === "object" && erro !== null && "statusCode" in erro && typeof erro.statusCode === "number"
           && erro.statusCode >= 400 && erro.statusCode < 500) {
         return reply.code(erro.statusCode).send({ erro: erro.statusCode === 429 ? "Muitas tentativas. Aguarde um minuto." : "Requisição inválida." });
@@ -141,9 +180,13 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     const nuvemConfigurada = Boolean(configuracao.cloudApiUrl && configuracao.hubSyncToken && configuracao.hubDeviceId);
     const sincronizacao = configuracao.servico === "HUB" ? criarSincronizacao(api, db, nuvemConfigurada) : null;
     api.decorate("sincronizacao", sincronizacao);
-    const io = criarSalas(api, db, configuracao.webOrigin, sincronizacao ? async (socket, rodeioId) => { socket.emit("sistema:sync_status", await sincronizacao.ler(rodeioId)); } : undefined);
+    const hubVazio = configuracao.servico === "HUB" ? conferirHubVazio(db) : null;
+    const io = criarSalas(api, db, configuracao.webOrigin, sincronizacao ? async (socket, rodeioId) => { socket.emit("sistema:sync_status", await sincronizacao.ler(rodeioId)); } : undefined, hubVazio);
+    criarCanalMidia(api, db);
     const placar = criarPlacar(api, db);
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
+    if (configuracao.servico === "HUB") registrarGuardaDaTroca(api, db, configuracao.hubDeviceId);
+    if (hubVazio) registrarGuardaDoHubVazio(api, hubVazio);
     registrarAutenticacao(api, db);
     registrarConsultaPreFila(api, db);
     registrarConsultaModalidades(api, db);
@@ -152,10 +195,16 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     registrarCreditos(api, db, configuracao.jwtSecret, configuracao.servico);
     const erp = configuracao.servico === "NUVEM" && configuracao.erp ? criarErp(configuracao.erp) : undefined;
     registrarFechamento(api, db, configuracao.servico, erp);
+    registrarMidia(api, db, configuracao.servico);
+    registrarPainel(api, db, configuracao.servico);
+    registrarAuditoria(api, db);
     if (configuracao.servico === "HUB") {
       await placar.restaurar();
       registrarSnapshotPlacar(api, db);
+      registrarSituacaoDoHub(api, db, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarInicioDoParque(api, db);
       registrarBootstrap(api, db, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarRecuperacaoHub(api, db, placar, configuracao.cloudApiUrl, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarCaixa(api, db, configuracao.perfilTermico);
       registrarOrdem(api, db);
       registrarChamada(api, db);
@@ -166,7 +215,9 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarDesfazerOffline(api, db);
       registrarRevisao(api, db, configuracao.jwtSecret, placar);
       registrarRecusadas(api, db, configuracao.jwtSecret);
+      registrarWo(api, db, configuracao.jwtSecret, placar);
       registrarPrevia(api, db);
+      registrarArmadas(api, db);
       registrarHomologacao(api, db, configuracao.jwtSecret);
       registrarAcordoRacha(api, db, configuracao.jwtSecret);
       registrarPremiacao(api, db, configuracao.jwtSecret);
@@ -176,20 +227,21 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarDiagnosticoBanco(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarEnsaio(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarGeracaoEvidencias(api, db, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId, configuracao.cloudApiUrl);
-      registrarTesteImpressora(api, db, configuracao.perfilTermico, entrada.enviarImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
+      registrarTesteImpressora(api, db, configuracao.perfilTermico, configuracao.portalUrl, entrada.enviarImpressora, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTabletHub(api, configuracao.webOrigin, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarColetaOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarTesteContingencia(api, diretorioBanco, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarImpressaoOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarVerificacaoTabletOperador(api, configuracao.hubSyncToken, configuracao.hubDeviceId);
       registrarBalcao(api, db, configuracao.portalUrl, configuracao.perfilTermico);
+      registrarConsultaBalcao(api, db, entrada.enviarImpressora !== undefined);
       await registrarImpressoes(api, db, configuracao.portalUrl, configuracao.perfilTermico, entrada.enviarImpressora);
       registrarDecisoesOnline(api, db);
       registrarEncerramento(api, db);
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {
-        const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"]);
+        const sessao = await exigirSessao(db, request, ["PATRAO", "DIRETOR_CAMPEIRO", "TESOUREIRO", "SECRETARIA"]);
         const itens = await db.select({ id: rodeios.id, nome: rodeios.nome, status: rodeios.status, data_inicio: rodeios.data_inicio })
           .from(rodeios).where(eq(rodeios.tenant_id, sessao.tenantId)).orderBy(rodeios.data_inicio, rodeios.nome);
         return reply.header("cache-control", "no-store").send({ rodeios: itens });
@@ -209,26 +261,43 @@ export async function criarApi(entrada: ConfiguracaoApi) {
           .where(and(eq(canchas.tenant_id, sessao.tenantId), eq(canchas.rodeio_id, params.data.id), eq(canchas.ativa, 1))).orderBy(canchas.nome);
         return reply.header("cache-control", "no-store").send({ canchas: itens });
       });
+      const credenciais = criarCredenciais(db, configuracao.hubSyncCredentials, instalacao?.segredos ?? null);
       const pagamentos = configuracao.pagamentos ? criarPagamentos(configuracao.pagamentos) : undefined;
+      registrarSaude(api, client);
       registrarCadastro(api, db);
+      registrarOrganizacao(api, db);
+      registrarPatrocinadores(api, db);
+      registrarEquipe(api, db, configuracao.jwtSecret);
+      const gestaoctg = configuracao.gestaoctg ? criarGestaoCtg(configuracao.gestaoctg) : undefined;
+      registrarPlataforma(api, db, configuracao.jwtSecret, gestaoctg, pagamentos);
+      registrarMinhaEntidade(api, db, gestaoctg, pagamentos);
+      registrarRecebimento(api, db, pagamentos);
+      registrarAcesso(api, db, { segredo: configuracao.jwtSecret, webOrigin: configuracao.webOrigin, email: configuracao.email ? criarEmail(configuracao.email) : undefined });
       registrarCheckout(api, db, pagamentos);
+      registrarBuscaEntidades(api, db);
+      registrarCadastroEntidades(api, db);
       registrarWebhooks(api, db, pagamentos);
       registrarFechamentoNuvem(api, db, erp);
       registrarPreFilaPublica(api, db);
       registrarRecompraPublica(api, db);
-      registrarSnapshot(api, db, configuracao.hubSyncCredentials);
-      registrarEventos(api, db, configuracao.hubSyncCredentials);
-      registrarEntradas(api, db, configuracao.hubSyncCredentials);
-      registrarRecepcaoEvidencias(api, db, configuracao.hubSyncCredentials);
-      registrarConfirmacaoImpressora(api, db, configuracao.hubSyncCredentials);
-      registrarSessaoJurado(api, db, configuracao.hubSyncCredentials);
-      registrarConfirmacaoTablet(api, db, configuracao.hubSyncCredentials);
-      registrarConfirmacaoContingencia(api, db, configuracao.hubSyncCredentials);
-      registrarLiberacao(api, db, configuracao.hubSyncCredentials);
+      registrarSnapshot(api, db, credenciais);
+      registrarEventos(api, db, credenciais);
+      registrarReenvio(api, db, credenciais);
+      registrarEntradas(api, db, credenciais);
+      registrarTrocaDeHub(api, db, instalacao !== null);
+      registrarComputadores(api, db, instalacao);
+      if (instalacao) registrarMaquinaDoParque(api, db, instalacao, credenciais, configuracao.webOrigin);
+      registrarRecuperacaoNuvem(api, db, credenciais);
+      registrarRecepcaoEvidencias(api, db, credenciais);
+      registrarConfirmacaoImpressora(api, db, credenciais);
+      registrarSessaoJurado(api, db, credenciais);
+      registrarConfirmacaoTablet(api, db, credenciais);
+      registrarConfirmacaoContingencia(api, db, credenciais);
+      registrarLiberacao(api, db, credenciais);
       registrarInicioRodeio(api, db, configuracao.jwtSecret);
-      registrarAutorizacaoColeta(api, db, configuracao.hubSyncCredentials);
-      registrarAutorizacaoImpressora(api, db, configuracao.hubSyncCredentials);
-      registrarAutorizacaoTablet(api, db, configuracao.hubSyncCredentials);
+      registrarAutorizacaoColeta(api, db, credenciais);
+      registrarAutorizacaoImpressora(api, db, credenciais);
+      registrarAutorizacaoTablet(api, db, credenciais);
     }
 
     api.get("/api/v1/rodeios/:id/preflight", async (request, reply) => {

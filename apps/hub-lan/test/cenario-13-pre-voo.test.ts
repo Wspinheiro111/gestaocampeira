@@ -25,7 +25,7 @@ it("cenário 13: sem pré-voo aprovado o início é recusado; com os seis itens 
   const pasta = await mkdtemp(join(tmpdir(), "camp-cenario-13-"));
   const urlCloud = pathToFileURL(join(pasta, "nuvem.db")).href, urlHub = pathToFileURL(join(pasta, "hub.db")).href, urlOutro = pathToFileURL(join(pasta, "outro-hub.db")).href;
   const token = "credencial-exclusiva-do-cenario-treze-em-teste", device = v7(), outroDevice = v7(), cancha = v7();
-  const opcoes = { jwtSecret: "segredo-exclusivo-do-cenario-treze-com-32-bytes", webOrigin: "https://campeira.teste" };
+  const opcoes = { jwtSecret: "segredo-exclusivo-do-cenario-treze-com-32-bytes", webOrigin: "https://campeira.teste", portalUrl: "https://rodeio.example" };
   const sockets: Socket[] = [], pacotes: Buffer[] = [];
   let aoImprimir: (() => void) | undefined;
   const impressora = createServer((socket) => { socket.on("data", (dados: Buffer) => pacotes.push(dados)); socket.once("end", () => aoImprimir?.()); });

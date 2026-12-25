@@ -68,6 +68,8 @@ O painel conduz os seis testes, a liberação, a reabertura e o início da opera
 
 A web pode executar as provas de banco e ensaio no Hub sem receber a credencial de serviço. Configure `NEXT_PUBLIC_HUB_API_URL` na compilação com a origem HTTPS do Hub na rede local; HTTP é aceito apenas em localhost para desenvolvimento. A origem da web deve estar autorizada em `WEB_ORIGIN` do Hub e da nuvem. Em produção o certificado LAN deve ser confiável pelo navegador.
 
+Na cópia instalada no computador do parque, `NEXT_PUBLIC_HUB_API_URL` vale `mesma-origem`: a tela e o Hub respondem no mesmo endereço, qualquer que seja o número que a rede der. `NEXT_PUBLIC_PORTAL_URL` diz onde o público abre o portal, para o cartaz e os links que saem do parque. Na cópia da internet, sem `NEXT_PUBLIC_HUB_API_URL`, os testes de banco, impressora, tablet e contingência dão lugar ao endereço do parque onde eles são feitos; o checklist e a liberação continuam ali.
+
 Ao escolher **Testar banco e ensaio**, o navegador consulta a identidade do Hub e solicita à nuvem uma autorização assinada, válida por cinco minutos e restrita ao usuário, rodeio, Hub e identificador da coleta. O Hub verifica a autorização e usa sua credencial interna para executar as rotas existentes e registrar a prova na nuvem. A autorização não permite imprimir, julgar nem liberar o rodeio. É um comprovante de portador: a alteração de perfil ou revogação de acesso após sua emissão não a invalida no Hub antes dos cinco minutos; por isso deve trafegar somente por HTTPS confiável e nunca ser registrada em logs ou compartilhada. Se o checklist já tiver provas técnicas, a nuvem só emite nova autorização para o mesmo Hub; não há troca de Hub implícita.
 
 O navegador conserva o identificador da coleta no armazenamento local antes de iniciar o trabalho e o remove apenas após confirmação. Se a resposta se perder, a próxima tentativa usa o mesmo identificador e a nuvem devolve o recibo existente sem duplicar a prova. Esse armazenamento contém identificadores, não a sessão de login ou a credencial interna. Não há repetição automática em segundo plano.
@@ -82,7 +84,7 @@ Antes de solicitar o envio, a página guarda no navegador os identificadores do 
 
 ### Conexão do jurado pelo painel
 
-A organização escolhe uma cancha ativa e abre ou copia o link do teste para o tablet. Nessa tela, o jurado entra com seu PIN, recebe uma sessão temporária assinada pela nuvem e conecta ao namespace `/preflight` do Hub por WebSocket. A tela exibe um código enquanto a conexão está ativa; para respeitar o prazo de ping recente do Hub, ela encerra o teste após 55 segundos. Ao desconectar ou expirar, o código desaparece e é necessário conectar novamente. O PIN e a sessão do jurado permanecem na memória da página e não autorizam julgamentos.
+A organização escolhe uma cancha ativa e leva o teste ao tablet pelo QR Code que aparece na tela, ou abre ou copia o link. O QR Code usa o endereço em que o pré-voo foi aberto: abra a página pelo endereço `https://` da rede do parque, não por `localhost`. Nessa tela, o jurado entra com seu PIN, recebe uma sessão temporária assinada pela nuvem e conecta ao namespace `/preflight` do Hub por WebSocket. A tela exibe um código enquanto a conexão está ativa; para respeitar o prazo de ping recente do Hub, ela encerra o teste após 55 segundos. Ao desconectar ou expirar, o código desaparece e é necessário conectar novamente. O PIN e a sessão do jurado permanecem na memória da página e não autorizam julgamentos.
 
 O responsável informa no painel o código exibido. O navegador calcula seu hash localmente, pede à nuvem uma autorização de cinco minutos limitada ao rodeio, Hub, cancha e hash e consulta o Hub sem receber a credencial interna. O Hub procura a conexão correspondente ao hash, inclusive se houver outros tablets na mesma cancha. A nuvem verifica a prova e registra a confirmação visual com auditoria; nem o PIN nem o código em texto são guardados na nuvem. A autorização assinada é um comprovante de portador e não é revogada antecipadamente se o perfil mudar durante sua validade; use HTTPS confiável.
 
@@ -109,11 +111,19 @@ A secretaria executa e confirma os testes, mas não libera. A decisão, com os i
 
 **Liberar** e **Iniciar operação** são passos separados. O primeiro aceita os testes; o segundo muda o rodeio para `EM_ANDAMENTO` e exige inscrições abertas. O início sem pré-voo aprovado continua possível apenas com PIN e motivo, registrados na auditoria, como prevê a SPEC.
 
+**Carregar no computador do parque** é o passo seguinte, e só ele põe o rodeio no Hub. Com o Hub ligado e com internet, no próprio computador:
+
+```bash
+pnpm --filter @gestao-campeira/hub-lan carregar <rodeio>
+```
+
+O comando usa as variáveis com que o Hub foi ligado (`HUB_SYNC_TOKEN` e `HUB_PORT`). O painel da nuvem mostra a linha pronta para copiar em **Computador do parque**, enquanto nenhum computador assumiu, e muda sozinho quando a nuvem registra quem assumiu. Se a internet cair no meio, rode de novo no mesmo computador. Se o rodeio já estiver no banco, o Hub recusa e nada muda.
+
 `POST /api/v1/rodeios/:id/preflight/reabrir`, também da direção e com motivo, serve para troca de Hub, impressora ou tablet. Zera os seis itens e a aprovação e guarda na auditoria tudo o que valia antes. Só funciona enquanto o rodeio está em preparação.
 
 ### Limites
 
-- A nuvem não exige que o Hub que assume a operação seja o mesmo das provas. Trocar de computador depois da liberação, sem reabrir o pré-voo, não é detectado. Essa amarração depende do procedimento de recuperação de Hub, previsto para a Etapa 6.
+- A nuvem não exige que o Hub que assume a operação seja o mesmo das provas. Trocar de computador depois da liberação, sem reabrir o pré-voo, não é detectado. Depois que o rodeio começa, a troca tem caminho próprio, com motivo e auditoria: [Troca do computador do parque](troca-do-computador.md). Ela não refaz o pré-voo.
 - Nenhum teste automatizado comprova papel impresso, tablet, rede ou certificado do local. O teste de navegador usa uma impressora TCP simulada e um certificado criado para a execução.
 
 ## Testes automatizados

@@ -17,6 +17,10 @@ export { julgamentoEventoSchema } from "../realtime/validar-julgamento.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const respostaSchema = z.strictObject({ julgamento_id: uuidV7Schema, conflito: z.boolean(), julgamento_ativo_id: uuidV7Schema, proxima_inscricao_id: uuidV7Schema.nullable() });
 
+/** Identifica o pedido do tablet. O computador que substitui outro usa a mesma conta, para reconhecer uma armada reenviada. */
+export const resumoDoJulgamento = (canchaId: string, juizId: string, julgamento: z.infer<typeof julgamentoSchema>) =>
+  createHash("sha256").update(JSON.stringify(["julgar", canchaId, juizId, julgamento])).digest("hex");
+
 export function registrarJulgamentos(api: FastifyInstance, banco: Banco, placar: Placar): void {
   api.post("/api/v1/canchas/:canchaId/julgamentos", async (request, reply) => {
     const params = z.strictObject({ canchaId: uuidV7Schema }).safeParse(request.params);
@@ -29,7 +33,7 @@ export function registrarJulgamentos(api: FastifyInstance, banco: Banco, placar:
     const sessao = await exigirSessao(banco, request, ["JUIZ", "JUIZ_CHEFE"], cancha.rodeio_id);
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const entrada = corpo.data;
-    const hash = createHash("sha256").update(JSON.stringify(["julgar", cancha.id, sessao.actorId, entrada])).digest("hex");
+    const hash = resumoDoJulgamento(cancha.id, sessao.actorId, entrada);
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));

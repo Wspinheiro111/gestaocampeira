@@ -175,8 +175,167 @@ export const porteiraEventoSchema = z.strictObject({ modalidade_id: uuidV7Schema
 export type PorteiraEvento = z.infer<typeof porteiraEventoSchema>;
 
 export const configMidiaSchema = z.object({ intervaloRotacaoSegundos: positiveCount, broadcastDelayMs: count, mostrarPatrocinadoresOverlay: z.boolean() }).strict();
+const versaoLinhaSchema = z.string().regex(/^[0-9a-f]{16}$/, "Versão inválida.");
+const textoCadastro = (maximo: number) => z.string().trim().min(1, "Preencha este campo.").max(maximo, `Use até ${maximo} caracteres.`);
+export const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
+/** Vira o endereço público `/r/[slug]`: sem acento, sem espaço e sem nada que precise ser codificado no link. */
+export const slugRodeioSchema = z.string().trim().min(3, "Use pelo menos 3 caracteres.").max(80, "Use até 80 caracteres.").regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use só letras minúsculas sem acento, números e hífens.");
+/** O intervalo de conferência nunca é zero: ele dá tempo de desfazer um toque errado antes de ir ao ar. */
+export const midiaCadastroSchema = z.strictObject({
+  intervaloRotacaoSegundos: z.number().int().min(3, "Use de 3 a 120 segundos.").max(120, "Use de 3 a 120 segundos."),
+  broadcastDelayMs: z.number().int().min(1000, "Use de 1 a 30 segundos.").max(30_000, "Use de 1 a 30 segundos."),
+  mostrarPatrocinadoresOverlay: z.boolean(),
+});
+const DURACAO_MAXIMA_DIAS = 30;
+export const rodeioCadastroSchema = z.strictObject({
+  nome: textoCadastro(120), slug: slugRodeioSchema, local_parque: textoCadastro(120), cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
+  data_inicio: dateCivilSchema, data_fim: dateCivilSchema, aceitar_cartao_online: flagSchema,
+  cartao_cutoff_dias_antes: z.number().int().min(5, "O cartão fecha no mínimo 5 dias antes do início.").max(60, "Use até 60 dias."), midia: midiaCadastroSchema,
+}).superRefine((v, ctx) => {
+  const dias = (Date.parse(v.data_fim) - Date.parse(v.data_inicio)) / 86_400_000;
+  if (dias < 0) ctx.addIssue({ code: "custom", path: ["data_fim"], message: "O fim não pode ser antes do início." });
+  else if (dias >= DURACAO_MAXIMA_DIAS) ctx.addIssue({ code: "custom", path: ["data_fim"], message: `O rodeio pode durar até ${DURACAO_MAXIMA_DIAS} dias.` });
+});
+export type RodeioCadastro = z.infer<typeof rodeioCadastroSchema>;
+export const criarRodeioSchema = z.strictObject({ client_mutation_id: uuidV7Schema, rodeio: rodeioCadastroSchema });
+export const editarRodeioSchema = criarRodeioSchema.extend({ versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema.optional() });
+export const abrirInscricoesSchema = z.strictObject({ client_mutation_id: uuidV7Schema, versao_esperada: utcTimestampSchema });
+/** Leitura do cadastro. Não reaplica as travas: um registro antigo precisa abrir para ser corrigido. */
+export const rodeioConfiguradoSchema = z.strictObject({
+  id: uuidV7Schema, nome: z.string(), slug: z.string(), local_parque: z.string(), cidade: z.string(), uf: z.string(), data_inicio: z.string(), data_fim: z.string(),
+  regulamento_base: z.string(), modelo_cobranca: modeloCobrancaSchema, piso_minimo_centavos: centavosSchema, aceitar_cartao_online: flagSchema, cartao_cutoff_dias_antes: z.number().int(),
+  status: statusRodeioSchema, midia: configMidiaSchema, updated_at: utcTimestampSchema,
+});
+export type RodeioConfigurado = z.infer<typeof rodeioConfiguradoSchema>;
+
+/** Imagem já reduzida pelo navegador: endereço HTTPS ou o próprio arquivo embutido, que funciona no parque sem internet. */
+const imagemSchema = (maximo: number) => z.string().trim().min(1, "Escolha uma imagem.").max(maximo, "A imagem ficou grande demais. Envie uma menor.").nullable();
+export const LIMITE_LOGO = 120_000, LIMITE_BANNER = 260_000;
+export const cotaPatrocinioSchema = z.enum(["MASTER", "OURO", "PRATA", "APOIO"]);
+export const patrocinadorCadastroSchema = z.strictObject({
+  nome_empresa: textoCadastro(80), cota: cotaPatrocinioSchema, peso_rotacao: z.number().int().min(1, "Use de 1 a 10.").max(10, "Use de 1 a 10."),
+  exibir_telao: flagSchema, exibir_overlay: flagSchema, exibir_mobile: flagSchema, valor_cota_centavos: centavosSchema, ativo: flagSchema,
+});
+/** Sem o campo, a imagem gravada fica como está; nulo retira. */
+const imagensPatrocinador = { logo: imagemSchema(LIMITE_LOGO).optional(), banner: imagemSchema(LIMITE_BANNER).optional() };
+export const criarPatrocinadorSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrocinador: patrocinadorCadastroSchema, ...imagensPatrocinador });
+export const editarPatrocinadorSchema = criarPatrocinadorSchema.extend({ versao_esperada: versaoLinhaSchema });
+export const patrocinadorRodeioSchema = patrocinadorCadastroSchema.extend({ id: uuidV7Schema, nome_empresa: z.string(), peso_rotacao: z.number().int(), logo: z.string().nullable(), banner: z.string().nullable(), versao: versaoLinhaSchema });
+export type PatrocinadorRodeio = z.infer<typeof patrocinadorRodeioSchema>;
+
+export const configuracaoRodeioSchema = z.strictObject({
+  rodeio: rodeioConfiguradoSchema, patrocinadores: z.array(patrocinadorRodeioSchema), inscricoes: count,
+  /** Só o servidor: o link do ERP costuma trazer uma chave. */
+  erp_servidor: z.string().nullable(),
+  /** O que falta para abrir as inscrições. Vazio quando já pode abrir, ou quando já abriu. */
+  pendencias: z.array(z.string()),
+});
+export type ConfiguracaoRodeio = z.infer<typeof configuracaoRodeioSchema>;
+
+/** Faixas de rede local (RFC 1918): é onde fica o computador do parque, qualquer que seja o roteador ou o celular que faz a rede. */
+export function ipPrivado(ip: string): boolean {
+  if (!/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(ip)) return false;
+  const [a = 0, b = 0, c = 0, d = 0] = ip.split(".").map(Number);
+  return Math.max(a, b, c, d) <= 255 && (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
+}
+/** Endereço do computador do parque para os aparelhos: sempre HTTPS, sempre pelo número da rede local, sem nada depois. */
+export const enderecoParqueSchema = z.string().refine((valor) => valor.startsWith("https://") && ipPrivado(valor.slice(8)), "Endereço da rede do parque inválido.");
+/** O que o computador do parque confere em si mesmo ao terminar a instalação, com o nome que se lê na tela. */
+export const ITENS_CONFERENCIA = {
+  REDE: "Rede do parque", CERTIFICADO: "Certificado", HUB: "Programa do rodeio", TELAS: "Telas", NUVEM: "Conversa com a nuvem", RELOGIO: "Relógio", IMPRESSORA: "Impressora", ENERGIA: "Energia e descanso de tela", DISCO: "Espaço em disco",
+} as const satisfies Record<string, string>;
+export const itemConferenciaSchema = z.enum(["REDE", "CERTIFICADO", "HUB", "TELAS", "NUVEM", "RELOGIO", "IMPRESSORA", "ENERGIA", "DISCO"]);
+export type ItemConferencia = z.infer<typeof itemConferenciaSchema>;
+/** `ATENCAO` deixa trabalhar, mas alguém precisa olhar; `FALHA` impede o rodeio de funcionar. */
+export const conferenciaParqueSchema = z.array(z.strictObject({ item: itemConferenciaSchema, situacao: z.enum(["OK", "ATENCAO", "FALHA"]), detalhe: z.string().trim().min(1).max(400) })).min(1).max(20)
+  .refine((itens) => new Set(itens.map(({ item }) => item)).size === itens.length, "Cada item da conferência aparece uma vez só.");
+export type ConferenciaParque = z.infer<typeof conferenciaParqueSchema>;
+
+/** Letras e números que não se confundem (base32 de Crockford). Lido de volta, O vale 0, e I ou L valem 1. */
+export const ALFABETO_CODIGO = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const codigoDigitadoSchema = z.string().max(60).transform((valor) => valor.toUpperCase().replace(/[\s-]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1")).refine((valor) => /^[0-9A-HJKMNP-TV-Z]{12}$/.test(valor), "Confira o código: são 12 letras e números, como aparecem no painel.");
+export const VALIDADE_CODIGO_HORAS = 24;
+/** `codigo` vem com traços, como a pessoa lê. */
+const codigoInstalacaoSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), device_id: uuidV7Schema, codigo: z.string().regex(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/), comando: z.string(), expira_em: utcTimestampSchema });
+export type CodigoInstalacao = z.infer<typeof codigoInstalacaoSchema>;
+/** PRONTO: instalado e livre. OPERANDO: comanda um rodeio que ainda não terminou. TROCADO: a direção pôs outro no lugar. RETIRADO: a nuvem não aceita mais. */
+export const situacaoComputadorSchema = z.enum(["PRONTO", "OPERANDO", "TROCADO", "RETIRADO"]);
+const computadorInstaladoSchema = z.strictObject({
+  device_id: uuidV7Schema, nome: z.string(), maquina: z.string(), versao: z.string(), endereco: enderecoParqueSchema.nullable(), /** Número da autoridade do certificado: igual nos computadores que os mesmos aparelhos já aceitam. */ certificado: z.string().regex(/^[0-9A-F]{8}$/).nullable(), instalado_em: utcTimestampSchema,
+  conferido_em: utcTimestampSchema.nullable(), conferencia: conferenciaParqueSchema.nullable(), situacao: situacaoComputadorSchema, /** Rodeios em andamento que ele comanda. */ rodeios: z.array(z.string()), retirado_em: utcTimestampSchema.nullable(),
+});
+export type ComputadorInstalado = z.infer<typeof computadorInstaladoSchema>;
+/** `disponivel`: esta nuvem sabe instalar com código. Sem isso, a instalação é feita à mão por quem cuida do sistema. */
+export const computadoresSchema = z.strictObject({ disponivel: z.boolean(), codigos: z.array(codigoInstalacaoSchema), computadores: z.array(computadorInstaladoSchema) });
+export type Computadores = z.infer<typeof computadoresSchema>;
+/** `device_id` só quando a direção já registrou uma troca e este é o computador que vai entrar. */
+export const gerarCodigoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, nome: z.string().trim().min(3, "Dê um nome que a equipe reconheça, como Notebook da secretaria.").max(60), device_id: uuidV7Schema.optional() });
+export const cancelarCodigoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo_id: uuidV7Schema });
+export const retirarComputadorSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: uuidV7Schema, motivo: motivoCadastroSchema });
+
+/** O que o próprio computador manda ao se instalar. */
+const maquinaSchema = z.string().trim().min(1).max(80), versaoPacoteSchema = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._-]{0,59}$/);
+export const instalarComputadorSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo: codigoDigitadoSchema, maquina: maquinaSchema, versao: versaoPacoteSchema });
+export const computadorConfiguradoSchema = z.strictObject({ device_id: uuidV7Schema, nome: z.string(), entidade: z.string(), token: z.string().min(32), jwt_secret: z.string().min(32), portal_url: z.url(),
+  /** Chave da autoridade que assina os certificados do parque: a mesma nos computadores do CTG, para os aparelhos confiarem uma vez só. */
+  autoridade_pem: z.string().regex(/^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END PRIVATE KEY-----\n$/) });
+export type ComputadorConfigurado = z.infer<typeof computadorConfiguradoSchema>;
+export const situacaoParqueSchema = z.strictObject({ client_mutation_id: uuidV7Schema, maquina: maquinaSchema, versao: versaoPacoteSchema, endereco: enderecoParqueSchema.nullable(), certificado_pem: z.string().min(1).max(8_192).nullable(), conferencia: conferenciaParqueSchema });
+/** O pacote de programas que a nuvem entrega ao computador, com a conta que prova que chegou inteiro. */
+export const pacoteParqueSchema = z.strictObject({ versao: versaoPacoteSchema, sistema: z.literal("linux-x64"), arquivo: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._-]{0,99}$/), bytes: z.number().int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/) });
+export type PacoteParque = z.infer<typeof pacoteParqueSchema>;
+/** CARREGAR traz o rodeio que começou; RECUPERAR refaz o de um computador trocado; AGUARDAR ainda não é hora; OUTRO já é de outro computador. */
+export const rodeiosDoComputadorSchema = z.strictObject({ computador: z.string(), entidade: z.string(), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), data_inicio: z.string(), acao: z.enum(["CARREGAR", "RECUPERAR", "AGUARDAR", "OUTRO"]),
+  /** Só em RECUPERAR: onde os aparelhos ainda procuram o rodeio. Quem entra assume esse endereço. */
+  endereco_anterior: enderecoParqueSchema.nullable() })) });
+export type RodeiosDoComputador = z.infer<typeof rodeiosDoComputadorSchema>;
+
+/** O Hub contando de si para quem cuida do computador em que ele roda. */
+export const situacaoHubSchema = z.strictObject({ device_id: uuidV7Schema, trocado: z.boolean(), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema })), /** Registros que a nuvem ainda não confirmou. */ por_enviar: count });
+export type SituacaoHub = z.infer<typeof situacaoHubSchema>;
+
+/** O que o computador do parque mostra a quem abre o endereço dele sem saber a tela: os rodeios que estão nele e as canchas. Sem PIN, só vai o que já é público. */
+export const inicioParqueSchema = z.strictObject({ rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, canchas: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string() })) })) });
+export type InicioParque = z.infer<typeof inicioParqueSchema>;
+
+/** O computador que opera o rodeio no parque, visto da nuvem, e as trocas já feitas. */
+export const computadorParqueSchema = z.strictObject({
+  /** Nulo enquanto nenhum computador assumiu o rodeio. `nome` é nulo no computador instalado à mão. */
+  atual: z.strictObject({ device_id: uuidV7Schema, nome: z.string().nullable(), assumiu_em: utcTimestampSchema, ultima_seq: count, ultimo_registro_em: utcTimestampSchema.nullable() }).nullable(),
+  /** Instalados e que nunca comandaram rodeio: podem entrar numa troca. */
+  reservas: z.array(z.strictObject({ device_id: uuidV7Schema, nome: z.string(), maquina: z.string() })),
+  /** Esta nuvem instala computador com código. Sem isso, a tela ensina a instalação à mão. */
+  instalacao: z.boolean(),
+  /** Por que a troca não pode ser feita agora. Nulo quando pode. */
+  impedimento: z.string().nullable(),
+  /** Outros rodeios que o mesmo computador ainda opera: cada um precisa da própria troca. */
+  outros_rodeios: z.array(z.string()),
+  trocas: z.array(z.strictObject({ device_anterior: uuidV7Schema, device_novo: uuidV7Schema, ultima_seq: count, criado_em: utcTimestampSchema, motivo: z.string(), por: z.string() })),
+});
+export type ComputadorParque = z.infer<typeof computadorParqueSchema>;
+/** `ultima_seq` é o que a direção viu antes de assinar: se algo novo chegou do computador antigo, ele ainda está vivo. */
+export const trocarHubSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_novo: uuidV7Schema, ultima_seq: count, motivo: motivoCadastroSchema });
+
+/** Quem trabalha no rodeio. O perfil de suporte da plataforma não é criado nem visto por aqui. */
+export const papelEquipeSchema = roleSchema.exclude(["SUPER_ADMIN"]);
+export const emailSchema = z.string().trim().toLowerCase().pipe(z.email("E-mail inválido.").max(254, "Use até 254 caracteres."));
+const PIN_OBVIO = new Set(["012345", "123456", "234567", "345678", "456789", "567890", "987654", "876543", "765432", "654321", "543210", "121212", "123123", "112233"]);
+export const pinNovoSchema = pinSchema.refine((pin) => new Set(pin).size > 1 && !PIN_OBVIO.has(pin), "Este PIN é fácil de adivinhar. Escolha outro.");
+/** O bcrypt só considera os primeiros 72 bytes: passar disso daria a impressão de uma senha mais forte do que a gravada. */
+export const senhaNovaSchema = z.string().min(10, "Use pelo menos 10 caracteres.").refine((senha) => new TextEncoder().encode(senha).length <= 72, "Use uma senha mais curta.");
+export const membroEquipeCadastroSchema = z.strictObject({ nome: textoCadastro(120), email: emailSchema.nullable(), papel: papelEquipeSchema, ativo: flagSchema });
+export const criarMembroEquipeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, membro: membroEquipeCadastroSchema.omit({ ativo: true }) });
+export const editarMembroEquipeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, membro: membroEquipeCadastroSchema, versao_esperada: versaoLinhaSchema, motivo: motivoCadastroSchema.optional() });
+export const definirPinSchema = z.strictObject({ client_mutation_id: uuidV7Schema, pin: pinNovoSchema.nullable() });
+export const definirSenhaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, senha: senhaNovaSchema.nullable() });
+export const membroEquipeSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), email: z.string().nullable(), papel: papelEquipeSchema, ativo: flagSchema, tem_pin: z.boolean(), tem_senha: z.boolean(), versao: versaoLinhaSchema });
+export type MembroEquipe = z.infer<typeof membroEquipeSchema>;
+export const equipeRodeioSchema = z.strictObject({ equipe: z.array(membroEquipeSchema), eu: uuidV7Schema, pode_editar: z.boolean() });
+export type EquipeRodeio = z.infer<typeof equipeRodeioSchema>;
+
+export const enderecoErpSchema = z.strictObject({ client_mutation_id: uuidV7Schema, url: z.string().trim().max(2_000).nullable(), motivo: motivoCadastroSchema });
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "INSCRICAO_WO_PIN", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
@@ -197,10 +356,24 @@ export const consentimentoLgpdSchema = z.object({ responsavel_legal_nome: nomeSc
 export const generoSchema = z.enum(["M", "F"]);
 export const membroInscricaoSchema = z.object({ cpf: cpfSchema, nome: nomeSchema, data_nascimento: dateCivilSchema.optional(), genero: generoSchema.optional(), entidade_padrao_id: uuidV7Schema.optional(), nome_cavalo_opcional: nomeSchema.optional(), chave_cavalo_compartilhado: z.string().trim().min(1).optional(), consentimento: consentimentoLgpdSchema.optional() }).strict();
 export const preFilaSchema = mutationSchema.extend({ modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), termo_aceite_versao: z.string().trim().min(1) }).strict();
+/** CTG, piquete ou outra entidade do diretório nacional. Não é dado pessoal. */
+export const entidadeOpcaoSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), cidade_uf: z.string() });
+export type EntidadeOpcao = z.infer<typeof entidadeOpcaoSchema>;
+export const buscaEntidadesSchema = z.strictObject({ entidades: z.array(entidadeOpcaoSchema).max(10) });
+export const tipoEntidadeSchema = z.enum(["CTG", "PIQUETE", "CABANA", "DTG", "PTG"]);
+/** O diretório é de todas as organizações: daqui só se inclui, nunca se altera nem se apaga o que outra já usa. */
+export const criarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: z.strictObject({
+  nome: textoCadastro(120), tipo: tipoEntidadeSchema, cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
+}) });
 /** Texto provisório, derivado da SPEC 9.6; precisa de validação jurídica da organização. Mudou o texto, muda a versão. */
 export const TERMO_INSCRICAO = {
   versao: "1",
   texto: "Declaro que os dados informados são verdadeiros, que conheço o regulamento do rodeio e que estou autorizado a inscrever os integrantes da equipe. Declaro ciência de que não há reembolso da inscrição depois do início da prova.",
+} as const;
+/** Aceite do responsável por menor de 18 anos (LGPD, art. 14). Texto provisório, precisa de validação jurídica da organização. Mudou o texto, muda a versão. */
+export const TERMO_RESPONSAVEL = {
+  versao: "1",
+  texto: "Como responsável legal, autorizo a participação do menor neste rodeio e o uso do nome, do CPF, da data de nascimento e da entidade dele para a inscrição, a chamada na cancha e a divulgação dos resultados.",
 } as const;
 export const metodoOnlineSchema = z.enum(["PIX", "CARTAO_CREDITO"]);
 export type MetodoOnline = z.infer<typeof metodoOnlineSchema>;
@@ -248,18 +421,27 @@ const pagamentoBalcao = {
   creditos: z.array(uuidV7Schema).min(1).max(50).refine((ids) => new Set(ids).size === ids.length, "Informe cada crédito uma única vez.").optional(),
   // Só vale quando nenhuma posição respeita o descanso configurado. A secretaria assume a escolha, que fica na auditoria.
   aceitar_descanso_reduzido: z.literal(true).optional(),
+  /** Quanto a tela mostrou à equipe. Se o preço mudou no Hub nesse meio-tempo, a gravação é recusada em vez de cobrar outro valor. */
+  valor_previsto_centavos: centavosSchema.optional(),
 };
 const temPagamento = ({ metodo, creditos }: { metodo?: unknown; creditos?: unknown }) => metodo !== undefined || creditos !== undefined;
 const conferencias = z.array(z.strictObject({ cpf: cpfSchema, decisao: decisaoCadastroSchema })).min(1).max(10)
   .refine((itens) => new Set(itens.map(({ cpf }) => cpf)).size === itens.length, "Informe uma decisão por integrante.").optional();
-const equipeBalcao = { modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10) };
+/** Laçadores diferentes montando o mesmo cavalo: a fila passa a respeitar o descanso dele. O parceiro pode ser da própria equipe ou já estar inscrito na modalidade. */
+const cavalosCompartilhados = z.array(z.strictObject({ cpf: cpfSchema, com_cpf: cpfSchema }).refine(({ cpf, com_cpf }) => cpf !== com_cpf, "Escolha outra pessoa para dividir o cavalo.")).min(1).max(10)
+  .refine((pares) => new Set(pares.map(({ cpf }) => cpf)).size === pares.length, "Informe um parceiro de cavalo por integrante.").optional();
+const equipeBalcao = { modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), membros: z.array(membroInscricaoSchema).min(1).max(10), cavalos_compartilhados: cavalosCompartilhados };
+const codigoBalcao = { codigo_curto: codigoCurtoSchema, cavalos_compartilhados: cavalosCompartilhados };
 /** Modo Turbo: código da pré-fila ou equipe digitada, nunca os dois. */
 export const inscricaoBalcaoSchema = z.union([
-  z.strictObject({ ...pagamentoBalcao, codigo_curto: codigoCurtoSchema, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
+  z.strictObject({ ...pagamentoBalcao, ...codigoBalcao, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
   z.strictObject({ ...pagamentoBalcao, ...equipeBalcao, conferencias }).refine(temPagamento, "Informe a forma de pagamento."),
 ]);
 export const recompraBalcaoSchema = z.strictObject(pagamentoBalcao).refine(temPagamento, "Informe a forma de pagamento.");
-export const consultaBalcaoSchema = z.union([z.strictObject({ codigo_curto: codigoCurtoSchema }), z.strictObject(equipeBalcao), z.strictObject({ inscricao_id: uuidV7Schema })]);
+/** Prévia do pagamento. Com as decisões sobre o cadastro, ela já confere idade e categoria antes de a equipe pagar. */
+export const consultaBalcaoSchema = z.union([z.strictObject({ ...codigoBalcao, conferencias }), z.strictObject({ ...equipeBalcao, conferencias }), z.strictObject({ inscricao_id: uuidV7Schema })]);
+/** Resposta do Hub a uma inscrição ou recompra recebida no balcão. */
+export const inscricaoRecebidaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: positiveCount.nullable(), comprovante_base64: z.string().optional() });
 /** Código de recompra pedido pelo celular. O CPF prova que a pessoa é da equipe; quem erra não descobre se o código existe. */
 export const recompraPublicaSchema = mutationSchema.extend({ codigo_formacao: z.string().trim().toUpperCase().regex(/^(ON|SEC)-\d{4,9}$/), cpf: cpfSchema, termo_aceite_versao: z.string().trim().min(1).max(40) }).strict();
 export const preFilaRespostaSchema = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: utcTimestampSchema });
@@ -299,7 +481,30 @@ export type PreviaBalcao = z.infer<typeof previaBalcaoSchema>;
 export const buscaCompetidorSchema = z.strictObject({ busca: z.string().trim().min(3, "Digite o CPF ou pelo menos três letras do nome.").max(120) });
 export const competidorBalcaoSchema = z.strictObject({
   cpf: cpfSchema, nome: z.string(), data_nascimento: dateCivilSchema.nullable(), genero: generoSchema.nullable(), entidade_padrao_id: uuidV7Schema.nullable(), responsavel_registrado: z.boolean(),
+  /** Nunca laçou em rodeio daqui: os dados vieram do quadro social do CTG e ainda não são cadastro deste sistema. */
+  do_quadro_social: z.boolean(),
 });
+/** O que a tela da secretaria precisa ao abrir: quem está no balcão, o turno de caixa que ficou aberto e se há impressora ligada ao Hub. */
+export const balcaoSchema = z.strictObject({
+  rodeio: z.strictObject({ nome: z.string(), slug: z.string(), status: z.string(), data_inicio: dateCivilSchema }), operador: z.string(),
+  turno: z.strictObject({ sessao_id: uuidV7Schema, aberto_em: utcTimestampSchema, saldo_inicial_centavos: centavosSchema }).nullable(), impressora: z.boolean(),
+  entidades: z.array(entidadeOpcaoSchema),
+});
+export type Balcao = z.infer<typeof balcaoSchema>;
+/** Turno de caixa e a conferência da gaveta. Só o dinheiro em espécie entra no esperado. */
+export const turnoCaixaSchema = z.strictObject({
+  sessao_id: uuidV7Schema, operador_id: uuidV7Schema, aberto_em: utcTimestampSchema, fechado_em: utcTimestampSchema.nullable(), saldo_inicial_centavos: centavosSchema,
+  totais_centavos: z.strictObject({ DINHEIRO: z.number().int().safe(), PIX: z.number().int().safe(), CARTAO_CREDITO: z.number().int().safe(), CARTAO_DEBITO: z.number().int().safe(), CREDITO: z.number().int().safe() }),
+  esperado_centavos: z.number().int().safe(), declarado_centavos: centavosSchema.nullable(), diferenca_centavos: z.number().int().safe().nullable(),
+});
+export type TurnoCaixa = z.infer<typeof turnoCaixaSchema>;
+/** Sem busca, as últimas inscrições recebidas pelo próprio operador. Com busca: código da inscrição, CPF completo ou parte do nome. */
+export const buscaInscricaoSchema = z.strictObject({ busca: z.string().trim().min(1).max(120).optional() });
+export const inscricaoEncontradaSchema = z.strictObject({
+  inscricao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade: z.string(), categoria: z.string().nullable(), integrantes: z.array(z.string()), status_pagamento: statusPagamentoSchema, valor_pago_centavos: centavosSchema,
+  criada_em: utcTimestampSchema, is_recompra: z.boolean(), eliminada: z.boolean(), fila: z.strictObject({ numero_volta: positiveCount, posicao: positiveCount, status: z.string() }).nullable(),
+});
+export type InscricaoEncontrada = z.infer<typeof inscricaoEncontradaSchema>;
 export const julgamentoSchema = mutationSchema.extend({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, competidor_id: uuidV7Schema, numero_tentativa: positiveCount, resultado_binario: resultadoBinarioSchema, device_id: z.string().min(1).max(200), occurred_at: utcTimestampSchema, observacao: z.string().max(1000).optional() }).strict();
 const membroFilaSchema = z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, ordem: positiveCount });
 const itemFilaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo: nomeSchema, posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
@@ -348,9 +553,32 @@ export const cancelamentoLocalSchema = z.strictObject({ client_mutation_id: uuid
 /** Armada guardada no aparelho que o Hub não aceitou; o jurado de origem acompanha a decisão da comissão. */
 export const armadaRecusadaSchema = z.strictObject({ juiz_id: uuidV7Schema, julgamento: julgamentoSchema, cancelamento: cancelamentoLocalSchema.nullable() });
 export const desconsiderarArmadasSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), armadas: z.array(armadaRecusadaSchema).min(1).max(50) }).strict();
+/** Equipe pulada que não voltou: só a comissão, com PIN e motivo, transforma a ausência em W.O. */
+export const declararWoSchema = homologacaoPinSchema.extend({ motivo: z.string().trim().min(10).max(1000), device_id: z.string().trim().min(1).max(200), volta_id: uuidV7Schema, inscricao_id: uuidV7Schema }).strict();
+export const woDeclaradoSchema = z.strictObject({ volta_id: uuidV7Schema, inscricao_id: uuidV7Schema, declarado_em: utcTimestampSchema, armadas: positiveCount });
+export type WoDeclarado = z.infer<typeof woDeclaradoSchema>;
 /** Escolhas que a SPEC não define e que só a comissão pode fazer, assinando a homologação. */
 export const decisaoComissaoSchema = z.enum(["DECLARAR_CAMPEA", "SEGUIR_DISPUTA", "MANTER_TODAS"]);
 export type DecisaoComissao = z.infer<typeof decisaoComissaoSchema>;
+/** O que a volta deixou na disputa, quando isso não sai da apuração comum. `decisoes` lista o que a comissão pode escolher; vazia, a homologação segue sem escolha. */
+export const desfechoSugeridoSchema = z.strictObject({ situacao: z.enum(["SEGUE", "EQUIPE_UNICA", "NINGUEM_PASSOU"]), inscricoes: z.array(uuidV7Schema), decisoes: z.array(decisaoComissaoSchema) });
+export type DesfechoSugerido = z.infer<typeof desfechoSugeridoSchema>;
+/** Conferência antes de homologar. Tudo aqui é sugestão: `versao` volta na assinatura e prova que quem assinou viu estes números. */
+export const previaHomologacaoSchema = z.strictObject({
+  volta_id: uuidV7Schema, status: z.enum(["PENDENTE", "EM_ANDAMENTO", "PAUSADA", "ENCERRADA", "HOMOLOGADA"]), modo_avaliacao: modoAvaliacaoSchema,
+  resultados: z.array(z.strictObject({
+    inscricao_id: uuidV7Schema, codigo_formacao: nomeSchema, posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
+    positivas: count, concluida: z.boolean(), classificacao_sugerida: z.enum(["AGUARDANDO", "CLASSIFICA", "NAO_CLASSIFICA", "PONTUA"]),
+    forca_sugerida: z.string().nullable(), situacao_forca_sugerida: z.enum(["CLASSIFICADA_EM_FORCA", "SEM_FORCA"]).nullable(), conflitos_pendentes: count, historico_pendente: z.boolean(),
+  })),
+  pronta_para_conferencia: z.boolean(),
+  apuracao_final_sugerida: z.strictObject({ status: z.enum(["CAMPEAO_DEFINIDO", "MATA_MATA_CONTINUA", "REPETIR_RODADA_TODOS_ERRARAM"]), finalistas: z.array(uuidV7Schema) }).nullable(),
+  resultado_homologado: z.strictObject({ campeao_inscricao_id: uuidV7Schema, forca: z.string().nullable(), homologado_em: utcTimestampSchema }).nullable(),
+  versao: z.string().regex(/^[0-9a-f]{64}$/), desfecho_sugerido: desfechoSugeridoSchema.nullable(),
+  /** Quem são as equipes citadas acima, também quando a final ainda não foi sorteada. Fica fora de `versao`. */
+  equipes: z.array(z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: nomeSchema, integrantes: z.array(nomeSchema).min(1) })),
+});
+export type PreviaHomologacao = z.infer<typeof previaHomologacaoSchema>;
 const poteSchema = z.number().int().positive().safe();
 /** Encerramento de uma final por acordo. O valor do pote é sempre informado por quem assina; o sistema não o deduz do cadastro. */
 export const acordoRachaSchema = homologacaoPinSchema.extend({
@@ -554,6 +782,7 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
         permiteTurboSimplificado: context.permiteTurboSimplificado,
       });
       if (!lgpd.valido) add(lgpd.campo, lgpd.motivo);
+      else if (lgpd.idade !== null && lgpd.idade < 18 && member.consentimento?.responsavel_legal_cpf === member.cpf) add("consentimento", "O responsável legal precisa ser outra pessoa.");
     }
   });
 }
@@ -561,8 +790,9 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
 /**
  * Evento `sistema:sync_status`, enviado só pelo Hub. ONLINE: o último ciclo terminou com a nuvem confirmando. OFFLINE: sem contato confirmado, o Hub tenta de novo sozinho.
  * RECUSADO: a nuvem respondeu e não aceitou; repetir não resolve e alguém precisa olhar. LOCAL: Hub sem nuvem configurada.
+ * SUBSTITUIDO: a direção trocou este computador por outro; ele não aceita mais nada e deve ser desligado.
  */
-export const syncStatusSchema = z.strictObject({ modo: z.enum(["ONLINE", "OFFLINE", "RECUSADO", "LOCAL"]), pendingEventsCount: z.number().int().nonnegative(), lastSyncAt: utcTimestampSchema.nullable() });
+export const syncStatusSchema = z.strictObject({ modo: z.enum(["ONLINE", "OFFLINE", "RECUSADO", "LOCAL", "SUBSTITUIDO"]), pendingEventsCount: z.number().int().nonnegative(), lastSyncAt: utcTimestampSchema.nullable() });
 export type SyncStatus = z.infer<typeof syncStatusSchema>;
 
 /** Papéis que o Hub manda à impressora. O registro é a inscrição, a premiação ou o turno de caixa. */
@@ -570,3 +800,289 @@ export const documentoImpressoSchema = z.strictObject({ tipo: z.enum(["INSCRICAO
 export const imprimirSchema = documentoImpressoSchema.extend({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200) });
 /** ENVIADO: a impressora aceitou os dados, o que não prova papel impresso. PREVIA: não há impressora ligada ao Hub, use o PDF. INCERTO: confira o papel antes de pedir outra via. */
 export const impressaoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ...documentoImpressoSchema.shape, estado: z.enum(["EM_ENVIO", "ENVIADO", "PREVIA", "INCERTO"]), criado_em: utcTimestampSchema, atualizado_em: utcTimestampSchema });
+
+/** Fase da volta como o banco guarda. */
+export const faseVoltaSchema = z.enum(["CLASSIFICATORIA", "FORCA_FINAL", "MATA_MATA", "DESEMPATE"]);
+export const AVISO_PARCIAL = "Parcial. O resultado só vale depois da homologação da Comissão Julgadora.";
+/*
+ * Retratos públicos de telão, transmissão e portal. São objetos fechados: um campo novo do banco nunca aparece sozinho em tela pública.
+ * Só entram armadas que já passaram do intervalo anti-gafe. Eliminação, força e campeão só entram depois da assinatura por PIN.
+ */
+const armadaMidiaSchema = z.strictObject({ numero: positiveCount, resultado: resultadoBinarioSchema, revisada: z.boolean() });
+const equipeMidiaSchema = z.strictObject({
+  inscricao_id: uuidV7Schema, codigo: nomeSchema, nome_equipe: z.string().nullable(), entidade: z.string().nullable(),
+  integrantes: z.array(publicCompetidorDTOSchema).min(1).max(10),
+});
+export type EquipeMidia = z.infer<typeof equipeMidiaSchema>;
+const voltaMidiaSchema = z.strictObject({
+  id: uuidV7Schema, modalidade_id: uuidV7Schema, modalidade: nomeSchema, numero: positiveCount, voltas_classificatorias: positiveCount, fase: faseVoltaSchema, forca: z.string().nullable(),
+  situacao: z.enum(["EM_ANDAMENTO", "AGUARDANDO_HOMOLOGACAO", "HOMOLOGADA"]),
+  homologada_em: utcTimestampSchema.nullable(), acordo_racha: z.boolean(), total_equipes: count, equipes_concluidas: count,
+});
+const breteMidiaSchema = z.strictObject({
+  equipe: equipeMidiaSchema, membro_atual: positiveCount.nullable(), positivas: count, armadas_feitas: count, armadas_total: positiveCount,
+  integrantes: z.array(z.strictObject({ competidor_id: uuidV7Schema, limite: positiveCount, armadas: z.array(armadaMidiaSchema) })).min(1).max(10),
+});
+const ultimaMidiaSchema = armadaMidiaSchema.extend({ julgamento_id: uuidV7Schema, codigo: nomeSchema, competidor: publicCompetidorDTOSchema, positivas_equipe: count });
+const linhaClassificacaoSchema = z.strictObject({
+  equipe: equipeMidiaSchema, positivas: count, armadas_feitas: count, armadas_total: positiveCount, acumulado: count.nullable(),
+  /** Todas as armadas da volta foram W.O.: a tela diz por que a equipe aparece zerada. */
+  wo: z.boolean(),
+  /** Nulo enquanto a volta não foi homologada. */
+  resultado: z.enum(["SEGUE", "ELIMINADA", "CAMPEA"]).nullable(), forca: z.string().nullable(),
+});
+export type LinhaClassificacao = z.infer<typeof linhaClassificacaoSchema>;
+/** `logo` nula: o endereço cadastrado não serve para tela pública, e a tela mostra o nome da empresa. Endereço que começa com `/api/` é servido por esta API. */
+const patrocinadorMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, cota: cotaPatrocinioSchema, logo: z.string().min(1).nullable(), banner: z.string().min(1).nullable(), peso: positiveCount });
+export type PatrocinadorMidia = z.infer<typeof patrocinadorMidiaSchema>;
+const rodeioMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, entidade: nomeSchema, cidade_uf: nomeSchema, data_inicio: dateCivilSchema, status: statusRodeioSchema.exclude(["RASCUNHO"]) });
+const canchaMidiaSchema = z.strictObject({ id: uuidV7Schema, nome: nomeSchema, codigo: nomeSchema });
+
+/** `/overlay`: o mínimo para a faixa da transmissão. */
+export const retratoOverlaySchema = z.strictObject({
+  gerado_em: utcTimestampSchema, rodeio: rodeioMidiaSchema, cancha: canchaMidiaSchema, intervalo_rotacao_segundos: positiveCount,
+  volta: voltaMidiaSchema.nullable(), brete: breteMidiaSchema.nullable(), ultimas: z.array(ultimaMidiaSchema).max(5), campeas: z.array(equipeMidiaSchema), patrocinadores: z.array(patrocinadorMidiaSchema),
+});
+export type RetratoOverlay = z.infer<typeof retratoOverlaySchema>;
+/** `/telao`: acrescenta a fila e a classificação. `total_na_classificacao` diz quantas equipes existem quando a lista vem cortada. */
+export const retratoTelaoSchema = retratoOverlaySchema.extend({ proximas: z.array(equipeMidiaSchema).max(5), classificacao: z.array(linhaClassificacaoSchema), total_na_classificacao: count });
+export type RetratoTelao = z.infer<typeof retratoTelaoSchema>;
+
+/** `em_conferencia`: há algo a corrigir na volta e nenhum número é publicado até a mesa conferir. */
+const canchaPortalSchema = retratoTelaoSchema.pick({ cancha: true, volta: true, brete: true, proximas: true, classificacao: true, total_na_classificacao: true }).extend({ em_conferencia: z.boolean() });
+const resultadoPortalSchema = z.strictObject({ modalidade_id: uuidV7Schema, modalidade: nomeSchema, forca: z.string().nullable(), colocacao: positiveCount, acordo_racha: z.boolean(), equipe: equipeMidiaSchema });
+/** Placar do portal. `dados_ate` é o último envio do Hub que chegou à nuvem: sem internet no parque, a tela precisa dizer que está atrasada. */
+export const placarPortalSchema = z.strictObject({
+  gerado_em: utcTimestampSchema, dados_ate: utcTimestampSchema.nullable(), rodeio: rodeioMidiaSchema,
+  canchas: z.array(canchaPortalSchema), resultados: z.array(resultadoPortalSchema), patrocinadores: z.array(patrocinadorMidiaSchema),
+});
+export type PlacarPortal = z.infer<typeof placarPortalSchema>;
+/** Aviso do canal público `/midia`: só diz que há retrato novo. `revisado` acende o selo de correção. */
+export const avisoMidiaSchema = z.strictObject({ cancha_id: uuidV7Schema, revisado: z.boolean() });
+export type AvisoMidia = z.infer<typeof avisoMidiaSchema>;
+
+/* Painel da patronagem: leitura interna, só para quem tem sessão. */
+const equipeInternaSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: nomeSchema, integrantes: z.array(nomeSchema).min(1) });
+export const voltaPainelSchema = z.strictObject({
+  id: uuidV7Schema, cancha_id: uuidV7Schema, numero_volta: positiveCount, fase: faseVoltaSchema, forca: z.string().nullable(), status: z.enum(["PENDENTE", "EM_ANDAMENTO", "PAUSADA", "ENCERRADA", "HOMOLOGADA"]),
+  /** Sorteadas. Antes do sorteio, as que ainda estão na disputa. */
+  equipes: count, concluidas: count, puladas: count,
+  /** Armadas que chegaram com resultado diferente do registrado e esperam a comissão. */
+  conflitos: count,
+  /** Como a disputa terminou nesta volta. Nulo enquanto ela segue. */
+  desfecho: z.enum(["CAMPEA", "RACHA"]).nullable(), campea: equipeInternaSchema.nullable(), premio_assinado: z.boolean(),
+  homologada_por: nomeSchema.nullable(), homologada_em: utcTimestampSchema.nullable(),
+});
+export type VoltaPainel = z.infer<typeof voltaPainelSchema>;
+export const provaPainelSchema = z.strictObject({
+  modalidade_id: uuidV7Schema, nome: nomeSchema, cancha_padrao_id: uuidV7Schema.nullable(), permite_racha: z.boolean(), porteira_aberta: z.boolean(),
+  inscricoes: count, pagamentos_a_decidir: count, voltas: z.array(voltaPainelSchema),
+});
+export type ProvaPainel = z.infer<typeof provaPainelSchema>;
+export const painelRodeioSchema = z.strictObject({
+  gerado_em: utcTimestampSchema, fonte: z.enum(["HUB", "NUVEM"]),
+  rodeio: z.strictObject({ id: uuidV7Schema, nome: nomeSchema, slug: z.string().min(1), status: statusRodeioSchema, data_inicio: dateCivilSchema, data_fim: dateCivilSchema }),
+  canchas: z.array(z.strictObject({ id: uuidV7Schema, nome: nomeSchema, codigo: nomeSchema, ativa: z.boolean(), volta_ativa_id: uuidV7Schema.nullable() })),
+  provas: z.array(provaPainelSchema),
+  /** Só no Hub: quanto falta enviar para a nuvem. */
+  sincronizacao: syncStatusSchema.nullable(),
+});
+export type PainelRodeio = z.infer<typeof painelRodeioSchema>;
+
+/** Armadas de uma volta para a comissão conferir e revisar. `conflitos` são decisões diferentes para a mesma armada que ainda esperam revisão. */
+const armadaConferenciaSchema = z.strictObject({ julgamento_id: uuidV7Schema, resultado: resultadoBinarioSchema, juiz: nomeSchema.nullable(), registrada_em: utcTimestampSchema });
+const decisaoFilaSchema = z.strictObject({ motivo: z.string(), em: utcTimestampSchema, responsavel: nomeSchema });
+export const armadasVoltaSchema = z.strictObject({
+  volta_id: uuidV7Schema, revisavel: z.boolean(),
+  equipes: z.array(equipeInternaSchema.omit({ integrantes: true }).extend({
+    posicao: positiveCount, status: z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]),
+    /** Por que a equipe espera a comissão, e a decisão assinada quando ela saiu por W.O. */
+    pulo: decisaoFilaSchema.nullable(), wo: decisaoFilaSchema.nullable(),
+    integrantes: z.array(z.strictObject({ competidor_id: uuidV7Schema, nome: nomeSchema, armadas: z.array(armadaConferenciaSchema.extend({ numero: positiveCount, revisada: z.boolean(), conflitos: z.array(armadaConferenciaSchema) })) })).min(1),
+  })),
+});
+export type ArmadasVolta = z.infer<typeof armadasVoltaSchema>;
+
+export const grupoAuditoriaSchema = z.enum(["PROVA", "DINHEIRO", "CADASTRO", "OPERACAO"]);
+export type GrupoAuditoria = z.infer<typeof grupoAuditoriaSchema>;
+/** Toda ação que o sistema grava na auditoria, com o nome que a patronagem lê. */
+export const ACOES_AUDITORIA = {
+  SORTEAR_ORDEM: ["PROVA", "Ordem de chamada sorteada"],
+  HOMOLOGAR_VOLTA: ["PROVA", "Volta homologada"], ACORDO_RACHA: ["PROVA", "Acordo de racha assinado"], HOMOLOGAR_PREMIACAO: ["PROVA", "Premiação assinada"], REVISAR_JULGAMENTO: ["PROVA", "Armada revisada"],
+  DESFAZER_JULGAMENTO: ["PROVA", "Armada desfeita pelo jurado"], DESCONSIDERAR_ARMADA_RECUSADA: ["PROVA", "Armada recusada e desconsiderada"], PULAR_INSCRICAO: ["PROVA", "Equipe pulada"], RECHAMAR_INSCRICAO: ["PROVA", "Equipe rechamada"], DECLARAR_WO: ["PROVA", "W.O. assinado pela comissão"],
+  COMPARTILHAR_CAVALO: ["PROVA", "Cavalo compartilhado"], ENCAIXE_DESCANSO_REDUZIDO: ["PROVA", "Encaixe com descanso reduzido"], FECHAR_PORTEIRA: ["PROVA", "Porteira fechada"], REABRIR_PORTEIRA: ["PROVA", "Porteira reaberta"],
+  PAGAMENTO_ONLINE_INCLUIDO: ["DINHEIRO", "Pagamento online incluído na prova"], PAGAMENTO_ONLINE_A_DEVOLVER: ["DINHEIRO", "Pagamento online a devolver"], ESTORNO_EQUIPE_RETIRADA: ["DINHEIRO", "Equipe retirada após estorno"], ESTORNO_EQUIPE_MANTIDA: ["DINHEIRO", "Equipe mantida após estorno"],
+  CONVERTER_CREDITOS: ["DINHEIRO", "Inscrições convertidas em crédito"], CONFERIR_AVISO_PAGAMENTO: ["DINHEIRO", "Aviso do provedor conferido"], ENVIAR_FECHAMENTO_ERP: ["DINHEIRO", "Fechamento enviado à contabilidade"],
+  CRIAR_RODEIO: ["CADASTRO", "Rodeio criado"], EDITAR_RODEIO: ["CADASTRO", "Rodeio alterado"], CRIAR_CANCHA: ["CADASTRO", "Cancha criada"], EDITAR_CANCHA: ["CADASTRO", "Cancha alterada"], CRIAR_MODALIDADE: ["CADASTRO", "Prova criada"], EDITAR_MODALIDADE: ["CADASTRO", "Prova alterada"], EXCLUIR_MODALIDADE: ["CADASTRO", "Prova excluída"],
+  CRIAR_PATROCINADOR: ["CADASTRO", "Patrocinador criado"], EDITAR_PATROCINADOR: ["CADASTRO", "Patrocinador alterado"], CRIAR_USUARIO: ["CADASTRO", "Pessoa incluída na equipe"], EDITAR_USUARIO: ["CADASTRO", "Pessoa da equipe alterada"],
+  GERAR_LINK_ACESSO: ["CADASTRO", "Link de acesso gerado"], DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"], CRIAR_ENTIDADE: ["CADASTRO", "Entidade tradicionalista incluída"],
+  CONFERIR_CADASTRO: ["CADASTRO", "Cadastro conferido no balcão"], CADASTRO_DIVERGENTE: ["CADASTRO", "Cadastro diferente entre nuvem e Hub"],
+  ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"], TROCAR_HUB: ["OPERACAO", "Computador do parque trocado"],
+  LIBERAR_PREFLIGHT: ["OPERACAO", "Pré-voo liberado"], REABRIR_PREFLIGHT: ["OPERACAO", "Pré-voo reaberto"], CONFIRMAR_IMPRESSORA_PREFLIGHT: ["OPERACAO", "Impressora conferida no pré-voo"], CONFIRMAR_CONTINGENCIA_PREFLIGHT: ["OPERACAO", "Contingência conferida no pré-voo"], CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: ["OPERACAO", "Aparelho do jurado conferido no pré-voo"],
+} as const satisfies Record<string, readonly [GrupoAuditoria, string]>;
+const mudancaSchema = z.strictObject({ campo: z.string().min(1), de: z.string().nullable(), para: z.string().nullable() });
+export const registroAuditoriaSchema = z.strictObject({
+  id: uuidV7Schema, em: utcTimestampSchema, acao: z.string().min(1), titulo: z.string().min(1), grupo: grupoAuditoriaSchema.nullable(),
+  /** De que se trata: código da equipe, nome da prova, da cancha ou da pessoa da equipe de trabalho. */
+  alvo: z.string().nullable(), responsavel: nomeSchema, papel: papelEquipeSchema.nullable(), com_pin: z.boolean(), motivo: z.string(), aparelho: z.string().nullable(),
+  mudancas: z.array(mudancaSchema), mudancas_omitidas: count,
+});
+export type RegistroAuditoria = z.infer<typeof registroAuditoriaSchema>;
+/** `proximo`: passe em `antes` para ver os registros mais antigos. Nulo no fim da lista. */
+export const auditoriaRodeioSchema = z.strictObject({ registros: z.array(registroAuditoriaSchema), proximo: uuidV7Schema.nullable() });
+export type AuditoriaRodeio = z.infer<typeof auditoriaRodeioSchema>;
+
+/* Administração do sistema: quem cadastra os CTGs e convida o patrão. */
+/** Entidade reservada, onde ficam as contas da administração. Nunca tem rodeio e não aparece entre os CTGs. */
+export const SLUG_PLATAFORMA = "plataforma";
+const PESOS_CNPJ = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+/** Desde julho de 2026 as doze primeiras posições também podem ter letras. Cada caractere vale o código ASCII menos 48; os dois dígitos finais continuam numéricos. */
+export function cnpjValido(cnpj: string): boolean {
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(cnpj) || /^(.)\1{13}$/.test(cnpj)) return false;
+  const digito = (tamanho: 12 | 13) => {
+    const pesos = PESOS_CNPJ.slice(13 - tamanho), resto = pesos.reduce((soma, peso, i) => soma + peso * (cnpj.charCodeAt(i) - 48), 0) % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+  return digito(12) === cnpj.charCodeAt(12) - 48 && digito(13) === cnpj.charCodeAt(13) - 48;
+}
+export const cnpjSchema = z.string().max(30, "CNPJ inválido.").transform((texto) => texto.toUpperCase().replace(/[\s./-]/g, "")).refine(cnpjValido, "CNPJ inválido.");
+export const slugEntidadeSchema = slugRodeioSchema.refine((slug) => slug !== SLUG_PLATAFORMA, "Este identificador é reservado. Escolha outro.");
+const LIMITE_TAXA_BPS = 3000, LIMITE_PISO_CENTAVOS = 10_000_000;
+export const entidadeCadastroSchema = z.strictObject({
+  nome_entidade: textoCadastro(120), slug: slugEntidadeSchema, cnpj: cnpjSchema.nullable(), regiao_tradicionalista: textoCadastro(60).nullable(), cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
+  modelo_cobranca_padrao: modeloCobrancaSchema, piso_minimo_rodeio_centavos: centavosSchema.max(LIMITE_PISO_CENTAVOS, "Use até R$ 100.000,00."),
+  taxa_split_padrao_bps: z.number().int().min(0, "Use de 0 a 30%.").max(LIMITE_TAXA_BPS, "Use de 0 a 30%."), repassar_taxa_competidor: flagSchema,
+});
+export type EntidadeCadastro = z.infer<typeof entidadeCadastroSchema>;
+/** O que faz parte do acordo com o CTG ou do endereço que ele divulgou: mudar pede motivo. */
+export const ACORDO_ENTIDADE = ["slug", "cnpj", "modelo_cobranca_padrao", "piso_minimo_rodeio_centavos", "taxa_split_padrao_bps", "repassar_taxa_competidor"] as const satisfies readonly (keyof EntidadeCadastro)[];
+export const patraoCadastroSchema = z.strictObject({ nome: textoCadastro(120), email: emailSchema });
+/** Identificador do CTG no GestãoCTG. Vem de lá e só serve para devolver a eles. */
+export const ctgExternoIdSchema = z.string().regex(/^[0-9A-Za-z_-]{1,40}$/, "CTG inválido.");
+export const cadastrarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, patrao: patraoCadastroSchema, gestaoctg_id: ctgExternoIdSchema.optional() });
+export const editarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema.optional() });
+export const situacaoEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ativo: flagSchema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema });
+export const incluirPatraoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrao: patraoCadastroSchema, motivo: motivoCadastroSchema });
+export const editarPatraoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrao: patraoCadastroSchema.extend({ ativo: flagSchema }), versao_esperada: versaoLinhaSchema, motivo: motivoCadastroSchema });
+
+/** CONVITE vale para quem ainda não tem senha; REDEFINIR_SENHA, para quem esqueceu. O link serve uma vez só. */
+export const tipoLinkAcessoSchema = z.enum(["CONVITE", "REDEFINIR_SENHA"]);
+export const VALIDADE_CONVITE_DIAS = 7, VALIDADE_REDEFINICAO_HORAS = 24, VALIDADE_PEDIDO_MINUTOS = 60;
+/** `caminho` leva o código depois do `#`, que o navegador não envia a servidor nenhum e por isso não fica em registro de acesso. */
+export const linkAcessoSchema = z.strictObject({ tipo: tipoLinkAcessoSchema, caminho: z.string().regex(/^\/acesso#[0-9A-Za-z._-]+$/), expira_em: utcTimestampSchema });
+export type LinkAcesso = z.infer<typeof linkAcessoSchema>;
+export const gerarLinkSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+const codigoLinkSchema = z.string().trim().min(1).max(200);
+export const consultarLinkSchema = z.strictObject({ codigo: codigoLinkSchema });
+export const linkConsultadoSchema = z.strictObject({ tipo: tipoLinkAcessoSchema, nome: z.string(), email: z.string(), entidade: z.string(), papel: roleSchema, expira_em: utcTimestampSchema });
+export type LinkConsultado = z.infer<typeof linkConsultadoSchema>;
+export const usarLinkSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo: codigoLinkSchema, senha: senhaNovaSchema });
+export const linkUsadoSchema = z.strictObject({ email: z.string(), papel: roleSchema });
+export const esqueciSenhaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, email: emailSchema });
+/** A resposta é a mesma para qualquer e-mail: dizer se a conta existe ajudaria quem está adivinhando. `envio` só conta se o serviço consegue mandar e-mail. */
+export const esqueciSenhaRespostaSchema = z.strictObject({ envio: z.boolean() });
+
+/* Conta de recebimento: a conta do CTG no provedor de pagamento, para onde vai a parte dele em cada inscrição paga online. */
+export const parteContaSchema = z.enum(["PENDENTE", "EM_ANALISE", "APROVADA", "RECUSADA"]);
+export type ParteConta = z.infer<typeof parteContaSchema>;
+export const situacaoContaSchema = z.enum([...parteContaSchema.options, "ENCERRADA"]);
+/** ABERTA por este sistema; ENCONTRADA já aberta aqui para o mesmo CNPJ; INFORMADA pelo patrão, que já tinha conta. */
+export const origemContaSchema = z.enum(["ABERTA", "ENCONTRADA", "INFORMADA"]);
+/** Como a Receita registra o CNPJ do CTG. */
+export const TIPOS_EMPRESA = ["ASSOCIACAO", "LIMITADA", "INDIVIDUAL", "MEI"] as const;
+const soDigitos = (texto: string) => texto.replace(/\D/g, "");
+/** Dados que só o provedor precisa: passam pelo serviço e não ficam gravados. */
+export const dadosContaSchema = z.strictObject({
+  tipo_empresa: z.enum(TIPOS_EMPRESA, "Escolha o tipo da entidade."), email: emailSchema,
+  celular: z.string().max(30, "Celular inválido.").transform(soDigitos).refine((numero) => /^[1-9]{2}9\d{8}$/.test(numero), "Digite o celular com DDD."),
+  faturamento_mensal_centavos: centavosSchema.min(1, "Informe quanto o CTG arrecada por mês, em média.").max(10_000_000_000, "Confira o valor."),
+  cep: z.string().max(12, "CEP inválido.").transform(soDigitos).refine((cep) => /^\d{8}$/.test(cep), "O CEP tem 8 números."),
+  endereco: textoCadastro(120), numero: textoCadastro(20), complemento: textoCadastro(80).nullable(), bairro: textoCadastro(80),
+});
+export type DadosConta = z.infer<typeof dadosContaSchema>;
+/** Escolher para onde vai o dinheiro do CTG pede a senha de novo: um aparelho esquecido aberto não basta. */
+const senhaAtualSchema = z.string("Digite a sua senha.").min(1, "Digite a sua senha.").max(128, "Senha inválida.");
+/** `aceite`: o patrão concorda em mandar os dados do CTG ao provedor e em abrir a conta em nome dele. */
+export const abrirContaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, conta: dadosContaSchema, aceite: z.literal(true, "Marque que você autoriza a abertura da conta."), senha: senhaAtualSchema, motivo: motivoCadastroSchema.optional() });
+export const informarCarteiraSchema = z.strictObject({ client_mutation_id: uuidV7Schema, senha: senhaAtualSchema, carteira: z.string().trim().toLowerCase().pipe(z.guid("Confira o Wallet ID: é um código com letras, números e traços.")), motivo: motivoCadastroSchema.optional() });
+export const testarRecebimentoSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+export const confirmarContaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, conta_id: uuidV7Schema, motivo: motivoCadastroSchema });
+export const COBRANCA_TESTE_CENTAVOS = 500, COBRANCAS_TESTE_POR_DIA = 5;
+export const contaRecebimentoSchema = z.strictObject({
+  id: uuidV7Schema, origem: origemContaSchema, /** CRIANDO e FALHOU falam do pedido de abertura; a aprovação só começa em PRONTA. */ pedido: z.enum(["CRIANDO", "FALHOU", "PRONTA"]), carteira: z.string().nullable(), email: z.string().nullable(),
+  situacao: situacaoContaSchema, dados_comerciais: parteContaSchema.nullable(), conta_bancaria: parteContaSchema.nullable(), documentos: parteContaSchema.nullable(),
+  confirmacao_anual: z.enum(["VENCENDO", "VENCIDA"]).nullable(), encerra_em: z.string().nullable(), criada_em: utcTimestampSchema,
+});
+export type ContaRecebimento = z.infer<typeof contaRecebimentoSchema>;
+export const cobrancaTesteSchema = z.strictObject({
+  id: uuidV7Schema, status: z.enum(["CRIANDO", "FALHOU", "ABERTA", "VENCIDA", "PAGA", "CANCELADA"]), valor_centavos: centavosSchema, /** Parte que vai para a conta do CTG. */ repasse_centavos: centavosSchema,
+  /** O que sobrou depois da taxa que o provedor cobrou de verdade. */ liquido_centavos: centavosSchema.nullable(), pix_copia_e_cola: z.string().nullable(), vence_em: z.string(), criada_em: utcTimestampSchema, paga_em: utcTimestampSchema.nullable(), repasse: z.enum(["FEITO", "RECUSADO"]).nullable(),
+});
+export type CobrancaTeste = z.infer<typeof cobrancaTesteSchema>;
+/** DESLIGADO: instalação sem pagamento online. DEMONSTRACAO: cobra sem mover dinheiro, e não precisa de conta. `recebe`: a inscrição online deste CTG já pode ser cobrada. */
+export const recebimentoSchema = z.strictObject({ modo: z.enum(["DESLIGADO", "DEMONSTRACAO", "CONTA"]), recebe: z.boolean(), tem_cnpj: z.boolean(), conta: contaRecebimentoSchema.nullable(), teste: cobrancaTesteSchema.nullable() });
+export type Recebimento = z.infer<typeof recebimentoSchema>;
+export const recebimentoSalvoSchema = z.strictObject({ recebimento: recebimentoSchema });
+
+/* Ligação com o GestãoCTG, o sistema em que o CTG cuida do quadro social o ano inteiro. */
+/** Lá o CNPJ é opcional, então o e-mail do patrão também acha o CTG. */
+export const buscarCtgSchema = z.union([z.strictObject({ cnpj: cnpjSchema }), z.strictObject({ email: emailSchema })], "Digite o CNPJ do CTG ou o e-mail do patrão.");
+export const ctgEncontradoSchema = z.strictObject({
+  id: ctgExternoIdSchema, nome: z.string(), cnpj: z.string().nullable(), cidade: z.string().nullable(), uf: z.enum(UFS).nullable(),
+  /** O patrão já autorizou o Gestão Campeira do lado de lá. Sem isso `patroes` vem sempre vazio, e vazio não quer dizer que o CTG não tem patrão. */ autorizado: z.boolean(),
+  patroes: z.array(z.strictObject({ nome: z.string(), email: z.string().nullable() })), /** Entidade daqui que já está ligada a este CTG. */ ligado_a: z.string().nullable(),
+});
+export type CtgEncontrado = z.infer<typeof ctgEncontradoSchema>;
+export const ctgsEncontradosSchema = z.strictObject({ ctgs: z.array(ctgEncontradoSchema) });
+export const ligarCtgSchema = z.strictObject({ client_mutation_id: uuidV7Schema, gestaoctg_id: ctgExternoIdSchema, motivo: motivoCadastroSchema });
+export const desligarCtgSchema = z.strictObject({ client_mutation_id: uuidV7Schema, motivo: motivoCadastroSchema });
+/** `lacadores` é nulo enquanto o patrão não pede: são dados pessoais, e quem responde por eles é o CTG. */
+export const ligacaoCtgSchema = z.strictObject({
+  ctg: z.string(), ligado_em: utcTimestampSchema,
+  lacadores: z.strictObject({ buscando: z.boolean(), atualizado_em: utcTimestampSchema.nullable(), total: count, /** Ficaram de fora por não terem CPF válido lá. */ sem_cpf: count, /** O GestãoCTG só envia quem tem 18 anos confirmados. Estes a secretaria preenche à mão: menor, juvenil, sem data de nascimento, data inválida ou diferente entre laçador e sócio. */ sem_maioridade: count,
+    /** Desde quando o GestãoCTG recusa por falta da autorização do patrão, dada do lado de lá. Enquanto durar, nada fica guardado aqui. */ sem_autorizacao_desde: utcTimestampSchema.nullable(), falha: z.string().nullable() }).nullable(),
+});
+export type LigacaoCtg = z.infer<typeof ligacaoCtgSchema>;
+/** `disponivel`: esta instalação sabe falar com o GestãoCTG. */
+export const gestaoctgSchema = z.strictObject({ disponivel: z.boolean(), ligacao: ligacaoCtgSchema.nullable() });
+export type GestaoCtg = z.infer<typeof gestaoctgSchema>;
+export const minhaEntidadeSchema = z.strictObject({ nome_entidade: z.string(), cidade: z.string(), uf: z.string(), gestaoctg: gestaoctgSchema, recebimento: recebimentoSchema });
+export type MinhaEntidade = z.infer<typeof minhaEntidadeSchema>;
+export const trazerLacadoresSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+export const pararLacadoresSchema = z.strictObject({ client_mutation_id: uuidV7Schema, motivo: motivoCadastroSchema });
+export const gestaoctgSalvoSchema = z.strictObject({ gestaoctg: gestaoctgSchema });
+
+const pessoaEntidadeSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), email: z.string().nullable(), ativo: flagSchema, tem_senha: z.boolean(), /** Até quando vale o último link que ainda não foi usado. */ link_ate: utcTimestampSchema.nullable(), versao: versaoLinhaSchema });
+export type PessoaEntidade = z.infer<typeof pessoaEntidadeSchema>;
+export const entidadeResumoSchema = z.strictObject({ id: uuidV7Schema, nome_entidade: z.string(), slug: z.string(), cidade: z.string(), uf: z.string(), ativo: flagSchema, patrao_entrou: z.boolean(), rodeios: count, em_andamento: count });
+export type EntidadeResumo = z.infer<typeof entidadeResumoSchema>;
+/** `gestaoctg`: dá para procurar o CTG no GestãoCTG antes de cadastrar. */
+export const entidadesPlataformaSchema = z.strictObject({ entidades: z.array(entidadeResumoSchema), gestaoctg: z.boolean() });
+/** Leitura do cadastro. Não reaplica as travas: um registro antigo precisa abrir para ser corrigido. */
+export const entidadeGravadaSchema = z.strictObject({
+  id: uuidV7Schema, nome_entidade: z.string(), slug: z.string(), cnpj: z.string().nullable(), regiao_tradicionalista: z.string().nullable(), cidade: z.string(), uf: z.string(),
+  modelo_cobranca_padrao: modeloCobrancaSchema, piso_minimo_rodeio_centavos: centavosSchema, taxa_split_padrao_bps: count, repassar_taxa_competidor: flagSchema, ativo: flagSchema, created_at: utcTimestampSchema, updated_at: utcTimestampSchema,
+});
+export type EntidadeGravada = z.infer<typeof entidadeGravadaSchema>;
+export const origemAuditoriaSchema = z.enum(["ADMINISTRACAO", "ENTIDADE", "PROPRIA_PESSOA", "COMANDO", "PROVEDOR"]);
+/** O que o sistema grava na vida da entidade fora de um rodeio, com o nome que se lê na tela. */
+export const ACOES_ENTIDADE = {
+  CRIAR_ENTIDADE: "CTG cadastrado", EDITAR_ENTIDADE: "Cadastro do CTG alterado", SUSPENDER_ENTIDADE: "CTG suspenso", REATIVAR_ENTIDADE: "CTG reativado",
+  INCLUIR_PATRAO: "Patrão incluído", PROMOVER_PATRAO: "Pessoa da equipe passou a patrão", EDITAR_PATRAO: "Patrão alterado", CRIAR_ADMINISTRADOR: "Conta da administração criada",
+  GERAR_LINK_ACESSO: "Link de acesso gerado", PEDIR_LINK_ACESSO: "Pedido de senha nova", USAR_LINK_ACESSO: "Senha definida pela própria pessoa",
+  LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados", LACADORES_SEM_AUTORIZACAO: "Laçadores apagados: sem autorização no GestãoCTG",
+  ABRIR_CONTA_RECEBIMENTO: "Conta de recebimento aberta", INFORMAR_CONTA_RECEBIMENTO: "Conta de recebimento informada", TROCAR_CONTA_RECEBIMENTO: "Conta de recebimento anterior fora de uso",
+  SITUACAO_CONTA_RECEBIMENTO: "Situação da conta de recebimento", TESTAR_RECEBIMENTO: "Cobrança de teste criada", RECEBIMENTO_COMPROVADO: "Cobrança de teste paga e repassada", CONFIRMAR_CONTA_RECEBIMENTO: "Conta de recebimento confirmada pela administração",
+  GERAR_CODIGO_INSTALACAO: "Código para instalar um computador do parque", CANCELAR_CODIGO_INSTALACAO: "Código de instalação cancelado", INSTALAR_COMPUTADOR: "Computador do parque instalado", RETIRAR_COMPUTADOR: "Computador do parque retirado",
+} as const satisfies Record<string, string>;
+const registroEntidadeSchema = z.strictObject({ id: uuidV7Schema, em: utcTimestampSchema, acao: z.string(), titulo: z.string(), origem: origemAuditoriaSchema, por: z.string().nullable(), motivo: z.string(), alvo: z.string().nullable(), mudancas: z.array(mudancaSchema), mudancas_omitidas: count });
+export type RegistroEntidade = z.infer<typeof registroEntidadeSchema>;
+export const entidadeDetalheSchema = z.strictObject({
+  entidade: entidadeGravadaSchema, patroes: z.array(pessoaEntidadeSchema), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, data_inicio: z.string() })), historico: z.array(registroEntidadeSchema), gestaoctg: gestaoctgSchema, recebimento: recebimentoSchema,
+});
+export type EntidadeDetalhe = z.infer<typeof entidadeDetalheSchema>;
+export const entidadeCriadaSchema = z.strictObject({ entidade: entidadeGravadaSchema, link: linkAcessoSchema });
+/** `era_da_equipe`: a função que a pessoa tinha no CTG antes de virar patrão. */
+export const patraoIncluidoSchema = z.strictObject({ pessoa: pessoaEntidadeSchema, era_da_equipe: papelEquipeSchema.nullable(), link: linkAcessoSchema.nullable() });
+export const patraoSalvoSchema = z.strictObject({ pessoa: pessoaEntidadeSchema });
+export const linkGeradoSchema = z.strictObject({ link: linkAcessoSchema });

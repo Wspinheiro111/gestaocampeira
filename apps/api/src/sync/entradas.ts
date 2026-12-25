@@ -1,13 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, openDatabase, pre_inscricoes_fila, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
+import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, lacadores_entidade, ligacoes_gestaoctg, openDatabase, pre_inscricoes_fila, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
 import { repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
-import { conferirToken } from "./snapshot.js";
+import { avisoDeTroca, trocaDe, trocaNaRecusa } from "./troca-registro.js";
+import type { AvisoDeTroca, Troca } from "./troca-registro.js";
+import type { CredenciaisHub } from "./credenciais.js";
 
 /*
  * Depois que o Hub assume o rodeio, só duas coisas ainda nascem na nuvem: o código de pré-fila e o dinheiro recebido online.
@@ -23,11 +25,15 @@ const entradaSchema = z.discriminatedUnion("tipo", [
   z.strictObject({ seq, tipo: z.literal("PRE_FILA"), prefila: createSelectSchema(pre_inscricoes_fila).strict().nullable() }),
   z.strictObject({ seq, tipo: z.literal("PAGAMENTO"), inscricao_id: uuidV7Schema, transacoes: z.array(createSelectSchema(transacoes_financeiras).strict()).min(1) }),
 ]);
-const loteSchema = z.strictObject({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS) });
+const loteSchema = z.strictObject({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS), /** O patrão continua autorizando a cópia do quadro social, aqui e no GestãoCTG. Sem isso, o Hub apaga a dele. */ quadro_social: z.boolean() });
 type Lote = z.infer<typeof loteSchema>;
 /** Definitivo quando repetir a leitura não resolve e alguém precisa olhar. */
 export class ErroEntradas extends Error {
   constructor(mensagem: string, readonly definitivo = true) { super(mensagem); }
+}
+/** A nuvem respondeu que a direção pôs outro computador no lugar deste. */
+export class ErroHubTrocado extends ErroEntradas {
+  constructor(readonly troca: Troca) { super("A direção trocou este computador por outro. Ele não recebe nem envia mais nada."); }
 }
 /** Recusa da nuvem que não passa sozinha. Excesso de pedidos, demora e falha interna passam. */
 export const recusaDefinitiva = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -37,17 +43,19 @@ export async function anotarEntrada(tx: Transacao, anotacao: Anotacao): Promise<
   await tx.insert(entradas_hub).values(anotacao);
 }
 
-export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.get("/api/v1/sync/entradas/:rodeioId", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const credencial = credenciais.find((item) => conferirToken(request.headers.authorization, item.token));
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const credencial = await credenciais.porToken(request);
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.strictObject({ rodeioId: uuidV7Schema }).safeParse(request.params);
     const consulta = z.strictObject({ desde: z.coerce.number().int().nonnegative().safe() }).safeParse(request.query);
     const hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
     if (!params.success || !consulta.success || !hub.success) return reply.code(422).send({ erro: "Confira o rodeio, o Hub e a posição de leitura." });
     const { rodeioId } = params.data;
-    const lote = await banco.transaction(async (tx): Promise<Lote | null> => {
+    const lote = await banco.transaction(async (tx): Promise<Lote | AvisoDeTroca | null> => {
+      const troca = await trocaDe(tx, credencial.tenantId, hub.data);
+      if (troca) return avisoDeTroca(troca);
       const [autoridade] = await tx.select().from(hub_authorities).where(and(eq(hub_authorities.rodeio_id, rodeioId), eq(hub_authorities.tenant_id, credencial.tenantId), eq(hub_authorities.device_id, hub.data)));
       if (!autoridade) return null;
       const anotadas = await tx.select().from(entradas_hub).where(and(eq(entradas_hub.rodeio_id, rodeioId), eq(entradas_hub.tenant_id, credencial.tenantId), gt(entradas_hub.seq, consulta.data.desde))).orderBy(asc(entradas_hub.seq)).limit(LOTE_ENTRADAS);
@@ -55,15 +63,17 @@ export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciai
       const codigos = idsDe("PRE_FILA"), pagas = idsDe("PAGAMENTO"), agora = new Date().toISOString();
       const prefilas = codigos.length ? await tx.select().from(pre_inscricoes_fila).where(and(inArray(pre_inscricoes_fila.id, codigos), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO"), gt(pre_inscricoes_fila.expira_em, agora))) : [];
       const transacoes = pagas.length ? await tx.select().from(transacoes_financeiras).where(and(inArray(transacoes_financeiras.inscricao_id, pagas), eq(transacoes_financeiras.origem, "ONLINE"))).orderBy(asc(transacoes_financeiras.created_at), asc(transacoes_financeiras.id)) : [];
-      return { entradas: anotadas.map((item) => item.tipo === "PRE_FILA" ? { seq: item.seq, tipo: "PRE_FILA", prefila: prefilas.find(({ id }) => id === item.registro_id) ?? null }
+      const [quadro] = await tx.select({ tenant_id: ligacoes_gestaoctg.tenant_id }).from(ligacoes_gestaoctg).where(and(eq(ligacoes_gestaoctg.tenant_id, credencial.tenantId), isNotNull(ligacoes_gestaoctg.lacadores_autorizado_em), isNull(ligacoes_gestaoctg.lacadores_recusado_em)));
+      return { quadro_social: quadro !== undefined, entradas: anotadas.map((item) => item.tipo === "PRE_FILA" ? { seq: item.seq, tipo: "PRE_FILA", prefila: prefilas.find(({ id }) => id === item.registro_id) ?? null }
         : { seq: item.seq, tipo: "PAGAMENTO", inscricao_id: item.registro_id, transacoes: transacoes.filter(({ inscricao_id }) => inscricao_id === item.registro_id) }) };
     });
     if (!lote) return reply.code(403).send({ erro: "Hub sem autoridade para este rodeio." });
+    if ("codigo" in lote) return reply.code(403).send(lote);
     return reply.header("cache-control", "no-store").send(lote);
   });
 }
 
-async function aplicarPagamento(tx: Transacao, escopo: { tenant_id: string; rodeio_id: string }, inscricaoId: string, recebida: typeof transacoes_financeiras.$inferSelect): Promise<void> {
+export async function aplicarPagamento(tx: Transacao, escopo: { tenant_id: string; rodeio_id: string }, inscricaoId: string, recebida: typeof transacoes_financeiras.$inferSelect): Promise<void> {
   if (recebida.tenant_id !== escopo.tenant_id || recebida.rodeio_id !== escopo.rodeio_id || recebida.inscricao_id !== inscricaoId || recebida.origem !== "ONLINE" || recebida.sessao_caixa_id !== null) throw new ErroEntradas("Pagamento fora do rodeio ou da inscrição.");
   const [atual] = await tx.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.id, recebida.id));
   if (!atual) { await tx.insert(transacoes_financeiras).values(recebida); return; }
@@ -97,6 +107,12 @@ async function aplicarEntradas(tx: Transacao, escopo: { tenant_id: string; rodei
   if (!avancou.length) throw new ErroEntradas("Outra leitura já avançou o cursor deste rodeio.");
 }
 
+/** A autorização acabou depois que o rodeio veio para cá. Quem já foi inscrito continua: aquele cadastro é do rodeio. */
+async function apagarQuadroSocial(banco: Banco, tenantId: string): Promise<void> {
+  const [ainda] = await banco.select({ cpf: lacadores_entidade.cpf }).from(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenantId)).limit(1);
+  if (ainda) await repetirTransacao(() => banco.delete(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenantId)));
+}
+
 /** Lado do Hub: busca e aplica tudo o que falta de cada rodeio em andamento. `leituras` diz quantas vezes a nuvem respondeu. */
 export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string; token: string; hubDeviceId: string; sinal: AbortSignal }): Promise<{ entradas: number; leituras: number }> {
   let entradas = 0, leituras = 0;
@@ -106,8 +122,13 @@ export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string
       const desde = cursor?.seq ?? 0;
       const resposta = await fetch(new URL(`/api/v1/sync/entradas/${rodeio_id}?desde=${desde}`, nuvem.cloudApiUrl), {
         headers: { authorization: `Bearer ${nuvem.token}`, "x-hub-device-id": nuvem.hubDeviceId }, redirect: "error", signal: AbortSignal.any([nuvem.sinal, AbortSignal.timeout(10_000)]) });
-      if (!resposta.ok) throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
+      if (!resposta.ok) {
+        const troca = await trocaNaRecusa(resposta, nuvem.hubDeviceId);
+        if (troca) throw new ErroHubTrocado(troca);
+        throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
+      }
       const lote = loteSchema.parse(await resposta.json());
+      if (!lote.quadro_social) await apagarQuadroSocial(banco, tenant_id);
       if (lote.entradas.length) await repetirTransacao(() => banco.transaction((tx) => aplicarEntradas(tx, { tenant_id, rodeio_id }, lote, desde)));
       entradas += lote.entradas.length;
       leituras++;

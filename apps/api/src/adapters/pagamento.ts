@@ -6,20 +6,28 @@ export type PedidoCobranca = {
   referencia: string; metodo: MetodoOnline; valor_centavos: number; vence_em: string; descricao: string;
   /** Parcela que o provedor deposita direto na conta da entidade; o restante paga as taxas. */
   repasse: { carteira: string; valor_centavos: number } | null;
-  pagador: { nome: string; cpf: string };
+  pagador: { nome: string; /** CPF, ou CNPJ quando quem paga é a própria entidade. */ documento: string };
 };
 export type CobrancaCriada = { gateway_payment_id: string; pix_copia_e_cola: string | null; url_pagamento: string | null };
-/** O que um aviso do provedor significa para a inscrição, sem depender do vocabulário de cada empresa. */
-export type SentidoAviso = "PAGO" | "ESTORNADO" | "CANCELADO" | "CONFERIR" | "INFORMATIVO";
+/** O que um aviso do provedor significa para a inscrição, sem depender do vocabulário de cada empresa. REPASSE: a parte da entidade não foi depositada como previsto. */
+export type SentidoAviso = "PAGO" | "ESTORNADO" | "CANCELADO" | "CONFERIR" | "REPASSE" | "INFORMATIVO";
+/** O que o provedor já resolveu sobre a parte de cada carteira. Repasse ainda à espera não aparece. */
+export type Repasse = { carteira: string; situacao: "FEITO" | "RECUSADO" };
 export type AvisoPagamento = {
   evento_id: string; tipo: string; sentido: SentidoAviso; gateway_payment_id: string | null; referencia: string | null;
-  valor_centavos: number | null; liquido_centavos: number | null;
+  valor_centavos: number | null; liquido_centavos: number | null; repasses: Repasse[];
 };
 
 export class AssinaturaInvalida extends Error {}
 export class AvisoIlegivel extends Error {}
 /** Falha do provedor. A mensagem traz só códigos: a resposta dele pode repetir dados do pagador. */
 export class FalhaProvedor extends Error {}
+/** O provedor entendeu o pedido e não aceitou. Os motivos podem repetir o que a pessoa digitou: só voltam para ela, e nunca vão para o registro do servidor. */
+export class RecusaProvedor extends FalhaProvedor {
+  readonly #motivos: readonly string[];
+  constructor(mensagem: string, motivos: readonly string[]) { super(mensagem); this.#motivos = motivos; }
+  get motivos(): readonly string[] { return this.#motivos; }
+}
 
 export interface PaymentGatewayAdapter {
   readonly provider: "SANDBOX" | "ASAAS";

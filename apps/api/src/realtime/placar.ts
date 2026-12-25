@@ -27,7 +27,7 @@ export function criarPlacar(api: FastifyInstance, banco: Awaited<ReturnType<type
             return;
           }
           const [ativo] = await banco.select({ id: julgamentos.id }).from(julgamentos).where(and(eq(julgamentos.id, dados.julgamento_id), eq(julgamentos.cancha_id, canchaId), eq(julgamentos.is_superseded, 0)));
-          if (pendentes.get(dados.julgamento_id) === timer && ativo) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", dados);
+          if (pendentes.get(dados.julgamento_id) === timer && ativo) { api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", dados); api.midia.avisar(canchaId); }
         } catch { api.log.error("Não foi possível atualizar o placar da cancha."); }
         finally { if (pendentes.get(dados.julgamento_id) === timer) pendentes.delete(dados.julgamento_id); }
       }, Math.min(Math.max(0, prazo - Date.now()), 2147483647));
@@ -35,11 +35,19 @@ export function criarPlacar(api: FastifyInstance, banco: Awaited<ReturnType<type
       pendentes.set(dados.julgamento_id, timer);
     },
     desfazer(canchaId: string, julgamentoId: string, seq: number) {
-      if (!cancelar(julgamentoId)) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", { seq, julgamento_id: julgamentoId, removido: true, revisado: true });
+      const publicado = !cancelar(julgamentoId);
+      if (publicado) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", { seq, julgamento_id: julgamentoId, removido: true, revisado: true });
+      api.midia.avisar(canchaId, publicado);
     },
     revisar(canchaId: string, anteriorId: string, dados: PlacarEvento) {
       cancelar(anteriorId);
       api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", { ...dados, anterior_id: anteriorId, revisado: true });
+      api.midia.avisar(canchaId, true);
+    },
+    /** Decisão assinada da comissão: não espera o intervalo de conferência, que existe para o dedo errado do jurado. */
+    declararWo(canchaId: string, armadas: readonly PlacarEvento[]) {
+      for (const dados of armadas) api.salas.to(`cancha:${canchaId}`).emit("midia:placar_atualizado", dados);
+      api.midia.avisar(canchaId);
     },
     async restaurar() {
       const linhas = await banco.select({ evento: local_event_store, julgamento: julgamentos }).from(local_event_store)

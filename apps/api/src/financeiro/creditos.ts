@@ -221,7 +221,7 @@ export function registrarCreditos(api: FastifyInstance, banco: Banco, segredo: s
         return { status: 200, dados, replay: false } as const;
       }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
-      if (!resultado.replay) api.salas.to(`rodeio:${params.data.id}`).emit("rodeio:situacao", { rodeio_id: params.data.id, status: resultado.dados.status });
+      if (!resultado.replay) { api.salas.to(`rodeio:${params.data.id}`).emit("rodeio:situacao", { rodeio_id: params.data.id, status: resultado.dados.status }); await api.midia.avisarRodeio(params.data.id); }
       return reply.header("cache-control", "no-store").send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroCredito) return reply.code(409).send({ erro: erro.message });

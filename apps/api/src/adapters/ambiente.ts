@@ -1,6 +1,9 @@
 import type { z } from "zod";
+import type { emailConfigSchema } from "./email.js";
 import type { erpSchema } from "./erp.js";
+import type { gestaoctgConfigSchema } from "./gestaoctg.js";
 import type { pagamentosSchema } from "./index.js";
+import type { instalacaoSchema } from "../parque/instalacao.js";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 
@@ -26,7 +29,8 @@ export function lerPagamentos(env: Ambiente): z.input<typeof pagamentosSchema> |
     if (env.NODE_ENV === "production") throw new Error("O provedor SANDBOX não cobra de verdade e não pode ser usado em produção.");
     return { provedor, segredoWebhook: exigir("SANDBOX_WEBHOOK_SECRET"), taxas };
   }
-  if (provedor === "ASAAS") return { provedor, apiUrl: exigir("ASAAS_API_URL"), chaveApi: exigir("ASAAS_API_KEY"), tokenWebhook: exigir("ASAAS_WEBHOOK_TOKEN"), taxas };
+  if (provedor === "ASAAS") return { provedor, apiUrl: exigir("ASAAS_API_URL"), chaveApi: exigir("ASAAS_API_KEY"), tokenWebhook: exigir("ASAAS_WEBHOOK_TOKEN"),
+    apiPublica: exigir("PUBLIC_API_URL"), emailAvisos: exigir("ASAAS_ALERT_EMAIL"), taxas };
   throw new Error("PAYMENT_PROVIDER deve ser SANDBOX ou ASAAS.");
 }
 
@@ -36,6 +40,30 @@ export function lerErp(env: Ambiente): z.input<typeof erpSchema> | undefined {
   if (segredo) return { urlPadrao, segredo };
   if (urlPadrao) throw new Error("Defina EXTERNAL_ERP_WEBHOOK_SECRET para enviar o fechamento ao ERP.");
   return undefined;
+}
+
+/** Sem as duas, o cadastro do CTG é digitado. Só uma delas impede a API de subir. */
+export function lerGestaoCtg(env: Ambiente): z.input<typeof gestaoctgConfigSchema> | undefined {
+  const url = env.GESTAOCTG_URL?.trim(), segredo = env.GESTAOCTG_SECRET?.trim();
+  if (url && segredo) return { url, segredo };
+  if (url || segredo) throw new Error("Defina GESTAOCTG_URL e GESTAOCTG_SECRET para ligar com o GestãoCTG.");
+  return undefined;
+}
+
+/** Sem servidor de e-mail, quem esquece a senha pede o link à patronagem. Servidor sem remetente impede a API de subir. */
+export function lerEmail(env: Ambiente): z.input<typeof emailConfigSchema> | undefined {
+  const smtpUrl = env.SMTP_URL?.trim(), remetente = env.EMAIL_FROM?.trim();
+  if (smtpUrl && remetente) return { smtpUrl, remetente };
+  if (smtpUrl) throw new Error("Defina EMAIL_FROM com o remetente das mensagens.");
+  return undefined;
+}
+
+/** Sem as duas, o computador do parque é configurado à mão. Só uma delas impede a API de subir. */
+export function lerInstalacao(env: Ambiente): z.input<typeof instalacaoSchema> | undefined {
+  const segredo = env.HUB_INSTALL_SECRET?.trim(), pacoteDir = env.PARQUE_PACOTE_DIR?.trim(), apiPublica = env.PUBLIC_API_URL?.trim();
+  if (!segredo && !pacoteDir) return undefined;
+  if (segredo && pacoteDir && apiPublica) return { segredo, pacoteDir, apiPublica };
+  throw new Error("Defina HUB_INSTALL_SECRET, PARQUE_PACOTE_DIR e PUBLIC_API_URL para instalar o computador do parque com código.");
 }
 
 /** Lista separada por vírgulas; aceita IP, faixa CIDR e os nomes loopback, linklocal e uniquelocal. */

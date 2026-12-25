@@ -38,7 +38,7 @@ export function criarSandbox(segredo: string): PaymentGatewayAdapter {
       const aviso = avisoSandboxSchema.safeParse(conteudo);
       if (!aviso.success) throw new AvisoIlegivel();
       const { id, sentido, gateway_payment_id, valor_centavos, liquido_centavos } = aviso.data;
-      return { evento_id: id, tipo: `SANDBOX_${sentido}`, sentido, gateway_payment_id, referencia: gateway_payment_id.slice(4), valor_centavos, liquido_centavos };
+      return { evento_id: id, tipo: `SANDBOX_${sentido}`, sentido, gateway_payment_id, referencia: gateway_payment_id.slice(4), valor_centavos, liquido_centavos, repasses: [] };
     },
   };
 }

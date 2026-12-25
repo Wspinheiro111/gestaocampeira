@@ -8,10 +8,11 @@ import { escreverAncora, estadoNarradorSchema, uuidV7Schema } from "@gestao-camp
 import type { EstadoNarrador } from "@gestao-campeira/contracts";
 import { acompanharCancha } from "../../../lib/acompanhar-cancha";
 import type { Acompanhamento } from "../../../lib/acompanhar-cancha";
-import { ehRegistro, origem, requisitar } from "../../../lib/api";
+import { ehRegistro, origemDoHub, requisitar } from "../../../lib/api";
 import { buscarContingencia, csvDoUltimoRetrato, nomeArquivo, salvarArquivo } from "../../../lib/contingencia-narrador";
 import { criarPedido, enviarPedido, idDispositivo, montarPainel } from "../../../lib/fila-narrador";
 import type { ItemNarrador, PedidoFila } from "../../../lib/fila-narrador";
+import { SoNoParque } from "../../so-no-parque";
 import { DialogoFila, nomesDaEquipe } from "./dialogo-fila";
 
 type Sessao = { token: string; hub: string };
@@ -31,7 +32,7 @@ function Acesso({ canchaId, rodeio, aviso, aoEntrar }: { canchaId: string; rodei
     const informado = pin; setPin(""); setErro(""); setOcupado(true);
     try {
       if (!uuidV7Schema.safeParse(canchaId).success || !uuidV7Schema.safeParse(rodeio).success) throw new Error("O endereço da cancha está incompleto. Peça outro link à organização.");
-      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const hub = origemDoHub();
       const login = await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin: informado }, hub, AbortSignal.timeout(10_000));
       if (!ehRegistro(login) || typeof login.token !== "string" || !["NARRADOR", "DIRETOR_CAMPEIRO"].includes(String(login.papel))) throw new Error("Este PIN não pertence ao narrador nem à direção campeira.");
       aoEntrar({ token: login.token, hub });
@@ -39,8 +40,8 @@ function Acesso({ canchaId, rodeio, aviso, aoEntrar }: { canchaId: string; rodei
   }
   return <main className="jurado"><h1>Cockpit do narrador</h1>
     <p className="jurado-aviso">Terminal em desenvolvimento: não utilize em rodeio oficial antes da validação completa.</p>
-    <form onSubmit={entrar}><label>PIN do narrador<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={(evento) => setPin(evento.target.value.replace(/\D/g, ""))} required /></label>
-      <button disabled={ocupado}>{ocupado ? "Entrando…" : "Abrir cockpit"}</button></form>
+    <SoNoParque><form onSubmit={entrar}><label>PIN do narrador<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={(evento) => setPin(evento.target.value.replace(/\D/g, ""))} required /></label>
+      <button disabled={ocupado}>{ocupado ? "Entrando…" : "Abrir cockpit"}</button></form></SoNoParque>
     {erro && <p className="jurado-erro" role="alert">{erro}</p>}
   </main>;
 }
@@ -164,7 +165,7 @@ function Cockpit({ canchaId, rodeio, sessao, aoSair }: { canchaId: string; rodei
           {estado.insight && <p className="narrador-insight">{estado.insight}</p>}
           {naBrete.membros.length > 1 && <ol className="narrador-membros">{naBrete.membros.map((pessoa) => <li key={pessoa.competidor_id} aria-current={pessoa.competidor_id === membro.competidor_id ? "true" : undefined}>{pessoa.nome}<span>{naBrete.armadas.filter((armada) => armada.competidor_id === pessoa.competidor_id).map((armada) => RESULTADOS[armada.resultado_binario].charAt(0)).join(" ") || "–"}</span></li>)}</ol>}
           <button type="button" className="narrador-pular" disabled={bloqueado || !painel.podePularBrete} onClick={() => setDialogo({ acao: "pular", inscricao: naBrete.inscricao_id })}>{painel.podePularBrete ? "PULAR EQUIPE DA BRETE" : "Equipe já laçou: o jurado conclui"}</button>
-        </> : <p className="narrador-vazio">{!estado.volta ? "Aguarde a direção gerar a ordem da próxima volta." : painel.proximas.length ? "Brete livre. Chame a primeira da fila." : puladas.length ? `Fila encerrada, mas ${puladas.length === 1 ? "1 equipe pulada impede" : `${puladas.length} equipes puladas impedem`} a homologação.` : "Todas as equipes concluíram. A volta aguarda homologação."}</p>}
+        </> : <p className="narrador-vazio">{!estado.volta ? "Aguarde a direção gerar a ordem da próxima volta." : painel.proximas.length ? "Brete livre. Chame a primeira da fila." : puladas.length ? `Fila encerrada. ${puladas.length === 1 ? "Falta a comissão decidir a equipe pulada" : `Falta a comissão decidir as ${puladas.length} equipes puladas`}: nova chamada ou W.O. assinado.` : "Todas as equipes concluíram. A volta aguarda homologação."}</p>}
       </section>
       <section className="narrador-bloco narrador-fila" aria-labelledby="titulo-fila"><h2 id="titulo-fila">Fila da mangueira</h2>
         <p className="narrador-dica">{painel.podeChamar ? "Para chamar outra, pule as da frente." : naBrete && painel.proximas.length ? "Ao concluir a brete, a próxima entra sozinha." : "Ninguém aguardando."}{painel.restantes > 0 && ` Mais ${painel.restantes} depois destas.`}</p>

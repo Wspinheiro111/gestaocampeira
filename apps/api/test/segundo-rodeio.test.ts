@@ -11,6 +11,7 @@ import { conversor, criarTesoureiro, pagarAntes, QUANDO, TESOUREIRO } from "./ap
 import type { Pagas } from "./apoio-creditos.js";
 import { CANCHA, DUELO, DUPLA, INDIVIDUAL, iniciarOperacao, prepararFinais, QUARTETO, RODEIO, TENANT } from "./apoio-operacao.js";
 import type { Banco, Operacao } from "./apoio-operacao.js";
+import { assinarTroca, copiarBanco, ligarComputador } from "./apoio-troca.js";
 
 let modelo: Awaited<ReturnType<typeof prepararBancos>>;
 let operacao: Operacao | undefined;
@@ -348,6 +349,33 @@ it("carrega outro rodeio num Hub já usado sem trocar a identidade de quem ele c
   await sincronizar();
   expect((await creditos(nuvem.db)).map(({ competidor_id, valor_centavos, utilizado }) => [competidor_id, valor_centavos, utilizado]).sort()).toEqual([[daNuvem, 1000, 0], [daNuvem, 5000, 1]]);
   expect(await nuvem.db.select({ id: inscricao_membros.competidor_id }).from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, gasta.json().inscricao_id))).toEqual([{ id: daNuvem }]);
+
+  // Se o computador se perde agora, o novo refaz só o rodeio que está correndo, e fala de Maria com o identificador que o antigo usava.
+  const NOVO = v7(), ultima_seq = await assinarTroca(op, NOVO, SEGUNDO), novo = await ligarComputador(op, "outro.db", NOVO);
+  try {
+    const pronto = await novo.recuperar(v7(), SEGUNDO);
+    expect(pronto.statusCode, pronto.body).toBe(200);
+    expect(pronto.json()).toEqual({ rodeio_id: SEGUNDO, tenant_id: TENANT, eventos: 2, ultima_seq });
+    // A ficha de Maria vem agora da nuvem, com a data em que a nuvem a conheceu. O resto é idêntico.
+    const copiar = async (banco: Banco) => { const copia = await copiarBanco(banco); return { ...copia, competidores: (copia.competidores ?? []).map((linha) => linha.replace(/\["created_at","[^"]+"\],/, "")) }; };
+    const [doAntigo, doNovo]: Record<string, string[]>[] = [await copiar(local), await copiar(novo.banco)];
+    if (!doAntigo || !doNovo) throw new Error("Cópias ausentes.");
+    for (const [tabela, linhas] of Object.entries(doNovo)) {
+      if (tabela === "hub_substituicoes") continue;
+      const aMais = linhas.filter((linha) => !doAntigo[tabela]?.includes(linha) && !linha.includes('"TROCAR_HUB"')), aMenos = (doAntigo[tabela] ?? []).filter((linha) => linha.includes(SEGUNDO) && !linhas.includes(linha));
+      expect({ tabela, aMais, aMenos }).toEqual({ tabela, aMais: [], aMenos: [] });
+    }
+    expect(doNovo.inscricao_membros?.filter((linha) => linha.includes(noHub.id))).toHaveLength(2);
+    // Ela gasta a sobra do crédito no computador novo, e a nuvem continua sabendo quem é.
+    const [sobra] = (await creditos(novo.banco.db)).filter(({ utilizado }) => utilizado === 0);
+    const deNovo = await novo.api.inject({ method: "POST", url: `/api/v1/${turbo}`, headers: { authorization: `Bearer ${op.no(SEGUNDO).token("SECRETARIA")}` }, payload: { ...mandato(), sessao_caixa_id: turno, modalidade_id: INDIVIDUAL_2, membros: [MARIA], creditos: [sobra?.id], metodo: "PIX" } });
+    expect(deNovo.statusCode, deNovo.body).toBe(201);
+    expect(deNovo.json().codigo_formacao).toBe("SEC-1001");
+    await novo.sincronizar();
+    expect(await novo.banco.db.select({ seq: local_event_store.seq }).from(local_event_store).orderBy(asc(local_event_store.seq))).toEqual([ultima_seq - 1, ultima_seq, ultima_seq + 1].map((seq) => ({ seq })));
+    expect(await nuvem.db.select({ id: inscricao_membros.competidor_id }).from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, deNovo.json().inscricao_id))).toEqual([{ id: daNuvem }]);
+    expect((await creditos(nuvem.db)).map(({ competidor_id, valor_centavos, utilizado }) => [competidor_id, valor_centavos, utilizado]).sort()).toEqual([[daNuvem, 1000, 1], [daNuvem, 5000, 1]]);
+  } finally { await novo.encerrar(); }
 }, 120_000);
 
 it("não deixa dois Hubs da entidade gastarem o mesmo crédito sem internet", async () => {

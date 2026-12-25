@@ -14,13 +14,16 @@ import { z } from "zod";
 import { criarApi } from "../src/app.js";
 import { sessaoJuradoSchema, validarSessaoJurado } from "../src/preflight/sessao-jurado.js";
 import { autorizacaoTabletSchema, validarAutorizacaoTablet } from "../src/preflight/autorizacao-tablet.js";
+import { cadastrarComputador, prepararPacote } from "./apoio-parque.js";
 
-it("confirma presença de jurado por WebSocket real antes da importação, sem iniciar o rodeio", async () => {
+it.each(["à mão", "com código"])("computador configurado %s: confirma presença de jurado por WebSocket real antes da importação, sem iniciar o rodeio", async (modo) => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-tablet-preflight-"));
   const urlCloud = pathToFileURL(join(pasta, "nuvem.db")).href, urlHub = pathToFileURL(join(pasta, "hub.db")).href;
-  const token = "credencial-exclusiva-para-conexao-de-jurado-em-teste";
+  const manual = "credencial-exclusiva-para-conexao-de-jurado-em-teste";
   const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000003";
-  const diretor = "018f7f11-0000-7000-8000-000000000065", juiz = "018f7f11-0000-7000-8000-000000000067", cancha = v7(), device = v7();
+  const diretor = "018f7f11-0000-7000-8000-000000000065", juiz = "018f7f11-0000-7000-8000-000000000067", cancha = v7();
+  const pacote = await prepararPacote();
+  let token = manual, device = v7();
   const opcoes = { jwtSecret: "segredo-exclusivo-do-teste-de-tablet-mais-de-32-bytes", webOrigin: "http://localhost:3000" };
   let cloud: Awaited<ReturnType<typeof criarApi>> | undefined, cloudOutra: Awaited<ReturnType<typeof criarApi>> | undefined, hub: Awaited<ReturnType<typeof criarApi>> | undefined;
   const sockets: Socket[] = [];
@@ -31,8 +34,10 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
     try {
       await db.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, rodeio));
       await db.insert(canchas).values({ id: cancha, tenant_id: tenant, rodeio_id: rodeio, nome: "Cancha de teste", codigo: "CT", created_at: new Date().toISOString() });
+      if (modo === "com código") ({ token, device } = await cadastrarComputador(db, tenant));
     } finally { client.close(); }
-    cloud = await criarApi({ ...opcoes, databaseUrl: urlCloud, hubSyncCredentials: [{ tenantId: tenant, token }] });
+    const nuvem = modo === "com código" ? { instalacao: pacote.config } : { hubSyncCredentials: [{ tenantId: tenant, token }] };
+    cloud = await criarApi({ ...opcoes, databaseUrl: urlCloud, ...nuvem });
     const cloudUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
     hub = await criarApi({ ...opcoes, databaseUrl: urlHub, servico: "HUB", cloudApiUrl: cloudUrl, hubSyncToken: token, hubDeviceId: device });
     const hubUrl = await hub.listen({ host: "127.0.0.1", port: 0 });
@@ -145,7 +150,7 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
       expect(await (await recuperar(consulta)).json()).toEqual(dados);
       await bancoDepois.update(usuarios).set({ ativo: 1 }).where(eq(usuarios.id, juiz));
     } finally { alterarDepois.close(); }
-    cloudOutra = await criarApi({ ...opcoes, databaseUrl: urlCloud, hubSyncCredentials: [{ tenantId: tenant, token }] });
+    cloudOutra = await criarApi({ ...opcoes, databaseUrl: urlCloud, ...nuvem });
     const outraUrl = await cloudOutra.listen({ host: "127.0.0.1", port: 0 });
     const duplicada = await fetch(`${outraUrl}/api/v1/rodeios/${rodeio}/preflight/confirmar-tablet`, { method: "POST", headers: { authorization: `Bearer ${tokenDiretor}`, "content-type": "application/json" }, body: JSON.stringify({ ...pedido, client_mutation_id: v7() }) });
     expect(duplicada.status).toBe(409);
@@ -163,5 +168,5 @@ it("confirma presença de jurado por WebSocket real antes da importação, sem i
       expect(await banco.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, mutation))).toHaveLength(1);
       expect(await banco.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, prova.conteudo.client_mutation_id))).toHaveLength(1);
     } finally { leitor.close(); }
-  } finally { for (const socket of sockets) socket.disconnect(); await hub?.close(); await cloudOutra?.close(); await cloud?.close(); await rm(pasta, { recursive: true, force: true }); }
+  } finally { for (const socket of sockets) socket.disconnect(); await hub?.close(); await cloudOutra?.close(); await cloud?.close(); await rm(pasta, { recursive: true, force: true }); await pacote.apagar(); }
 }, 45_000);

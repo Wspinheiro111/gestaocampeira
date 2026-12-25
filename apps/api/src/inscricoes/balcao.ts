@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, inArray, isNull, notInArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, max, notInArray, or } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { campoCadastroSchema, centavosSchema, decisaoCadastroSchema, metodoBalcaoSchema, tiroDeLacoConfigSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { insertIntoLiveQueue, TiroDeLacoEngine } from "@gestao-campeira/engines";
-import { audit_logs, competidores, creditos_competidores, inscricao_membros, inscricoes, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, competidores, creditos_competidores, hub_substituicoes, inscricao_membros, inscricoes, ordem_chamada, pre_inscricoes_fila, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { membroDoCadastro } from "./cadastro-balcao.js";
+import { gravarCavalosVinculados } from "./cavalo.js";
 import { conferirEquipe, ErroInscricao, exigirModalidadeAberta, proximoCodigo } from "./equipe.js";
 import type { Categoria, Modalidade, Transacao } from "./equipe.js";
 
@@ -21,6 +22,8 @@ const comandoSchema = z.strictObject({
   // Existe quando a secretaria aceitou o descanso reduzido. Só é usado se nenhuma posição respeitar o intervalo.
   descanso_reduzido_audit_id: uuidV7Schema.nullable(), registrado_em: utcTimestampSchema,
   credito: z.strictObject({ ids: z.array(uuidV7Schema).min(1).max(50).refine((ids) => new Set(ids).size === ids.length), saldo_id: uuidV7Schema, transacao_id: uuidV7Schema, transacao_mutation_id: uuidV7Schema }).nullable().default(null),
+  /** Quem já estava inscrito e passa a dividir o cavalo com um integrante desta equipe. */
+  cavalos_vinculados: z.array(z.strictObject({ membro_id: uuidV7Schema, chave: z.string().min(1), audit_id: uuidV7Schema })).max(500).default([]),
 });
 export const encaixeSchema = z.strictObject({ volta_id: uuidV7Schema, cancha_id: uuidV7Schema, posicao: z.number().int().positive(), descanso_reduzido: z.boolean() });
 const derivadosSchema = z.strictObject({ codigo_formacao: z.string(), valor_centavos: centavosSchema, encaixe: encaixeSchema.nullable(),
@@ -44,7 +47,7 @@ type Escopo = Pick<EscopoBalcao, "tenant_id" | "rodeio_id">;
 type Inscricao = typeof inscricoes.$inferSelect;
 type Volta = typeof voltas_baterias.$inferSelect;
 type Integrante = Pick<ComandoBalcao["integrantes"][number], "competidor_id" | "nome_cavalo_opcional" | "chave_cavalo_compartilhado">;
-type Pedido = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id"> & { integrantes: readonly Integrante[]; quando: string };
+type Pedido = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id"> & { integrantes: readonly Integrante[]; cavalos_vinculados?: readonly { membro_id: string; chave: string }[]; quando: string };
 const statusFilaSchema = z.enum(["AGUARDANDO", "NA_BRETE", "CONCLUIDO", "PULADO"]);
 
 export const integrantesDe = (tx: Transacao, inscricaoId: string) => tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricaoId)).orderBy(asc(inscricao_membros.ordem_na_equipe));
@@ -82,11 +85,12 @@ export async function exigirPrazoDeInscricao(tx: Transacao, modalidade: Modalida
   return volta;
 }
 
-/** Lugar na fila ao vivo. Sem posição que respeite o descanso, sugere o fim da fila e avisa. */
-export async function encontrarLugar(tx: Transacao, volta: Volta, modalidade: Modalidade, integrantes: readonly Integrante[]) {
+/** Lugar na fila ao vivo. Sem posição que respeite o descanso, sugere o fim da fila e avisa. `vinculados` são cavalos que passam a ser divididos com esta equipe. */
+export async function encontrarLugar(tx: Transacao, volta: Volta, modalidade: Modalidade, integrantes: readonly Integrante[], vinculados: readonly { membro_id: string; chave: string }[] = []) {
+  const chaves = new Map(vinculados.map(({ membro_id, chave }) => [membro_id, chave]));
   const ordem = await tx.select().from(ordem_chamada).where(eq(ordem_chamada.volta_id, volta.id)).orderBy(asc(ordem_chamada.posicao));
   const membros = ordem.length ? await tx.select().from(inscricao_membros).where(inArray(inscricao_membros.inscricao_id, ordem.map((item) => item.inscricao_id))) : [];
-  const fila = ordem.map((item) => ({ entrada: { id: item.inscricao_id, membros: membros.filter((m) => m.inscricao_id === item.inscricao_id) }, status: statusFilaSchema.parse(item.status) }));
+  const fila = ordem.map((item) => ({ entrada: { id: item.inscricao_id, membros: membros.filter((m) => m.inscricao_id === item.inscricao_id).map((m) => ({ ...m, chave_cavalo_compartilhado: chaves.get(m.id) ?? m.chave_cavalo_compartilhado })) }, status: statusFilaSchema.parse(item.status), chamado_em: item.chamado_em }));
   const lugar = insertIntoLiveQueue(fila, { id: v7(), membros: integrantes.map((m) => ({ ...m, inscricao_id: volta.id })) }, modalidade.intervalo_minimo_descanso);
   const indice = lugar ? lugar.posicao - 1 : ordem.length;
   return { volta, seguintes: ordem.slice(indice), posicao: ordem[indice]?.posicao ?? ((ordem.at(-1)?.posicao ?? 0) + 1), descanso_reduzido: !lugar,
@@ -123,7 +127,7 @@ export async function planejarInscricao(tx: Transacao, escopo: Escopo, pedido: P
   const raiz = inscricao_origem_id ? await exigirRecompra(tx, escopo, modalidade, emAndamento, { ...pedido, inscricao_origem_id }) : null;
   const valor_centavos = raiz ? modalidade.valor_recompra_centavos : categoria?.valor_override_centavos ?? modalidade.valor_balcao_centavos;
   if (valor_centavos === null || !Number.isSafeInteger(valor_centavos) || valor_centavos < 0) throw new Error("Valor de inscrição inválido.");
-  return { rodeio, modalidade, categoria, prefila: prefila ?? null, raiz, valor_centavos, lugar: emAndamento ? await encontrarLugar(tx, emAndamento, modalidade, pedido.integrantes) : null };
+  return { rodeio, modalidade, categoria, prefila: prefila ?? null, raiz, valor_centavos, lugar: emAndamento ? await encontrarLugar(tx, emAndamento, modalidade, pedido.integrantes, pedido.cavalos_vinculados) : null };
 }
 
 /** Os cadastros vêm do Hub: são os dados que a secretaria conferiu, mesmo quando a nuvem sabe algo diferente da pessoa. */
@@ -164,7 +168,9 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
   if (!caixa) throw new ErroInscricao(409, "Abra um turno de caixa para registrar o pagamento.");
 
   const codigos = await tx.select({ codigo: inscricoes.codigo_formacao }).from(inscricoes).where(and(eq(inscricoes.tenant_id, tenant_id), eq(inscricoes.rodeio_id, rodeio_id)));
-  const codigo_formacao = proximoCodigo("SEC", codigos.map(({ codigo }) => codigo));
+  // Depois de uma troca de computador, a numeração pula: pode haver comprovante impresso de uma inscrição que não chegou à nuvem.
+  const [troca] = await tx.select({ piso: max(hub_substituicoes.piso_codigo) }).from(hub_substituicoes).where(eq(hub_substituicoes.rodeio_id, rodeio_id));
+  const codigo_formacao = proximoCodigo("SEC", codigos.map(({ codigo }) => codigo), troca?.piso ?? 0);
   await tx.insert(inscricoes).values({
     id: comando.inscricao_id, client_mutation_id: escopo.client_mutation_id, tenant_id, rodeio_id, modalidade_id: modalidade.id, categoria_id: comando.categoria_id, codigo_formacao,
     nome_equipe: raiz?.nome_equipe ?? null, entidade_representada_id: raiz?.entidade_representada_id ?? null, is_recompra: raiz ? 1 : 0, inscricao_origem_id: raiz?.id ?? null, modo_turbo: raiz ? 0 : 1,
@@ -172,6 +178,7 @@ export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao
     termo_aceite_versao: prefila?.termo_aceite_versao ?? null, termo_aceite_em: prefila?.termo_aceite_em ?? null, termo_aceite_ip: prefila?.termo_aceite_ip ?? null, created_at: quando, updated_at: quando,
   });
   for (const [indice, integrante] of comando.integrantes.entries()) await tx.insert(inscricao_membros).values({ ...integrante, inscricao_id: comando.inscricao_id, ordem_na_equipe: indice + 1 });
+  await gravarCavalosVinculados(tx, { ...escopo, modalidade_id: modalidade.id }, comando.cavalos_vinculados, comando.inscricao_id, comando.integrantes.map(({ chave_cavalo_compartilhado }) => chave_cavalo_compartilhado), quando);
   const encaixe = lugar ? await encaixarNaFila(tx, escopo, modalidade, lugar, { inscricao_id: comando.inscricao_id, competidor_id: comando.integrantes[0]?.competidor_id ?? null, ordem_id: comando.ordem_id, descanso_reduzido_audit_id: comando.descanso_reduzido_audit_id, quando }) : null;
   const credito = await gastarCreditos(tx, escopo, comando, valor_centavos);
   const restante = valor_centavos - (credito?.usado_centavos ?? 0);

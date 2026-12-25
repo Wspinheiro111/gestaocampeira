@@ -75,7 +75,7 @@ export async function executarEnsaio(diretorio: string, identificacao = "Rodeio 
         const auditorias = await db.select().from(audit_logs).where(eq(audit_logs.registro_id, sorteio.volta_id));
         const eventos = await db.select().from(local_event_store).where(eq(local_event_store.rodeio_id, rodeio));
         if (volta?.status !== "HOMOLOGADA" || registros.length !== 5 || fila?.status !== "CONCLUIDO"
-          || evidencias.length !== 1 || auditorias.length !== 1 || eventos.filter((item) => item.event_type === "JULGAMENTO_REGISTRADO").length !== 5
+          || evidencias.length !== 1 || auditorias.filter(({ acao }) => acao === "HOMOLOGAR_VOLTA").length !== 1 || eventos.filter((item) => item.event_type === "JULGAMENTO_REGISTRADO").length !== 5
           || eventos.filter((item) => item.event_type === "VOLTA_HOMOLOGADA_PIN").length !== 1) throw new Error("Fechamento de ensaio inconsistente.");
         return exportacao.rawPayload;
       } finally { await api.close(); }

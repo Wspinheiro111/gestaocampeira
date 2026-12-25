@@ -30,7 +30,7 @@ describe("cadastro do CTG", () => {
   });
   it("preenche o cadastro com o que veio do GestãoCTG, sem apagar o que lá está em branco nem escolher entre dois patrões", () => {
     const [antenor, iara] = [{ nome: "Seu Antenor", email: "antenor@porteira.com.br" }, { nome: "Dona Iara", email: null }];
-    const completo = { id: "41", nome: "CTG Porteira do Pago", cnpj: "11222333000181", cidade: "Vacaria", uf: "SC" as const, patroes: [antenor], ligado_a: null };
+    const completo = { id: "41", nome: "CTG Porteira do Pago", cnpj: "11222333000181", cidade: "Vacaria", uf: "SC" as const, autorizado: true, patroes: [antenor], ligado_a: null };
     const lido = lerNovaEntidade({ ...entidadeNova(), piso: "600", ...preencherDoCtg(completo) });
     expect(lido.erros).toEqual({});
     expect(lido.dados).toMatchObject({ entidade: { nome_entidade: "CTG Porteira do Pago", slug: "ctg-porteira-do-pago", cnpj: "11222333000181", cidade: "Vacaria", uf: "SC", piso_minimo_rodeio_centavos: 60000 }, patrao: antenor });
@@ -64,7 +64,8 @@ describe("acesso do patrão", () => {
   });
   it("confere nome e e-mail e diz quem registrou cada ação", () => {
     expect(lerPatrao({ nome: "Ana Souza", email: " Ana@Exemplo.com.br " }).dados).toEqual({ nome: "Ana Souza", email: "ana@exemplo.com.br" }); expect(Object.keys(lerPatrao({ nome: "", email: "ana" }).erros).sort()).toEqual(["email", "nome"]);
-    expect(quemRegistrou({ por: "Ana", origem: "ENTIDADE" })).toBe("Ana (patronagem)"); expect(quemRegistrou({ por: null, origem: "COMANDO" })).toBe("Comando no servidor");
+    expect(quemRegistrou({ por: "Ana", origem: "ENTIDADE", acao: "PARAR_LACADORES" })).toBe("Ana (patronagem)"); expect(quemRegistrou({ por: null, origem: "COMANDO", acao: "GERAR_LINK_ACESSO" })).toBe("Comando no servidor");
+    expect(["SITUACAO_CONTA_RECEBIMENTO", "LACADORES_SEM_AUTORIZACAO"].map((acao) => quemRegistrou({ por: null, origem: "PROVEDOR", acao }))).toEqual(["Aviso do provedor de pagamento", "Resposta do GestãoCTG"]);
   });
 });
 

@@ -10,7 +10,7 @@ import type { FormularioEntidade } from "../../lib/entidade";
 import { LinkDeAcesso } from "../link-acesso";
 import { Escolha, Formulario, Marcar, Opcoes, Secao, Texto, usarFormulario } from "../painel/cadastro/formulario";
 import { Voltar } from "../painel/voltar";
-import { BuscaCtg } from "./gestaoctg";
+import { BuscaCtg, SEM_AUTORIZACAO } from "./gestaoctg";
 
 const ESTADOS = UFS.map((uf) => [uf, uf] as const);
 const entidadeSalvaSchema = z.object({ entidade: entidadeGravadaSchema });
@@ -51,6 +51,7 @@ export function NovoCtg({ gestaoctg, aoVoltar, aoCriar }: { gestaoctg: boolean; 
     })}>
       <Campos valores={valores} mudar={mudar} caminho="entidade." />
       <Secao titulo="O patrão" texto="É quem cuida do CTG no sistema: monta os rodeios, cadastra a equipe e acompanha o dinheiro. Ele recebe um link e cria a própria senha.">
+        {origem && !origem.autorizado && <p className="campo-largo" role="note">{SEM_AUTORIZACAO} Enquanto isso, digite o nome e o e-mail abaixo.</p>}
         {origem && origem.patroes.length > 1 && <div className="campo-largo acoes-linha" role="group" aria-label="Patrões no GestãoCTG"><span>No GestãoCTG:</span>{origem.patroes.map((patrao) => <button key={`${patrao.nome} ${patrao.email ?? ""}`} type="button" onClick={() => mudar(preencherPatrao(patrao))}>{patrao.nome}</button>)}</div>}
         <Texto rotulo="Nome do patrão" caminho="patrao.nome" valor={valores.patrao_nome} maxLength={120} autoCapitalize="words" aoMudar={(patrao_nome) => mudar({ patrao_nome })} />
         <Texto rotulo="E-mail do patrão" caminho="patrao.email" tipo="email" valor={valores.patrao_email} maxLength={254} dica="É com ele que o patrão entra." aoMudar={(patrao_email) => mudar({ patrao_email })} />

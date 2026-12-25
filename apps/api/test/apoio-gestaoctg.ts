@@ -1,10 +1,10 @@
 import { createServer } from "node:http";
 import { z } from "zod";
 
-type Ctg = { id: string | number; nome: string; cnpj: string | null; cidade: string | null; uf: string | null; patroes: { nome: string; email: string | null }[]; ativo?: boolean };
+type Ctg = { id: string | number; nome: string; cnpj: string | null; cidade: string | null; uf: string | null; patroes: { nome: string; email: string | null }[]; ativo?: boolean; /** O patrão autorizou o Gestão Campeira do lado de lá. */ autorizado: boolean };
 type Resposta = { status: number; corpo?: string; cabecalhos?: Record<string, string> } | "DERRUBA";
 type Estado = {
-  ctgs: Ctg[]; lacadores: Map<string, object[]>; pedidos: { caminho: string; corpo: unknown }[];
+  ctgs: Ctg[]; lacadores: Map<string, object[]>; /** Quantos menores cada página deixa de fora. */ menores: number; pedidos: { caminho: string; corpo: unknown }[];
   /** Quando definida, responde no lugar do protocolo. */ responder: ((caminho: string) => Resposta) | null;
   /** Segura cada resposta até o teste liberar. */ esperar: Promise<void> | null;
 };
@@ -12,7 +12,7 @@ export const SEGREDO_CTG = "senha-da-ligacao-exclusiva-para-teste-automatizado";
 
 /** O outro lado da ligação: servidor HTTP local que segue o protocolo do GestãoCTG e que o teste manda falhar, demorar ou responder outra coisa. */
 export async function subirGestaoCtg(porPagina = 2) {
-  const estado: Estado = { ctgs: [], lacadores: new Map(), pedidos: [], responder: null, esperar: null };
+  const estado: Estado = { ctgs: [], lacadores: new Map(), menores: 0, pedidos: [], responder: null, esperar: null };
   const servidor = createServer((pedido, resposta) => {
     const partes: Buffer[] = [], enviar = (status: number, corpo: unknown) => { resposta.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(corpo)); };
     pedido.on("data", (parte: Buffer) => partes.push(parte));
@@ -27,12 +27,14 @@ export async function subirGestaoCtg(porPagina = 2) {
       const ativos = estado.ctgs.filter(({ ativo }) => ativo !== false);
       if (caminho === "/api/integracoes/campeira/ctgs") {
         const so = (texto: string | null) => (texto ?? "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
-        return enviar(200, { ctgs: ativos.filter((ctg) => corpo.id !== undefined ? String(ctg.id) === corpo.id : corpo.cnpj !== undefined ? so(ctg.cnpj) === corpo.cnpj : ctg.patroes.some(({ email }) => email?.toLowerCase() === corpo.email)).map(({ ativo: _ativo, ...ctg }) => ctg) });
+        return enviar(200, { ctgs: ativos.filter((ctg) => corpo.id !== undefined ? String(ctg.id) === corpo.id : corpo.cnpj !== undefined ? so(ctg.cnpj) === corpo.cnpj : ctg.patroes.some(({ email }) => email?.toLowerCase() === corpo.email)).map(({ ativo: _ativo, ...ctg }) => ctg.autorizado ? ctg : { ...ctg, patroes: [] }) });
       }
       if (caminho === "/api/integracoes/campeira/lacadores") {
-        if (!ativos.some(({ id }) => String(id) === corpo.ctg_id)) return enviar(410, {});
+        const ctg = ativos.find(({ id }) => String(id) === corpo.ctg_id);
+        if (!ctg) return enviar(410, {});
+        if (!ctg.autorizado) return enviar(403, { error: "O CTG não autorizou esta consulta" });
         const lista = estado.lacadores.get(String(corpo.ctg_id)) ?? [], de = Number(corpo.depois ?? 0), ate = de + porPagina;
-        return enviar(200, { lacadores: lista.slice(de, ate), proximo: ate < lista.length ? String(ate) : null });
+        return enviar(200, { lacadores: lista.slice(de, ate), proximo: ate < lista.length ? String(ate) : null, menores_omitidos: estado.menores });
       }
       return enviar(404, {});
     })(); });

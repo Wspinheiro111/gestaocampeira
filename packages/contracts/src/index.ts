@@ -959,6 +959,7 @@ export const recebimentoSalvoSchema = z.strictObject({ recebimento: recebimentoS
 export const buscarCtgSchema = z.union([z.strictObject({ cnpj: cnpjSchema }), z.strictObject({ email: emailSchema })], "Digite o CNPJ do CTG ou o e-mail do patrão.");
 export const ctgEncontradoSchema = z.strictObject({
   id: ctgExternoIdSchema, nome: z.string(), cnpj: z.string().nullable(), cidade: z.string().nullable(), uf: z.enum(UFS).nullable(),
+  /** O patrão já autorizou o Gestão Campeira do lado de lá. Sem isso `patroes` vem sempre vazio, e vazio não quer dizer que o CTG não tem patrão. */ autorizado: z.boolean(),
   patroes: z.array(z.strictObject({ nome: z.string(), email: z.string().nullable() })), /** Entidade daqui que já está ligada a este CTG. */ ligado_a: z.string().nullable(),
 });
 export type CtgEncontrado = z.infer<typeof ctgEncontradoSchema>;
@@ -968,7 +969,8 @@ export const desligarCtgSchema = z.strictObject({ client_mutation_id: uuidV7Sche
 /** `lacadores` é nulo enquanto o patrão não pede: são dados pessoais, e quem responde por eles é o CTG. */
 export const ligacaoCtgSchema = z.strictObject({
   ctg: z.string(), ligado_em: utcTimestampSchema,
-  lacadores: z.strictObject({ buscando: z.boolean(), atualizado_em: utcTimestampSchema.nullable(), total: count, /** Ficaram de fora por não terem CPF válido lá. */ sem_cpf: count, falha: z.string().nullable() }).nullable(),
+  lacadores: z.strictObject({ buscando: z.boolean(), atualizado_em: utcTimestampSchema.nullable(), total: count, /** Ficaram de fora por não terem CPF válido lá. */ sem_cpf: count, /** Menores de 18 anos, que o GestãoCTG nunca envia. */ menores: count,
+    /** Desde quando o GestãoCTG recusa por falta da autorização do patrão, dada do lado de lá. Enquanto durar, nada fica guardado aqui. */ sem_autorizacao_desde: utcTimestampSchema.nullable(), falha: z.string().nullable() }).nullable(),
 });
 export type LigacaoCtg = z.infer<typeof ligacaoCtgSchema>;
 /** `disponivel`: esta instalação sabe falar com o GestãoCTG. */
@@ -998,7 +1000,7 @@ export const ACOES_ENTIDADE = {
   CRIAR_ENTIDADE: "CTG cadastrado", EDITAR_ENTIDADE: "Cadastro do CTG alterado", SUSPENDER_ENTIDADE: "CTG suspenso", REATIVAR_ENTIDADE: "CTG reativado",
   INCLUIR_PATRAO: "Patrão incluído", PROMOVER_PATRAO: "Pessoa da equipe passou a patrão", EDITAR_PATRAO: "Patrão alterado", CRIAR_ADMINISTRADOR: "Conta da administração criada",
   GERAR_LINK_ACESSO: "Link de acesso gerado", PEDIR_LINK_ACESSO: "Pedido de senha nova", USAR_LINK_ACESSO: "Senha definida pela própria pessoa",
-  LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados",
+  LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados", LACADORES_SEM_AUTORIZACAO: "Laçadores apagados: sem autorização no GestãoCTG",
   ABRIR_CONTA_RECEBIMENTO: "Conta de recebimento aberta", INFORMAR_CONTA_RECEBIMENTO: "Conta de recebimento informada", TROCAR_CONTA_RECEBIMENTO: "Conta de recebimento anterior fora de uso",
   SITUACAO_CONTA_RECEBIMENTO: "Situação da conta de recebimento", TESTAR_RECEBIMENTO: "Cobrança de teste criada", RECEBIMENTO_COMPROVADO: "Cobrança de teste paga e repassada", CONFIRMAR_CONTA_RECEBIMENTO: "Conta de recebimento confirmada pela administração",
 } as const satisfies Record<string, string>;

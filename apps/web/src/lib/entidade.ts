@@ -50,7 +50,8 @@ export function convite({ tipo }: Pick<LinkAcesso, "tipo">, nome: string, url: s
   return `${nome}, ${tipo === "CONVITE" ? "este é o seu acesso ao GestãoCampeira. Abra o endereço e crie a sua senha" : "este é o endereço para criar uma senha nova no GestãoCampeira"}. Ele serve uma vez só e vale até ${ate}.\n\n${url}`;
 }
 const ORIGENS: Record<RegistroEntidade["origem"], string> = { ADMINISTRACAO: "administração do sistema", ENTIDADE: "patronagem", PROPRIA_PESSOA: "a própria pessoa", COMANDO: "comando no servidor", PROVEDOR: "aviso do provedor de pagamento" };
-export const quemRegistrou = ({ por, origem }: Pick<RegistroEntidade, "por" | "origem">) => por ? `${por} (${ORIGENS[origem]})` : ORIGENS[origem].replace(/^./, (letra) => letra.toUpperCase());
+const deOnde = ({ origem, acao }: Pick<RegistroEntidade, "origem" | "acao">) => acao === "LACADORES_SEM_AUTORIZACAO" ? "resposta do GestãoCTG" : ORIGENS[origem];
+export const quemRegistrou = ({ por, ...registro }: Pick<RegistroEntidade, "por" | "origem" | "acao">) => por ? `${por} (${deOnde(registro)})` : deOnde(registro).replace(/^./, (letra) => letra.toUpperCase());
 
 /** Um campo só para achar o CTG no GestãoCTG: o que tem arroba é e-mail, o resto é CNPJ. */
 export const lerBuscaCtg = (texto: string) => buscarCtgSchema.safeParse(texto.includes("@") ? { email: texto } : { cnpj: texto }).data ?? null;

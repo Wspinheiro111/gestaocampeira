@@ -40,7 +40,7 @@ Cada aviso é gravado uma vez em `webhooks_gateway`, que não aceita edição ne
 
 ## O que chega depois que o rodeio começou
 
-Quando o Hub assume, o checkout online fecha. Duas coisas ainda nascem na nuvem: o código de pré-fila e o dinheiro de cobranças abertas antes. A nuvem anota cada uma em um diário numerado (`entradas_hub`), na mesma transação que grava o registro. O Hub lê esse diário a cada ciclo de sincronização, em lotes de 50, por `GET /sync/entradas/:rodeioId?desde=N`, com a credencial de sincronização. Só o Hub com autoridade sobre o rodeio recebe resposta; os outros recebem HTTP 403.
+Quando o Hub assume, o checkout online fecha. Duas coisas ainda nascem na nuvem: o código de pré-fila e o dinheiro de cobranças abertas antes. A nuvem anota cada uma em um diário numerado (`entradas_hub`), na mesma transação que grava o registro. O Hub lê esse diário a cada ciclo de sincronização, em lotes de 50, por `GET /sync/entradas/:rodeioId?desde=N`, com a credencial de sincronização. Só o Hub com autoridade sobre o rodeio recebe resposta; os outros recebem HTTP 403. A mesma resposta diz se o quadro social vindo do GestãoCTG ainda está liberado; quando não está, o Hub apaga a cópia dele ([Ligação com o GestãoCTG](ligacao-gestaoctg.md)).
 
 Cada leitura traz o estado atual do registro. Repetir não muda nada, e uma queda no meio não perde nada: o Hub guarda até onde leu (`entradas_hub_cursores`), e esse número nunca volta. Uma falha de leitura não segura o envio dos eventos da cancha.
 

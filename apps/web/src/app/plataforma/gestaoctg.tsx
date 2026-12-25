@@ -11,6 +11,8 @@ import { quando } from "../../lib/painel";
 import { Formulario, usarFormulario } from "../painel/cadastro/formulario";
 import { usarTerminal } from "../terminal";
 
+/** O GestãoCTG só mostra patrão e laçador depois que o patrão libera lá. Vazio não quer dizer que o CTG não tem patrão. */
+export const SEM_AUTORIZACAO = "O patrão deste CTG ainda não autorizou o Gestão Campeira no GestãoCTG. Por isso os patrões não aparecem e os laçadores não vêm. Peça para ele autorizar lá, em Configurações, Segurança.";
 const SEM_BUSCA = "Digite o CNPJ do CTG ou o e-mail do patrão.";
 /** Procura o CTG no GestãoCTG. Só lê: escolher um resultado ainda não grava nada. */
 export function BuscaCtg({ inicial = "", botao, aoEscolher }: { inicial?: string; botao: string; aoEscolher: (ctg: CtgEncontrado) => void }) {
@@ -43,6 +45,7 @@ export function BuscaCtg({ inicial = "", botao, aoEscolher }: { inicial?: string
     <p id={`${id}-aviso`} role="status" className={aviso ? "busca-aviso" : "dica"}>{aviso}</p>
     {achados.length > 0 && <ul aria-label="CTGs encontrados">{achados.map((ctg) => <li key={ctg.id} className="ficha"><div className="ficha-texto"><h4>{ctg.nome}</h4>
       <p>{[ctg.cidade && `${ctg.cidade}${ctg.uf ? ` (${ctg.uf})` : ""}`, ctg.cnpj && `CNPJ ${mostrarCnpj(ctg.cnpj)}`, ctg.patroes.length > 0 && `${ctg.patroes.length === 1 ? "patrão" : "patrões"}: ${listar(ctg.patroes.map(({ nome }) => nome))}`].filter(Boolean).join(" · ")}</p>
+      {!ctg.autorizado && <p>{SEM_AUTORIZACAO}</p>}
       {ctg.ligado_a && <p>Já está ligado a <strong>{ctg.ligado_a}</strong>.</p>}</div>
       {!ctg.ligado_a && <button type="button" aria-label={`${botao}: ${ctg.nome}`} disabled={ocupado} onClick={() => aoEscolher(ctg)}>{botao}</button>}</li>)}</ul>}</div>;
 }
@@ -54,7 +57,7 @@ function Ligar({ base, cnpj, aoVoltar, aoSalvar }: Partes & { cnpj: string | nul
   if (!ctg) return <><BuscaCtg inicial={cnpj ? mostrarCnpj(cnpj) : ""} botao="Escolher" aoEscolher={setCtg} /><button type="button" className="link" onClick={aoVoltar}>Voltar sem ligar</button></>;
   return <Formulario rotulo="Ligar ao GestãoCTG" estado={estado} botao={`Ligar a ${ctg.nome}`} aoVoltar={() => setCtg(null)} motivoTexto="Motivo da ligação" motivoExemplo="O CTG já usa o GestãoCTG e pediu para aproveitar o cadastro"
     aoSalvar={() => salvar(() => ({ caminho: `${base}/gestaoctg/ligar`, descricao: "ligação com o GestãoCTG", corpo: { gestaoctg_id: ctg.id }, resposta: gestaoctgSalvoSchema }), () => aoSalvar(`Ligado a ${ctg.nome} no GestãoCTG.`))}>
-    <p>No GestãoCTG: <strong>{ctg.nome}</strong>{ctg.cidade && `, ${ctg.cidade}`}. Confira se é o mesmo CTG: é de lá que virão os laçadores, se o patrão pedir.</p></Formulario>;
+    <p>No GestãoCTG: <strong>{ctg.nome}</strong>{ctg.cidade && `, ${ctg.cidade}`}. Confira se é o mesmo CTG: é de lá que virão os laçadores, se o patrão pedir.</p>{!ctg.autorizado && <p>{SEM_AUTORIZACAO}</p>}</Formulario>;
 }
 function Desligar({ base, ligacao, aoVoltar, aoSalvar }: Partes & { ligacao: LigacaoCtg }) {
   const { estado, salvar } = usarFormulario({ gravado: null, montar: semCampos, ler: nadaALer, exigeMotivo: sempre });
@@ -67,7 +70,7 @@ export function LigacaoGestaoCtg({ base, cnpj, gestaoctg: { disponivel, ligacao 
   const [aberta, setAberta] = useState(false), partes = { base, aoVoltar: () => setAberta(false), aoSalvar: (texto: string) => { setAberta(false); aoSalvar(texto); } };
   if (!disponivel && !ligacao) return null;
   return <section className="bloco" aria-label="GestãoCTG"><h3>GestãoCTG</h3>
-    {ligacao ? <p>Ligado a <strong>{ligacao.ctg}</strong> desde {quando(ligacao.ligado_em)}. {ligacao.lacadores ? "O patrão pediu os laçadores de lá." : "O patrão ainda não pediu os laçadores de lá."}</p>
+    {ligacao ? <p>Ligado a <strong>{ligacao.ctg}</strong> desde {quando(ligacao.ligado_em)}. {!ligacao.lacadores ? "O patrão ainda não pediu os laçadores de lá." : ligacao.lacadores.sem_autorizacao_desde ? "O patrão pediu os laçadores de lá, mas falta autorizar o Gestão Campeira no GestãoCTG, em Configurações, Segurança." : "O patrão pediu os laçadores de lá."}</p>
       : <p>O sistema em que o CTG cuida do quadro social. Com a ligação feita, o patrão pode trazer os laçadores para o balcão da secretaria.</p>}
     {aberta ? ligacao ? <Desligar {...partes} ligacao={ligacao} /> : <Ligar {...partes} cnpj={cnpj} />
       : <button type="button" onClick={() => setAberta(true)}>{ligacao ? "Desligar do GestãoCTG…" : "Ligar ao GestãoCTG…"}</button>}</section>;

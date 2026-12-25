@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, openDatabase, pre_inscricoes_fila, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
+import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, lacadores_entidade, ligacoes_gestaoctg, openDatabase, pre_inscricoes_fila, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
 import { repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
 import { conferirToken } from "./snapshot.js";
@@ -25,7 +25,7 @@ const entradaSchema = z.discriminatedUnion("tipo", [
   z.strictObject({ seq, tipo: z.literal("PRE_FILA"), prefila: createSelectSchema(pre_inscricoes_fila).strict().nullable() }),
   z.strictObject({ seq, tipo: z.literal("PAGAMENTO"), inscricao_id: uuidV7Schema, transacoes: z.array(createSelectSchema(transacoes_financeiras).strict()).min(1) }),
 ]);
-const loteSchema = z.strictObject({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS) });
+const loteSchema = z.strictObject({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS), /** O patrão continua autorizando a cópia do quadro social, aqui e no GestãoCTG. Sem isso, o Hub apaga a dele. */ quadro_social: z.boolean() });
 type Lote = z.infer<typeof loteSchema>;
 /** Definitivo quando repetir a leitura não resolve e alguém precisa olhar. */
 export class ErroEntradas extends Error {
@@ -63,7 +63,8 @@ export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciai
       const codigos = idsDe("PRE_FILA"), pagas = idsDe("PAGAMENTO"), agora = new Date().toISOString();
       const prefilas = codigos.length ? await tx.select().from(pre_inscricoes_fila).where(and(inArray(pre_inscricoes_fila.id, codigos), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO"), gt(pre_inscricoes_fila.expira_em, agora))) : [];
       const transacoes = pagas.length ? await tx.select().from(transacoes_financeiras).where(and(inArray(transacoes_financeiras.inscricao_id, pagas), eq(transacoes_financeiras.origem, "ONLINE"))).orderBy(asc(transacoes_financeiras.created_at), asc(transacoes_financeiras.id)) : [];
-      return { entradas: anotadas.map((item) => item.tipo === "PRE_FILA" ? { seq: item.seq, tipo: "PRE_FILA", prefila: prefilas.find(({ id }) => id === item.registro_id) ?? null }
+      const [quadro] = await tx.select({ tenant_id: ligacoes_gestaoctg.tenant_id }).from(ligacoes_gestaoctg).where(and(eq(ligacoes_gestaoctg.tenant_id, credencial.tenantId), isNotNull(ligacoes_gestaoctg.lacadores_autorizado_em), isNull(ligacoes_gestaoctg.lacadores_recusado_em)));
+      return { quadro_social: quadro !== undefined, entradas: anotadas.map((item) => item.tipo === "PRE_FILA" ? { seq: item.seq, tipo: "PRE_FILA", prefila: prefilas.find(({ id }) => id === item.registro_id) ?? null }
         : { seq: item.seq, tipo: "PAGAMENTO", inscricao_id: item.registro_id, transacoes: transacoes.filter(({ inscricao_id }) => inscricao_id === item.registro_id) }) };
     });
     if (!lote) return reply.code(403).send({ erro: "Hub sem autoridade para este rodeio." });
@@ -106,6 +107,12 @@ async function aplicarEntradas(tx: Transacao, escopo: { tenant_id: string; rodei
   if (!avancou.length) throw new ErroEntradas("Outra leitura já avançou o cursor deste rodeio.");
 }
 
+/** A autorização acabou depois que o rodeio veio para cá. Quem já foi inscrito continua: aquele cadastro é do rodeio. */
+async function apagarQuadroSocial(banco: Banco, tenantId: string): Promise<void> {
+  const [ainda] = await banco.select({ cpf: lacadores_entidade.cpf }).from(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenantId)).limit(1);
+  if (ainda) await repetirTransacao(() => banco.delete(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenantId)));
+}
+
 /** Lado do Hub: busca e aplica tudo o que falta de cada rodeio em andamento. `leituras` diz quantas vezes a nuvem respondeu. */
 export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string; token: string; hubDeviceId: string; sinal: AbortSignal }): Promise<{ entradas: number; leituras: number }> {
   let entradas = 0, leituras = 0;
@@ -121,6 +128,7 @@ export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string
         throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
       }
       const lote = loteSchema.parse(await resposta.json());
+      if (!lote.quadro_social) await apagarQuadroSocial(banco, tenant_id);
       if (lote.entradas.length) await repetirTransacao(() => banco.transaction((tx) => aplicarEntradas(tx, { tenant_id, rodeio_id }, lote, desde)));
       entradas += lote.entradas.length;
       leituras++;

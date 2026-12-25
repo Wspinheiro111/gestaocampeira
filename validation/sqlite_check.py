@@ -41,7 +41,7 @@ def run():
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
         total_tabelas = 25 + sum(f'CREATE TABLE `{nome}`' in SQL.read_text() for nome in (
-            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes', 'hub_cargas', 'hub_eventos', 'hub_substituicoes', 'links_acesso', 'auditoria_entidades'))
+            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes', 'hub_cargas', 'hub_eventos', 'hub_substituicoes', 'links_acesso', 'auditoria_entidades', 'ligacoes_gestaoctg', 'lacadores_entidade'))
         ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):
@@ -356,6 +356,27 @@ def run():
             fail('historico da entidade sem REPLACE', historico_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), historico)
             fail('historico da entidade imutavel', "UPDATE auditoria_entidades SET motivo='Outro' WHERE id=?", (uid(985),))
             fail('historico da entidade sem exclusao', 'DELETE FROM auditoria_entidades WHERE id=?', (uid(985),))
+        if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='ligacoes_gestaoctg'").fetchone()[0]:
+            ligacao_sql = 'INSERT INTO ligacoes_gestaoctg (tenant_id,ctg_id,ctg_nome,ligado_por,ligado_em) VALUES (?,?,?,?,?)'
+            liberar_sql = 'UPDATE ligacoes_gestaoctg SET lacadores_autorizado_por=?, lacadores_autorizado_em=?, lacadores_pedido_em=? WHERE tenant_id=?'
+            lacador_sql = 'INSERT INTO lacadores_entidade (tenant_id,cpf,nome,genero) VALUES (?,?,?,?)'
+            fail('ligacao feita por patrao rejeitada', ligacao_sql, (uid(1),'7','CTG Teste',uid(982),NOW))
+            fail('plataforma nao se liga a um CTG', ligacao_sql, (uid(980),'7','CTG Teste',uid(981),NOW))
+            db.execute(ligacao_sql, (uid(1),'7','CTG Teste',uid(981),NOW))
+            fail('mesmo CTG em duas entidades rejeitado', ligacao_sql, (uid(2),'7','CTG Teste',uid(981),NOW))
+            fail('ligacao sem REPLACE', ligacao_sql.replace('INSERT INTO','INSERT OR REPLACE INTO'), (uid(2),'7','CTG Teste',uid(981),NOW))
+            fail('ligacao nao troca de CTG', "UPDATE ligacoes_gestaoctg SET ctg_id='8' WHERE tenant_id=?", (uid(1),))
+            fail('lacadores liberados por quem nao e o patrao rejeitados', liberar_sql, (uid(3),NOW,NOW,uid(1)))
+            fail('busca de lacadores sem autorizacao rejeitada', 'UPDATE ligacoes_gestaoctg SET lacadores_em=?, lacadores_total=1 WHERE tenant_id=?', (NOW,uid(1)))
+            db.execute(liberar_sql, (uid(982),NOW,NOW,uid(1)))
+            fail('lacador sem CPF valido rejeitado', lacador_sql, (uid(1),'123','Teste','M'))
+            fail('lacador com genero fora da lista rejeitado', lacador_sql, (uid(1),'52998224725','Teste','X'))
+            db.execute(lacador_sql, (uid(1),'52998224725','Teste','M'))
+            fail('autorizacao nao sai com a copia dos lacadores guardada', liberar_sql, (None,None,None,uid(1)))
+            fail('ligacao nao sai com a copia dos lacadores guardada', 'DELETE FROM ligacoes_gestaoctg WHERE tenant_id=?', (uid(1),))
+            db.execute('DELETE FROM lacadores_entidade WHERE tenant_id=?', (uid(1),))
+            db.execute('DELETE FROM ligacoes_gestaoctg WHERE tenant_id=?', (uid(1),))
+            ok('ligacao desfeita sem deixar copia', db.execute('SELECT (SELECT count(*) FROM ligacoes_gestaoctg)+(SELECT count(*) FROM lacadores_entidade)').fetchone()[0] == 0)
         ok('foreign_key_check sem violações',db.execute('PRAGMA foreign_key_check').fetchall()==[])
         ok('integrity_check ok',db.execute('PRAGMA integrity_check').fetchone()[0]=='ok')
         db.close()

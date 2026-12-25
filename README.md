@@ -65,7 +65,7 @@ O navegador é o Chromium do Playwright: `pnpm --filter @gestao-campeira/web exe
 
 ## Documentação
 
-- **Antes do rodeio:** [cadastro de CTG e acesso](docs/cadastro-de-ctg.md), [painel](docs/painel.md), [cadastro de modalidades](docs/cadastro-modalidades.md), [página do rodeio e pré-fila](docs/pagina-do-rodeio.md), [inscrição online e pagamentos](docs/inscricao-e-pagamentos.md), [pré-voo](docs/preflight-preparacao.md), [conexões locais](docs/conexoes-locais.md).
+- **Antes do rodeio:** [cadastro de CTG e acesso](docs/cadastro-de-ctg.md), [ligação com o GestãoCTG](docs/ligacao-gestaoctg.md), [painel](docs/painel.md), [cadastro de modalidades](docs/cadastro-modalidades.md), [página do rodeio e pré-fila](docs/pagina-do-rodeio.md), [inscrição online e pagamentos](docs/inscricao-e-pagamentos.md), [pré-voo](docs/preflight-preparacao.md), [conexões locais](docs/conexoes-locais.md).
 - **Durante:** [tela da secretaria](docs/secretaria.md), [balcão e recompra](docs/balcao-e-recompra.md), [impressão](docs/impressao.md), [jurado offline](docs/offline-jurado.md), [cockpit do narrador](docs/cockpit-narrador.md), [telão e transmissão](docs/telao-e-transmissao.md), [placar](docs/placar-reconexao.md), [estado da sincronização](docs/estado-sincronizacao.md), [contingência](docs/contingencia.md), [troca do computador do parque](docs/troca-do-computador.md).
 - **Resultado e encerramento:** [finais e premiação](docs/finais-e-premiacao.md), [créditos por chuva](docs/creditos-chuva.md), [encerramento](docs/encerramento-do-rodeio.md), [fechamento financeiro](docs/fechamento-financeiro.md).
 - **Projeto:** [cenários obrigatórios](docs/cenarios-obrigatorios.md), [identidade visual](docs/identidade-visual.md).

@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // Roda um por vez, porque cada um sobe nuvem, Hub, web e navegador. Arquivo novo nesta pasta entra sozinho.
-const APOIO = ["ambiente.mjs", "servicos.mjs", "todos.mjs"], pasta = fileURLToPath(new URL(".", import.meta.url));
+const APOIO = ["ambiente.mjs", "gestaoctg-local.mjs", "servicos.mjs", "todos.mjs"], pasta = fileURLToPath(new URL(".", import.meta.url));
 const testes = readdirSync(pasta).filter(nome => nome.endsWith(".mjs") && !APOIO.includes(nome)).sort(), resultados = [];
 for (const teste of testes) {
   console.log(`\n=== ${teste}`);

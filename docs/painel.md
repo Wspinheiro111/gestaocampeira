@@ -1,12 +1,13 @@
 # Painel
 
-O CTG e o patrão chegam pela [administração do sistema](cadastro-de-ctg.md). Daí em diante, o endereço `/painel` leva a três portas:
+O CTG e o patrão chegam pela [administração do sistema](cadastro-de-ctg.md). Daí em diante, o endereço `/painel` leva a quatro portas:
 
 | Porta | Serviço | Entrada | Quem |
 | :--- | :--- | :--- | :--- |
 | **Preparar o rodeio** (`/painel/cadastro`) | Nuvem | E-mail e senha | Patrão, diretor campeiro, tesoureiro |
 | **Pré-voo no parque** (`/painel/pre-voo`) | Nuvem e Hub | E-mail e senha | Descrito em [Pré-voo](preflight-preparacao.md) |
 | **Conduzir o rodeio** (`/painel/rodeio`) | Hub | PIN | Patrão, diretor campeiro, juiz chefe, tesoureiro |
+| **Meu CTG** (`/painel/ctg`) | Nuvem | E-mail e senha | Patrão. O que vale para todos os rodeios, como [trazer os laçadores do GestãoCTG](ligacao-gestaoctg.md) |
 
 A tela só oferece o que a função da pessoa pode fazer. O serviço confere de novo em cada pedido.
 

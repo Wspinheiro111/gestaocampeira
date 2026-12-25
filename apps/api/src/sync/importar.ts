@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { eq, or } from "drizzle-orm";
 import {
-  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, inscricao_membros, inscricoes,
+  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, inscricao_membros, inscricoes, lacadores_entidade,
   modalidades, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila, rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
 import type { Transacao } from "../inscricoes/equipe.js";
@@ -73,4 +73,7 @@ export async function importarSnapshot(tx: Transacao, snapshot: SnapshotRodeio):
   if (snapshot.patrocinadores.length) await tx.insert(patrocinadores_midia).values(snapshot.patrocinadores);
   if (snapshot.auditorias.length) await tx.insert(audit_logs).values(snapshot.auditorias);
   if (snapshot.autorizacoes.length) await tx.insert(homologacao_pin).values(snapshot.autorizacoes);
+  // A lista vem inteira a cada carga: quem saiu do quadro social ou teve a autorização retirada também sai daqui.
+  await tx.delete(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, snapshot.tenant.id));
+  for (let de = 0; de < snapshot.lacadores.length; de += 200) await tx.insert(lacadores_entidade).values(snapshot.lacadores.slice(de, de + 200));
 }

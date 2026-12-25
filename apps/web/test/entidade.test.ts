@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { entidadeCadastroSchema, entidadeGravadaSchema } from "@gestao-campeira/contracts";
 import { v7 } from "uuid";
-import { convite, entidadeExigeMotivo, entidadeNova, exemploDaTaxa, formularioDaEntidade, lerEntidade, lerNovaEntidade, lerPatrao, mostrarCnpj, quemRegistrou, situacaoDoPatrao } from "../src/lib/entidade";
+import { convite, entidadeExigeMotivo, entidadeNova, exemploDaTaxa, formularioDaEntidade, lerBuscaCtg, lerEntidade, lerNovaEntidade, lerPatrao, mostrarCnpj, preencherDoCtg, preencherPatrao, quemRegistrou, situacaoDoPatrao } from "../src/lib/entidade";
 import { esquecerSessao, passarSessao, sessaoRecente } from "../src/lib/sessao-recente";
 
 const gravada = (mudancas: object = {}) => entidadeGravadaSchema.parse({ id: v7(), nome_entidade: "CTG Querência da Serra", slug: "ctg-querencia-da-serra", cnpj: "11222333000181", regiao_tradicionalista: "3ª RT", cidade: "Vacaria", uf: "RS",
@@ -23,6 +23,20 @@ describe("cadastro do CTG", () => {
   it("aceita CNPJ com letra e guarda sem pontuação", () => {
     const { dados } = lerEntidade({ ...formularioDaEntidade(gravada()), cnpj: "12.abc.345/01de-35" });
     expect(dados?.cnpj).toBe("12ABC34501DE35"); expect(mostrarCnpj("12ABC34501DE35")).toBe("12.ABC.345/01DE-35");
+  });
+  it("procura no GestãoCTG pelo que foi digitado, CNPJ ou e-mail", () => {
+    expect([" 11.222.333/0001-81 ", "12.abc.345/01de-35", " Patrao@CTG.com.br "].map(lerBuscaCtg)).toEqual([{ cnpj: "11222333000181" }, { cnpj: "12ABC34501DE35" }, { email: "patrao@ctg.com.br" }]);
+    expect(["", "CTG Porteira", "11.222.333/0001-82", "patrao@"].map(lerBuscaCtg)).toEqual([null, null, null, null]);
+  });
+  it("preenche o cadastro com o que veio do GestãoCTG, sem apagar o que lá está em branco nem escolher entre dois patrões", () => {
+    const [antenor, iara] = [{ nome: "Seu Antenor", email: "antenor@porteira.com.br" }, { nome: "Dona Iara", email: null }];
+    const completo = { id: "41", nome: "CTG Porteira do Pago", cnpj: "11222333000181", cidade: "Vacaria", uf: "SC" as const, patroes: [antenor], ligado_a: null };
+    const lido = lerNovaEntidade({ ...entidadeNova(), piso: "600", ...preencherDoCtg(completo) });
+    expect(lido.erros).toEqual({});
+    expect(lido.dados).toMatchObject({ entidade: { nome_entidade: "CTG Porteira do Pago", slug: "ctg-porteira-do-pago", cnpj: "11222333000181", cidade: "Vacaria", uf: "SC", piso_minimo_rodeio_centavos: 60000 }, patrao: antenor });
+    const pobre = { ...entidadeNova(), cidade: "Bom Jesus", cnpj: "digitado", patrao_nome: "Digitado", ...preencherDoCtg({ ...completo, cnpj: null, cidade: null, uf: null, patroes: [antenor, iara] }) };
+    expect(pobre).toMatchObject({ nome: "CTG Porteira do Pago", cidade: "Bom Jesus", cnpj: "digitado", uf: entidadeNova().uf, patrao_nome: "Digitado" });
+    expect({ ...pobre, ...preencherPatrao(iara) }).toMatchObject({ patrao_nome: "Dona Iara", patrao_email: "" });
   });
   it("só pede motivo quando muda o acordo ou a identificação", () => {
     const atual = gravada(), mesma = cadastroDe(atual);

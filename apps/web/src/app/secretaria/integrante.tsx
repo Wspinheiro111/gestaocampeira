@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Balcao } from "@gestao-campeira/contracts";
-import { cpfFormatado, dataBrasileira, exigenciasDe, integranteVazio, lerDataDigitada, mostrarData } from "../../lib/balcao-secretaria";
+import { cpfFormatado, dataBrasileira, exigenciasDe, integranteEscolhido, integranteVazio, lerDataDigitada, mostrarData } from "../../lib/balcao-secretaria";
 import type { Categoria, Integrante, Parceria } from "../../lib/balcao-secretaria";
 import { BlocoResponsavel } from "../bloco-responsavel";
 import { BuscaPessoa } from "./busca-pessoa";
@@ -34,14 +34,14 @@ export function CampoIntegrante({ indice, total, integrante, categoria, dataInic
   const mudar = (parte: Partial<Integrante>) => aoMudar({ ...integrante, ...parte });
   const titulo = total > 1 ? `Laçador ${indice + 1}` : "Laçador", { cadastro } = integrante;
   if (!integrante.cpf) return <fieldset className="integrante"><legend>{titulo}</legend>
-    <BuscaPessoa exigido rotulo={`CPF ou nome do ${titulo.toLowerCase()}`} aoEscolher={(pessoa) => { setCorrigindo(false); aoMudar({ ...integranteVazio(), cpf: pessoa.cpf, nome: pessoa.nome, cadastro: pessoa }); }}
+    <BuscaPessoa exigido rotulo={`CPF ou nome do ${titulo.toLowerCase()}`} aoEscolher={(pessoa) => { setCorrigindo(false); aoMudar(integranteEscolhido(pessoa)); }}
       aoCpfNovo={(cpf) => { setCorrigindo(false); aoMudar({ ...integranteVazio(), cpf }); }} /></fieldset>;
   const exige = exigenciasDe(integrante, categoria, dataInicio);
-  // Só pergunta quando ninguém sabe a idade: nem o cadastro, nem a categoria, que já pediria a data.
-  const perguntaIdade = !cadastro?.data_nascimento && !exigenciasDe({ ...integrante, menor: false }, categoria, dataInicio).nascimento;
+  // Só pergunta quando ninguém sabe a idade: nem o cadastro, nem a data já preenchida, nem a categoria, que pediria a data.
+  const perguntaIdade = !cadastro?.data_nascimento && (integrante.menor || exige.idade === null) && !exigenciasDe({ ...integrante, menor: false }, categoria, dataInicio).nascimento;
   const entidade = entidades.find(({ id }) => id === cadastro?.entidade_padrao_id);
   return <fieldset className="integrante"><legend>{titulo}</legend>
-    <p className="integrante-topo">{cadastro ? <strong>{cadastro.nome}</strong> : <strong>CPF novo no sistema</strong>} <span>{cpfFormatado(integrante.cpf)}</span>
+    <p className="integrante-topo">{cadastro ? <strong>{cadastro.nome}</strong> : <strong>{integrante.do_quadro ? "Do quadro social do CTG" : "CPF novo no sistema"}</strong>} <span>{cpfFormatado(integrante.cpf)}</span>
       {exige.idade !== null && <span>{exige.idade} anos no rodeio</span>}{entidade && <span>{entidade.nome}</span>}{cadastro?.responsavel_registrado && <span>Responsável já registrado</span>}
       <button type="button" className="link" onClick={() => { setCorrigindo(false); aoMudar(integranteVazio()); }}>Trocar pessoa</button>
       {cadastro && !corrigindo && <button type="button" className="link" onClick={() => setCorrigindo(true)}>Corrigir cadastro</button>}</p>

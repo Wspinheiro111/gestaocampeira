@@ -78,6 +78,13 @@
       "when": 1798164125790,
       "tag": "0010_entidades_e_acesso",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798166588122,
+      "tag": "0011_ligacao_gestaoctg",
+      "breakpoints": true
     }
   ]
 }

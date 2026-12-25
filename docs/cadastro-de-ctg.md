@@ -19,9 +19,10 @@ A administração fica numa entidade reservada (`plataforma`). O banco recusa ad
 
 | Área | O que faz |
 | :--- | :--- |
-| Novo CTG | Nome, identificador, CNPJ, cidade, região tradicionalista, acordo de cobrança e patrão. Devolve o convite. |
+| Novo CTG | Nome, identificador, CNPJ, cidade, região tradicionalista, acordo de cobrança e patrão. Se o CTG já usa o GestãoCTG, [o cadastro vem de lá](ligacao-gestaoctg.md). Devolve o convite. |
 | Patrões | Inclui, corrige e gera link. Se o e-mail já é da equipe daquele CTG, a pessoa passa a patrão com a senha que tinha. |
 | Cadastro e acordo | Mudar o acordo, o CNPJ ou o identificador pede motivo. O acordo vale para os rodeios criados dali em diante. |
+| GestãoCTG | [Liga e desliga](ligacao-gestaoctg.md) os dois sistemas, com motivo. |
 | Suspender | Ninguém do CTG entra, e a página dos rodeios sai do ar com a inscrição pela internet. Nada é apagado e dá para reativar. Pede motivo. |
 | Histórico | Quem fez o quê, com antes e depois. |
 

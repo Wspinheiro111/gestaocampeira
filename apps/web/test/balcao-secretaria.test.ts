@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { v7 } from "uuid";
 import { consultaBalcaoSchema, inscricaoBalcaoSchema, membrosParaRodeioSchema, modalidadeRodeioSchema, previaBalcaoSchema, recompraBalcaoSchema } from "@gestao-campeira/contracts";
 import type { ModalidadeRodeio, PreviaBalcao } from "@gestao-campeira/contracts";
-import { calcularPagamento, centavosDe, cpfFormatado, enviarAoHub, exigenciasDe, integranteVazio, lerDataDigitada, montarEquipe, mostrarData, pendenciasDoRecebimento, situacaoPorteira } from "../src/lib/balcao-secretaria";
+import { calcularPagamento, centavosDe, cpfFormatado, enviarAoHub, exigenciasDe, integranteEscolhido, integranteVazio, lerDataDigitada, montarEquipe, mostrarData, pendenciasDoRecebimento, situacaoPorteira } from "../src/lib/balcao-secretaria";
 import type { Integrante } from "../src/lib/balcao-secretaria";
 import { consultaDo, montarPedido, rascunhoEmUso, rascunhoVazio, trocarIntegrante, trocarModalidade, trocarParceria } from "../src/lib/rascunho-balcao";
 import type { Rascunho } from "../src/lib/rascunho-balcao";
@@ -21,7 +21,7 @@ function modalidade(tamanho_equipe: number, categorias: Categoria[] = []): Modal
 }
 const pessoa = (cpf: string, nome: string, dados: Partial<Integrante> = {}): Integrante => ({ ...integranteVazio(), cpf, nome, ...dados });
 const cadastrada = (cpf: string, nome: string, dados: Partial<NonNullable<Integrante["cadastro"]>> = {}): Integrante =>
-  pessoa(cpf, nome, { cadastro: { cpf, nome, data_nascimento: null, genero: null, entidade_padrao_id: null, responsavel_registrado: false, ...dados } });
+  pessoa(cpf, nome, { cadastro: { cpf, nome, data_nascimento: null, genero: null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: false, ...dados } });
 const previa = (dados: Partial<PreviaBalcao> = {}): PreviaBalcao => previaBalcaoSchema.parse({ tipo: "INSCRICAO", modalidade: "Individual", categoria: null, valor_centavos: 12_000, encaixe: null, integrantes: [{ cpf: ANA, nome: "Ana", situacao: "NOVO", conferir: [] }], creditos: [], ...dados });
 const montar = (integrantes: Integrante[], prova: ModalidadeRodeio, categoriaId = "") => montarEquipe({ modalidade: prova, categoriaId, integrantes, parcerias: [], dataInicio: DATA_INICIO });
 
@@ -35,6 +35,16 @@ it("lê a data sempre em dia, mês e ano e não aceita data impossível", () => 
   expect(["1", "1503", "150320", "31022018", "00002018"].map(lerDataDigitada)).toEqual(["1", "15/03", "15/03/20", "31/02/2018", "00/00/2018"]);
   expect([mostrarData("2018-03-15"), mostrarData("31/02/2018"), mostrarData("")]).toEqual(["15/03/2018", "31/02/2018", ""]);
   expect(["", "529", "529982247", ANA].map(cpfFormatado)).toEqual(["", "529", "529.982.247", "529.982.247-25"]);
+});
+
+it("quem vem do quadro social entra como digitado, e quem já laçou aqui entra pelo cadastro", () => {
+  const achado = { cpf: ANA, nome: "Ana", data_nascimento: "1990-05-10", genero: "F" as const, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true };
+  const doQuadro = integranteEscolhido(achado), conhecida = integranteEscolhido({ ...achado, do_quadro_social: false });
+  expect(doQuadro).toMatchObject({ cpf: ANA, nome: "Ana", nascimento: "1990-05-10", genero: "F", cadastro: null, do_quadro: true });
+  expect(conhecida).toMatchObject({ nascimento: "", genero: "", cadastro: { cpf: ANA }, do_quadro: false });
+  // O que veio do quadro social segue para o Hub, porque lá ainda não existe cadastro dela.
+  expect(montar([doQuadro], modalidade(1)).corpo?.membros).toEqual([{ cpf: ANA, nome: "Ana", data_nascimento: "1990-05-10", genero: "F" }]);
+  expect(integranteEscolhido({ ...achado, data_nascimento: null, genero: null })).toMatchObject({ nascimento: "", genero: "", do_quadro: true });
 });
 
 it("deixa o adulto seguir só com CPF e nome e monta um corpo que o Hub aceita", () => {

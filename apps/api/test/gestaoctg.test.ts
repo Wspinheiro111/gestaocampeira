@@ -1,0 +1,282 @@
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { ctgsEncontradosSchema, entidadeDetalheSchema, minhaEntidadeSchema } from "@gestao-campeira/contracts";
+import { auditoria_entidades, competidores, inscricao_membros, lacadores_entidade, ligacoes_gestaoctg, mutation_receipts, openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import { v7 } from "uuid";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { lerGestaoCtg } from "../src/adapters/ambiente.js";
+import { criarGestaoCtg, gestaoctgConfigSchema } from "../src/adapters/gestaoctg.js";
+import { criarApi } from "../src/app.js";
+import { precisaBuscar } from "../src/gestaoctg/lacadores.js";
+import { liberarAdministrador } from "../src/plataforma/administrador.js";
+import { prepararBancos } from "./apoio-bancos.js";
+import { SEGREDO_CTG, subirGestaoCtg } from "./apoio-gestaoctg.js";
+import type { GestaoCtgLocal } from "./apoio-gestaoctg.js";
+import { INDIVIDUAL, iniciarOperacao, RODEIO, TENANT } from "./apoio-operacao.js";
+import type { Banco, Operacao } from "./apoio-operacao.js";
+
+const ROTA_CTGS = "/api/integracoes/campeira/ctgs", CNPJ = "11222333000181";
+const PORTEIRA = { id: 41, nome: "  CTG  Porteira do Pago ", cnpj: "11.222.333/0001-81", cidade: "Vacaria", uf: "rs", patroes: [{ nome: "Seu Antenor", email: "Antenor@Porteira.com.br" }] };
+const SEM_CNPJ = { id: 42, nome: "CTG Sem CNPJ", cnpj: null, cidade: null, uf: null, patroes: [{ nome: "Dona Iara", email: "iara@semcnpj.com.br" }] };
+const ANA = { cpf: "52998224725", nome: "Ana Laçadora", data_nascimento: "1990-05-10", genero: "F" as const }, BENTO = { cpf: "11144477735", nome: "Bento Vaqueano", data_nascimento: null, genero: null };
+const deLa = [{ id: 1, ...ANA, cpf: "529.982.247-25" }, { id: 2, ...BENTO }, { id: 3, nome: "Sem CPF", cpf: null, data_nascimento: null, genero: null }];
+const segredo = "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin = "http://localhost:3000", motivo = "O CTG já usa o GestãoCTG";
+
+let ctg: GestaoCtgLocal;
+beforeAll(async () => { ctg = await subirGestaoCtg(); });
+afterAll(() => ctg.fechar());
+beforeEach(() => { Object.assign(ctg.estado, { ctgs: [PORTEIRA, SEM_CNPJ], lacadores: new Map([["41", deLa]]), pedidos: [], responder: null, esperar: null }); });
+
+describe("consulta ao outro sistema", () => {
+  it("só liga com endereço e senha juntos, e nunca por HTTP fora desta máquina", () => {
+    expect(lerGestaoCtg({})).toBeUndefined();
+    expect(lerGestaoCtg({ GESTAOCTG_URL: " https://ctg.example ", GESTAOCTG_SECRET: SEGREDO_CTG })).toEqual({ url: "https://ctg.example", segredo: SEGREDO_CTG });
+    for (const metade of [{ GESTAOCTG_URL: "https://ctg.example" }, { GESTAOCTG_SECRET: SEGREDO_CTG }]) expect(() => lerGestaoCtg(metade)).toThrow("GESTAOCTG_URL e GESTAOCTG_SECRET");
+    for (const url of ["http://ctg.example", "https://ctg.example/", "https://ctg.example/api", "https://a:b@ctg.example", "ctg.example", "ftp://localhost"]) expect(gestaoctgConfigSchema.safeParse({ url, segredo: SEGREDO_CTG }).success, url).toBe(false);
+    expect(gestaoctgConfigSchema.safeParse({ url: "https://ctg.example", segredo: "curta" }).success).toBe(false);
+  });
+
+  it("arruma o que foi digitado lá e deixa em branco o que não serve", async () => {
+    const adaptador = criarGestaoCtg(ctg.config);
+    expect(await adaptador.procurar({ cnpj: CNPJ })).toEqual([{ id: "41", nome: "CTG Porteira do Pago", cnpj: CNPJ, cidade: "Vacaria", uf: "RS", patroes: [{ nome: "Seu Antenor", email: "antenor@porteira.com.br" }] }]);
+    ctg.estado.ctgs = [{ id: "x-1", nome: "CTG Bagunçado", cnpj: "11.111.111/1111-11", cidade: "  ", uf: "Rio Grande", patroes: [{ nome: "Patrão", email: "sem arroba" }] }];
+    expect(await adaptador.procurar({ id: "x-1" })).toEqual([{ id: "x-1", nome: "CTG Bagunçado", cnpj: null, cidade: null, uf: null, patroes: [{ nome: "Patrão", email: null }] }]);
+    ctg.estado.lacadores.set("41", [...deLa, { id: 4, nome: "Ana Repetida", cpf: ANA.cpf, data_nascimento: null, genero: null }, { id: 5, nome: "CPF Errado", cpf: "11111111111", data_nascimento: null, genero: null }, { id: 6, nome: "Data Errada", cpf: "39053344705", data_nascimento: "31/12/1990", genero: "X" }]);
+    ctg.estado.ctgs = [PORTEIRA];
+    expect(await adaptador.lacadores("41")).toEqual({ lacadores: [ANA, BENTO, { cpf: "39053344705", nome: "Data Errada", data_nascimento: null, genero: null }], sem_cpf: 2 });
+    expect(ctg.estado.pedidos.filter(({ caminho }) => caminho !== ROTA_CTGS).map(({ corpo }) => corpo)).toEqual([null, "2", "4"].map((depois) => ({ ctg_id: "41", depois })));
+  });
+
+  it("explica a falha sem repassar endereço nem resposta do outro sistema", async () => {
+    const adaptador = criarGestaoCtg(ctg.config), semFim = JSON.stringify({ lacadores: [], proximo: "igual" });
+    for (const [resposta, esperado] of [
+      ["DERRUBA", "Não foi possível falar com o GestãoCTG"], [{ status: 302, cabecalhos: { location: "/outro" } }, "Não foi possível falar com o GestãoCTG"], [{ status: 200, corpo: "<html>" }, "Não foi possível falar com o GestãoCTG"],
+      [{ status: 401, corpo: "segredo interno" }, "recusou a senha"], [{ status: 404 }, "não está na versão"], [{ status: 410 }, "não está mais ativo"], [{ status: 500, corpo: "segredo interno" }, "HTTP 500"], [{ status: 200, corpo: "{}" }, "não entende"], [{ status: 200, corpo: semFim }, "não terminou de chegar"],
+    ] as const) {
+      ctg.estado.responder = () => resposta;
+      const erro: unknown = await adaptador.lacadores("41").catch((falha: unknown) => falha);
+      expect(String(erro), JSON.stringify(resposta)).toContain(esperado);
+      expect(String(erro)).not.toMatch(/segredo interno|127\.0\.0\.1/);
+    }
+    ctg.estado.responder = null;
+    await expect(criarGestaoCtg({ ...ctg.config, segredo: "outra-senha-que-tambem-tem-mais-de-32-letras" }).procurar({ id: "41" })).rejects.toThrow("recusou a senha");
+  });
+
+  it("busca já o que foi pedido, renova uma vez por dia e insiste de hora em hora quando falha", () => {
+    const agora = Date.parse("2026-12-25T12:00:00.000Z"), ha = (horas: number) => new Date(agora - horas * 3_600_000).toISOString();
+    const linha = (lacadores_pedido_em: string | null, lacadores_tentado_em: string | null, lacadores_em: string | null) => precisaBuscar({ lacadores_pedido_em, lacadores_tentado_em, lacadores_em }, agora);
+    expect([linha(ha(0), null, null), linha(ha(1), ha(2), ha(2)), linha(ha(30), ha(24), ha(24)), linha(ha(30), ha(1), ha(26))]).toEqual([true, true, true, true]);
+    expect([linha(ha(5), ha(5), ha(5)), linha(ha(30), ha(23), ha(23)), linha(ha(30), ha(0.5), ha(26))]).toEqual([false, false, false]);
+  });
+});
+
+describe("na nuvem", () => {
+  type Api = Awaited<ReturnType<typeof criarApi>>;
+  let modelo: Awaited<ReturnType<typeof prepararBancos>>, copia: Awaited<ReturnType<typeof modelo.copiar>>, api: Api, semLigacao: Api, banco: Banco, admin: string, patraoDemo: string;
+  beforeAll(async () => { modelo = await prepararBancos("camp-gestaoctg", { "cloud.db": "demonstracao" }); }, 40_000);
+  afterAll(() => modelo.apagar());
+  beforeEach(async () => {
+    copia = await modelo.copiar();
+    const databaseUrl = copia.url("cloud.db");
+    banco = await openDatabase({ url: databaseUrl });
+    api = await criarApi({ jwtSecret: segredo, webOrigin, databaseUrl, gestaoctg: ctg.config });
+    semLigacao = await criarApi({ jwtSecret: segredo, webOrigin, databaseUrl });
+    await liberarAdministrador(banco.db, { nome: "Administração", email: "admin@exemplo.com.br", segredo, webOrigin });
+    const contas = await banco.db.select().from(usuarios).where(inArray(usuarios.role, ["SUPER_ADMIN", "PATRAO"]));
+    const token = (papel: string) => { const conta = contas.find(({ role }) => role === papel); if (!conta) throw new Error(`Conta ausente: ${papel}`); return api.jwt.sign({ sub: conta.id, tenant_id: conta.tenant_id }); };
+    admin = token("SUPER_ADMIN"); patraoDemo = token("PATRAO");
+  }, 40_000);
+  afterEach(async () => { banco.client.close(); await Promise.all([api.close(), semLigacao.close()]); await copia.apagar(); });
+
+  const post = (caminho: string, corpo: object, token = admin, em = api) => em.inject({ method: "POST", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${token}` }, payload: corpo });
+  const mutar = (caminho: string, corpo: object = {}, token = admin, em = api) => post(caminho, { client_mutation_id: v7(), ...corpo }, token, em);
+  const get = (caminho: string, token = admin, em = api) => em.inject({ method: "GET", url: `/api/v1/${caminho}`, headers: { authorization: `Bearer ${token}` } });
+  const nova = (mudancas: object = {}) => ({ nome_entidade: "CTG Porteira do Pago", slug: "porteira-do-pago", cnpj: CNPJ, regiao_tradicionalista: null, cidade: "Vacaria", uf: "RS", modelo_cobranca_padrao: "PACOTE_EVENTO", piso_minimo_rodeio_centavos: 60000, taxa_split_padrao_bps: 350, repassar_taxa_competidor: 0, ...mudancas });
+  const patrao = { nome: "Seu Antenor", email: "antenor@porteira.com.br" };
+  const detalhe = async (id: string) => entidadeDetalheSchema.parse((await get(`plataforma/entidades/${id}`)).json());
+  const meuCtg = async (em = api) => minhaEntidadeSchema.parse((await get("entidade", patraoDemo, em)).json()).gestaoctg;
+  const copiados = () => banco.db.select().from(lacadores_entidade).orderBy(asc(lacadores_entidade.nome));
+  const ligarDemo = async () => { const resposta = await mutar(`plataforma/entidades/${TENANT}/gestaoctg/ligar`, { gestaoctg_id: "41", motivo }); expect(resposta.statusCode, resposta.body).toBe(200); };
+  const trazer = async () => { const resposta = await mutar("entidade/lacadores/trazer", {}, patraoDemo); expect(resposta.statusCode, resposta.body).toBe(200); return resposta; };
+  const terminar = () => vi.waitFor(async () => { const { ligacao } = await meuCtg(); expect(ligacao?.lacadores).toMatchObject({ buscando: false }); return ligacao?.lacadores; }, { timeout: 5_000, interval: 20 });
+
+  it("procura o CTG pelo CNPJ ou pelo e-mail do patrão, só para a administração", async () => {
+    const achado = await post("plataforma/gestaoctg/busca", { cnpj: "11.222.333/0001-81" });
+    expect(achado.headers["cache-control"]).toBe("no-store");
+    expect(ctgsEncontradosSchema.parse(achado.json()).ctgs).toEqual([{ id: "41", nome: "CTG Porteira do Pago", cnpj: CNPJ, cidade: "Vacaria", uf: "RS", patroes: [{ nome: "Seu Antenor", email: "antenor@porteira.com.br" }], ligado_a: null }]);
+    expect((await post("plataforma/gestaoctg/busca", { email: " IARA@semcnpj.com.br " })).json().ctgs).toMatchObject([{ id: "42", cnpj: null, ligado_a: null }]);
+    expect((await post("plataforma/gestaoctg/busca", { email: "ninguem@exemplo.com.br" })).json()).toEqual({ ctgs: [] });
+    for (const errado of [{}, { cnpj: "123" }, { email: "sem arroba" }, { id: "41" }, { cnpj: CNPJ, email: "iara@semcnpj.com.br" }]) expect((await post("plataforma/gestaoctg/busca", errado)).statusCode, JSON.stringify(errado)).toBe(422);
+    expect((await post("plataforma/gestaoctg/busca", { cnpj: CNPJ }, patraoDemo)).statusCode).toBe(403);
+    ctg.estado.responder = () => "DERRUBA";
+    const falha = await post("plataforma/gestaoctg/busca", { cnpj: CNPJ });
+    expect([falha.statusCode, falha.json().erro]).toEqual([424, "Não foi possível falar com o GestãoCTG. Tente de novo em alguns minutos."]);
+    expect((await post("plataforma/gestaoctg/busca", { cnpj: CNPJ }, admin, semLigacao)).statusCode).toBe(409);
+    expect([(await get("plataforma/entidades")).json().gestaoctg, (await get("plataforma/entidades", admin, semLigacao)).json().gestaoctg]).toEqual([true, false]);
+  });
+
+  it("cadastra o CTG já ligado, repete o pedido sem depender do outro sistema e não deixa nada pela metade", async () => {
+    const corpo = { client_mutation_id: v7(), entidade: nova(), patrao, gestaoctg_id: "41" }, criado = await post("plataforma/entidades", corpo);
+    expect(criado.statusCode, criado.body).toBe(201);
+    const id: string = criado.json().entidade.id;
+    ctg.estado.responder = () => "DERRUBA";
+    expect((await post("plataforma/entidades", corpo)).json()).toEqual(criado.json());
+    const { gestaoctg, historico } = await detalhe(id);
+    expect(gestaoctg).toMatchObject({ disponivel: true, ligacao: { ctg: "CTG Porteira do Pago", lacadores: null } });
+    expect(historico.map(({ acao }) => acao).sort()).toEqual(["CRIAR_ENTIDADE", "GERAR_LINK_ACESSO", "INCLUIR_PATRAO", "LIGAR_GESTAOCTG"]);
+    // Cadastrar não traz laçador nenhum: isso é decisão do patrão.
+    expect(ctg.estado.pedidos.every(({ caminho }) => caminho === ROTA_CTGS)).toBe(true);
+
+    const entidades = async () => (await banco.db.select({ id: tenants.id }).from(tenants)).length, antes = await entidades();
+    const outro = { entidade: nova({ slug: "outro", cnpj: null }), patrao: { nome: "Outro", email: "outro@exemplo.com.br" } };
+    expect((await mutar("plataforma/entidades", { ...outro, gestaoctg_id: "42" })).statusCode).toBe(424);
+    ctg.estado.responder = null;
+    expect((await mutar("plataforma/entidades", { ...outro, gestaoctg_id: "41" })).json().erro).toBe("Este CTG do GestãoCTG já está ligado a CTG Porteira do Pago.");
+    expect((await mutar("plataforma/entidades", { ...outro, gestaoctg_id: "99" })).json().erro).toContain("não foi mais encontrado");
+    expect((await mutar("plataforma/entidades", { ...outro, gestaoctg_id: "42" }, admin, semLigacao)).statusCode).toBe(409);
+    ctg.estado.ctgs = [{ ...PORTEIRA, id: 43, cnpj: "12ABC34501DE35" }];
+    expect((await mutar("plataforma/entidades", { ...outro, entidade: nova({ slug: "outro", cnpj: "04.252.011/0001-10" }), gestaoctg_id: "43" })).json().erro).toContain("O CNPJ deste CTG no GestãoCTG é outro");
+    expect(await entidades()).toBe(antes);
+    expect(await banco.db.select().from(ligacoes_gestaoctg)).toHaveLength(1);
+    expect((await post("plataforma/gestaoctg/busca", { cnpj: "12.ABC.345/01DE-35" })).json().ctgs).toMatchObject([{ id: "43", ligado_a: null }]);
+    ctg.estado.ctgs = [PORTEIRA];
+    expect((await post("plataforma/gestaoctg/busca", { cnpj: CNPJ })).json().ctgs).toMatchObject([{ id: "41", ligado_a: "CTG Porteira do Pago" }]);
+  });
+
+  it("liga e desliga pela ficha, com motivo e registro, e só a administração mexe", async () => {
+    const ligar = `plataforma/entidades/${TENANT}/gestaoctg/ligar`, desligar = `plataforma/entidades/${TENANT}/gestaoctg/desligar`;
+    expect((await mutar(ligar, { gestaoctg_id: "41" })).json().campos).toMatchObject([{ caminho: "motivo" }]);
+    expect((await mutar(ligar, { gestaoctg_id: "41", motivo }, patraoDemo)).statusCode).toBe(403);
+    expect((await mutar(desligar, { motivo })).statusCode).toBe(409);
+    expect((await mutar(`plataforma/entidades/${v7()}/gestaoctg/ligar`, { gestaoctg_id: "41", motivo })).statusCode).toBe(404);
+    await ligarDemo();
+    expect((await mutar(ligar, { gestaoctg_id: "42", motivo })).json().erro).toContain("já está ligado");
+    await trazer(); await terminar();
+    expect(await copiados()).toHaveLength(2);
+    // Desligar funciona mesmo depois que a instalação deixou de falar com o outro sistema.
+    const fora = await mutar(desligar, { motivo: "Ligado ao CTG errado" }, admin, semLigacao);
+    expect(fora.json(), fora.body).toEqual({ gestaoctg: { disponivel: false, ligacao: null } });
+    expect(await copiados()).toEqual([]);
+    const { historico } = await detalhe(TENANT);
+    expect(historico.filter(({ acao }) => acao.includes("GESTAOCTG")).map(({ acao, motivo: porque, por }) => [acao, porque, por])).toEqual([["DESLIGAR_GESTAOCTG", "Ligado ao CTG errado", "Administração"], ["LIGAR_GESTAOCTG", motivo, "Administração"]]);
+  });
+
+  it("traz os laçadores só quando o patrão pede, mantém a lista na falha e apaga tudo quando ele manda parar", async () => {
+    expect(await meuCtg()).toEqual({ disponivel: true, ligacao: null });
+    expect((await mutar("entidade/lacadores/trazer", {}, patraoDemo)).json().erro).toContain("ainda não está ligado");
+    await ligarDemo();
+    expect((await mutar("entidade/lacadores/parar", { motivo }, patraoDemo)).statusCode).toBe(409);
+    expect((await get("entidade")).statusCode).toBe(403);
+    expect((await mutar("entidade/lacadores/trazer")).statusCode).toBe(403);
+    for (const conta of await banco.db.select().from(usuarios).where(eq(usuarios.tenant_id, TENANT))) if (conta.role !== "PATRAO") expect((await mutar("entidade/lacadores/trazer", {}, api.jwt.sign({ sub: conta.id, tenant_id: TENANT }))).statusCode, conta.role).toBe(403);
+    expect(ctg.estado.pedidos.every(({ caminho }) => caminho === ROTA_CTGS)).toBe(true);
+
+    expect((await trazer()).json().gestaoctg.ligacao.lacadores).toEqual({ buscando: true, atualizado_em: null, total: 0, sem_cpf: 0, falha: null });
+    expect(await terminar()).toMatchObject({ total: 2, sem_cpf: 1, falha: null });
+    expect(await copiados()).toEqual([ANA, BENTO].map((pessoa) => ({ tenant_id: TENANT, ...pessoa })));
+
+    // Falha do outro lado: a lista anterior continua valendo, e a tela diz por quê.
+    ctg.estado.responder = () => ({ status: 500 });
+    await trazer();
+    expect(await terminar()).toMatchObject({ total: 2, falha: "O GestãoCTG não conseguiu responder (HTTP 500). Tente de novo em alguns minutos." });
+    expect(await copiados()).toHaveLength(2);
+    // Quem saiu do quadro social sai daqui na atualização seguinte.
+    ctg.estado.responder = null; ctg.estado.lacadores.set("41", [deLa[1] ?? {}]);
+    await trazer();
+    expect(await terminar()).toMatchObject({ total: 1, sem_cpf: 0, falha: null });
+    expect(await copiados()).toMatchObject([BENTO]);
+
+    const parar = await mutar("entidade/lacadores/parar", { motivo: "A patronagem decidiu digitar" }, patraoDemo);
+    expect(parar.json().gestaoctg.ligacao.lacadores).toBeNull();
+    expect(await copiados()).toEqual([]);
+    // Nem a auditoria nem o recibo guardam nome ou CPF de laçador.
+    const registros = await banco.db.select().from(auditoria_entidades).where(eq(auditoria_entidades.tenant_id, TENANT));
+    expect(registros.filter(({ origem }) => origem === "ENTIDADE").map(({ acao }) => acao)).toEqual(["TRAZER_LACADORES", "PARAR_LACADORES"]);
+    expect(JSON.stringify([registros, await banco.db.select().from(mutation_receipts)])).not.toMatch(/Ana Laçadora|Bento|52998224725|11144477735/);
+  });
+
+  it("descarta a resposta que chega depois de o patrão retirar a autorização", async () => {
+    await ligarDemo();
+    let liberar = () => {};
+    ctg.estado.esperar = new Promise((pronto) => { liberar = pronto; });
+    const antes = ctg.estado.pedidos.length;
+    await trazer();
+    await vi.waitFor(() => { expect(ctg.estado.pedidos.length).toBeGreaterThan(antes); }, { timeout: 5_000, interval: 20 });
+    expect((await mutar("entidade/lacadores/parar", { motivo }, patraoDemo)).statusCode).toBe(200);
+    liberar(); ctg.estado.esperar = null;
+    // A lista tem duas páginas. Depois da segunda, a gravação levaria milissegundos.
+    await vi.waitFor(() => { expect(ctg.estado.pedidos.length).toBe(antes + 2); }, { timeout: 5_000, interval: 20 });
+    await new Promise((pronto) => { setTimeout(pronto, 400); });
+    expect(await copiados()).toEqual([]);
+    expect(await banco.db.select().from(ligacoes_gestaoctg)).toMatchObject([{ lacadores_autorizado_em: null, lacadores_em: null, lacadores_total: 0 }]);
+  });
+
+  it("retoma ao ligar o serviço o pedido que ficou sem resposta", async () => {
+    await ligarDemo();
+    expect((await mutar("entidade/lacadores/trazer", {}, patraoDemo, semLigacao)).statusCode).toBe(409);
+    ctg.estado.responder = () => "DERRUBA"; await trazer(); await terminar();
+    const futuro = new Date(Date.now() + 1_000).toISOString();
+    await banco.db.update(ligacoes_gestaoctg).set({ lacadores_pedido_em: futuro });
+    ctg.estado.responder = null;
+    const outra = await criarApi({ jwtSecret: segredo, webOrigin, databaseUrl: copia.url("cloud.db"), gestaoctg: ctg.config });
+    try { await outra.ready(); await vi.waitFor(async () => { expect(await copiados()).toHaveLength(2); }, { timeout: 5_000, interval: 20 }); } finally { await outra.close(); }
+  });
+
+  it("o banco recusa ligação sem administração, autorização de fora e cópia sem ligação", async () => {
+    const agora = new Date().toISOString(), [patraoDaqui] = await banco.db.select().from(usuarios).where(and(eq(usuarios.tenant_id, TENANT), eq(usuarios.role, "PATRAO"))), [daAdministracao] = await banco.db.select().from(usuarios).where(eq(usuarios.role, "SUPER_ADMIN"));
+    if (!patraoDaqui || !daAdministracao) throw new Error("Contas ausentes.");
+    const linha = { tenant_id: TENANT, ctg_id: "41", ctg_nome: "CTG", ligado_por: daAdministracao.id, ligado_em: agora };
+    await expect(banco.db.insert(ligacoes_gestaoctg).values({ ...linha, ligado_por: patraoDaqui.id })).rejects.toThrow();
+    await expect(banco.db.insert(ligacoes_gestaoctg).values({ ...linha, tenant_id: daAdministracao.tenant_id })).rejects.toThrow();
+    await banco.db.insert(ligacoes_gestaoctg).values(linha);
+    await expect(banco.db.update(ligacoes_gestaoctg).set({ ctg_id: "42" })).rejects.toThrow();
+    await expect(banco.db.update(ligacoes_gestaoctg).set({ lacadores_autorizado_por: daAdministracao.id, lacadores_autorizado_em: agora, lacadores_pedido_em: agora })).rejects.toThrow();
+    await banco.db.update(ligacoes_gestaoctg).set({ lacadores_autorizado_por: patraoDaqui.id, lacadores_autorizado_em: agora, lacadores_pedido_em: agora });
+    await banco.db.insert(lacadores_entidade).values({ tenant_id: TENANT, ...ANA });
+    await expect(banco.db.delete(ligacoes_gestaoctg)).rejects.toThrow();
+    await expect(banco.db.update(ligacoes_gestaoctg).set({ lacadores_autorizado_por: null, lacadores_autorizado_em: null, lacadores_pedido_em: null })).rejects.toThrow();
+  });
+});
+
+describe("no computador do parque", () => {
+  let modelo: Awaited<ReturnType<typeof prepararBancos>>, operacao: Operacao | undefined;
+  beforeAll(async () => { modelo = await prepararBancos("camp-gestaoctg-hub", { "cloud.db": "demonstracao", "hub.db": "vazio" }); }, 40_000);
+  afterEach(async () => { await operacao?.encerrar(); operacao = undefined; });
+  afterAll(() => modelo.apagar());
+
+  it("leva o quadro social só deste CTG, completa a inscrição no balcão e apaga a cópia no encerramento", async () => {
+    const alheio = v7();
+    const { local, nuvem, get, post, abrirCaixa, sincronizar } = operacao = await iniciarOperacao(modelo, async (db) => {
+      const agora = new Date().toISOString(), [molde] = await db.select().from(tenants).where(eq(tenants.id, TENANT));
+      if (!molde) throw new Error("Entidade ausente.");
+      await db.insert(tenants).values({ ...molde, id: alheio, slug: "alheio", nome_entidade: "CTG Alheio", cnpj: null, created_at: agora, updated_at: agora });
+      await db.insert(lacadores_entidade).values([{ tenant_id: TENANT, ...ANA }, { tenant_id: TENANT, ...BENTO }, { tenant_id: alheio, cpf: "39053344705", nome: "Ana de Outro CTG" }]);
+    });
+    const copia = () => local.db.select().from(lacadores_entidade).orderBy(asc(lacadores_entidade.nome));
+    expect(await copia()).toEqual([ANA, BENTO].map((pessoa) => ({ tenant_id: TENANT, ...pessoa })));
+    const buscar = async (busca: string) => { const resposta = await post(`rodeios/${RODEIO}/competidores/busca`, "SECRETARIA", { busca }); expect(resposta.statusCode, resposta.body).toBe(200); return resposta.json().competidores; };
+    const doQuadro = { ...ANA, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true };
+    expect(await buscar("ana lacadora")).toEqual([doQuadro]);
+    expect(await buscar("529.982.247-25")).toEqual([doQuadro]);
+    expect(await buscar("39053344705")).toEqual([]);
+
+    // Só vira cadastro daqui quando a secretaria inscreve. Daí em diante vale o que foi conferido no balcão.
+    expect(await local.db.select().from(competidores).where(eq(competidores.cpf, ANA.cpf))).toEqual([]);
+    const inscricao = await post(`rodeios/${RODEIO}/inscricoes/turbo`, "SECRETARIA", { client_mutation_id: v7(), sessao_caixa_id: await abrirCaixa(), device_id: "balcao", metodo: "DINHEIRO", modalidade_id: INDIVIDUAL, membros: [{ ...ANA, nome: "Ana Maria Laçadora" }] });
+    expect(inscricao.statusCode, inscricao.body).toBe(201);
+    expect(await buscar(ANA.cpf)).toMatchObject([{ nome: "Ana Maria Laçadora", do_quadro_social: false }]);
+    await sincronizar();
+
+    const consulta = await get(`rodeios/${RODEIO}/encerrar-operacao`, "PATRAO");
+    const fim = await post(`rodeios/${RODEIO}/encerrar-operacao`, "PATRAO", { client_mutation_id: v7(), device_id: "balcao", motivo: "Rodeio terminou no domingo", versao_previa: consulta.json().versao });
+    expect(fim.statusCode, fim.body).toBe(200);
+    expect(await copia()).toEqual([]);
+    // A inscrição e o cadastro que ela criou continuam, aqui e na nuvem.
+    await sincronizar();
+    for (const { db } of [local, nuvem]) {
+      expect(await db.select().from(competidores).where(eq(competidores.cpf, ANA.cpf))).toMatchObject([{ nome: "Ana Maria Laçadora" }]);
+      expect(await db.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, inscricao.json().inscricao_id))).toHaveLength(1);
+      expect(await db.select({ status: rodeios.status }).from(rodeios).where(eq(rodeios.id, RODEIO))).toEqual([{ status: "ENCERRADO" }]);
+    }
+    expect(await nuvem.db.select().from(lacadores_entidade)).toHaveLength(3);
+  }, 30_000);
+});

@@ -411,6 +411,8 @@ export type PreviaBalcao = z.infer<typeof previaBalcaoSchema>;
 export const buscaCompetidorSchema = z.strictObject({ busca: z.string().trim().min(3, "Digite o CPF ou pelo menos três letras do nome.").max(120) });
 export const competidorBalcaoSchema = z.strictObject({
   cpf: cpfSchema, nome: z.string(), data_nascimento: dateCivilSchema.nullable(), genero: generoSchema.nullable(), entidade_padrao_id: uuidV7Schema.nullable(), responsavel_registrado: z.boolean(),
+  /** Nunca laçou em rodeio daqui: os dados vieram do quadro social do CTG e ainda não são cadastro deste sistema. */
+  do_quadro_social: z.boolean(),
 });
 /** O que a tela da secretaria precisa ao abrir: quem está no balcão, o turno de caixa que ficou aberto e se há impressora ligada ao Hub. */
 export const balcaoSchema = z.strictObject({
@@ -885,7 +887,9 @@ export type EntidadeCadastro = z.infer<typeof entidadeCadastroSchema>;
 /** O que faz parte do acordo com o CTG ou do endereço que ele divulgou: mudar pede motivo. */
 export const ACORDO_ENTIDADE = ["slug", "cnpj", "modelo_cobranca_padrao", "piso_minimo_rodeio_centavos", "taxa_split_padrao_bps", "repassar_taxa_competidor"] as const satisfies readonly (keyof EntidadeCadastro)[];
 export const patraoCadastroSchema = z.strictObject({ nome: textoCadastro(120), email: emailSchema });
-export const cadastrarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, patrao: patraoCadastroSchema });
+/** Identificador do CTG no GestãoCTG. Vem de lá e só serve para devolver a eles. */
+export const ctgExternoIdSchema = z.string().regex(/^[0-9A-Za-z_-]{1,40}$/, "CTG inválido.");
+export const cadastrarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, patrao: patraoCadastroSchema, gestaoctg_id: ctgExternoIdSchema.optional() });
 export const editarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema.optional() });
 export const situacaoEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ativo: flagSchema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema });
 export const incluirPatraoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrao: patraoCadastroSchema, motivo: motivoCadastroSchema });
@@ -908,11 +912,38 @@ export const esqueciSenhaSchema = z.strictObject({ client_mutation_id: uuidV7Sch
 /** A resposta é a mesma para qualquer e-mail: dizer se a conta existe ajudaria quem está adivinhando. `envio` só conta se o serviço consegue mandar e-mail. */
 export const esqueciSenhaRespostaSchema = z.strictObject({ envio: z.boolean() });
 
+/* Ligação com o GestãoCTG, o sistema em que o CTG cuida do quadro social o ano inteiro. */
+/** Lá o CNPJ é opcional, então o e-mail do patrão também acha o CTG. */
+export const buscarCtgSchema = z.union([z.strictObject({ cnpj: cnpjSchema }), z.strictObject({ email: emailSchema })], "Digite o CNPJ do CTG ou o e-mail do patrão.");
+export const ctgEncontradoSchema = z.strictObject({
+  id: ctgExternoIdSchema, nome: z.string(), cnpj: z.string().nullable(), cidade: z.string().nullable(), uf: z.enum(UFS).nullable(),
+  patroes: z.array(z.strictObject({ nome: z.string(), email: z.string().nullable() })), /** Entidade daqui que já está ligada a este CTG. */ ligado_a: z.string().nullable(),
+});
+export type CtgEncontrado = z.infer<typeof ctgEncontradoSchema>;
+export const ctgsEncontradosSchema = z.strictObject({ ctgs: z.array(ctgEncontradoSchema) });
+export const ligarCtgSchema = z.strictObject({ client_mutation_id: uuidV7Schema, gestaoctg_id: ctgExternoIdSchema, motivo: motivoCadastroSchema });
+export const desligarCtgSchema = z.strictObject({ client_mutation_id: uuidV7Schema, motivo: motivoCadastroSchema });
+/** `lacadores` é nulo enquanto o patrão não pede: são dados pessoais, e quem responde por eles é o CTG. */
+export const ligacaoCtgSchema = z.strictObject({
+  ctg: z.string(), ligado_em: utcTimestampSchema,
+  lacadores: z.strictObject({ buscando: z.boolean(), atualizado_em: utcTimestampSchema.nullable(), total: count, /** Ficaram de fora por não terem CPF válido lá. */ sem_cpf: count, falha: z.string().nullable() }).nullable(),
+});
+export type LigacaoCtg = z.infer<typeof ligacaoCtgSchema>;
+/** `disponivel`: esta instalação sabe falar com o GestãoCTG. */
+export const gestaoctgSchema = z.strictObject({ disponivel: z.boolean(), ligacao: ligacaoCtgSchema.nullable() });
+export type GestaoCtg = z.infer<typeof gestaoctgSchema>;
+export const minhaEntidadeSchema = z.strictObject({ nome_entidade: z.string(), cidade: z.string(), uf: z.string(), gestaoctg: gestaoctgSchema });
+export type MinhaEntidade = z.infer<typeof minhaEntidadeSchema>;
+export const trazerLacadoresSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+export const pararLacadoresSchema = z.strictObject({ client_mutation_id: uuidV7Schema, motivo: motivoCadastroSchema });
+export const gestaoctgSalvoSchema = z.strictObject({ gestaoctg: gestaoctgSchema });
+
 const pessoaEntidadeSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), email: z.string().nullable(), ativo: flagSchema, tem_senha: z.boolean(), /** Até quando vale o último link que ainda não foi usado. */ link_ate: utcTimestampSchema.nullable(), versao: versaoLinhaSchema });
 export type PessoaEntidade = z.infer<typeof pessoaEntidadeSchema>;
 export const entidadeResumoSchema = z.strictObject({ id: uuidV7Schema, nome_entidade: z.string(), slug: z.string(), cidade: z.string(), uf: z.string(), ativo: flagSchema, patrao_entrou: z.boolean(), rodeios: count, em_andamento: count });
 export type EntidadeResumo = z.infer<typeof entidadeResumoSchema>;
-export const entidadesPlataformaSchema = z.strictObject({ entidades: z.array(entidadeResumoSchema) });
+/** `gestaoctg`: dá para procurar o CTG no GestãoCTG antes de cadastrar. */
+export const entidadesPlataformaSchema = z.strictObject({ entidades: z.array(entidadeResumoSchema), gestaoctg: z.boolean() });
 /** Leitura do cadastro. Não reaplica as travas: um registro antigo precisa abrir para ser corrigido. */
 export const entidadeGravadaSchema = z.strictObject({
   id: uuidV7Schema, nome_entidade: z.string(), slug: z.string(), cnpj: z.string().nullable(), regiao_tradicionalista: z.string().nullable(), cidade: z.string(), uf: z.string(),
@@ -925,11 +956,12 @@ export const ACOES_ENTIDADE = {
   CRIAR_ENTIDADE: "CTG cadastrado", EDITAR_ENTIDADE: "Cadastro do CTG alterado", SUSPENDER_ENTIDADE: "CTG suspenso", REATIVAR_ENTIDADE: "CTG reativado",
   INCLUIR_PATRAO: "Patrão incluído", PROMOVER_PATRAO: "Pessoa da equipe passou a patrão", EDITAR_PATRAO: "Patrão alterado", CRIAR_ADMINISTRADOR: "Conta da administração criada",
   GERAR_LINK_ACESSO: "Link de acesso gerado", PEDIR_LINK_ACESSO: "Pedido de senha nova", USAR_LINK_ACESSO: "Senha definida pela própria pessoa",
+  LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados",
 } as const satisfies Record<string, string>;
 const registroEntidadeSchema = z.strictObject({ id: uuidV7Schema, em: utcTimestampSchema, acao: z.string(), titulo: z.string(), origem: origemAuditoriaSchema, por: z.string().nullable(), motivo: z.string(), alvo: z.string().nullable(), mudancas: z.array(mudancaSchema), mudancas_omitidas: count });
 export type RegistroEntidade = z.infer<typeof registroEntidadeSchema>;
 export const entidadeDetalheSchema = z.strictObject({
-  entidade: entidadeGravadaSchema, patroes: z.array(pessoaEntidadeSchema), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, data_inicio: z.string() })), historico: z.array(registroEntidadeSchema),
+  entidade: entidadeGravadaSchema, patroes: z.array(pessoaEntidadeSchema), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, data_inicio: z.string() })), historico: z.array(registroEntidadeSchema), gestaoctg: gestaoctgSchema,
 });
 export type EntidadeDetalhe = z.infer<typeof entidadeDetalheSchema>;
 export const entidadeCriadaSchema = z.strictObject({ entidade: entidadeGravadaSchema, link: linkAcessoSchema });

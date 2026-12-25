@@ -358,7 +358,7 @@ it("completa o cadastro pelo CPF ou nome, com quem já participou de outros rode
     await db.insert(inscricao_membros).values({ id: v7(), inscricao_id: inscricao, competidor_id: antiga.id, ordem_na_equipe: 1 });
   });
   const buscar = (busca: string) => post(`rodeios/${RODEIO}/competidores/busca`, "SECRETARIA", { busca });
-  const esperado = { competidores: [{ cpf: antiga.cpf, nome: antiga.nome, data_nascimento: antiga.data_nascimento, genero: null, entidade_padrao_id: null, responsavel_registrado: false }] };
+  const esperado = { competidores: [{ cpf: antiga.cpf, nome: antiga.nome, data_nascimento: antiga.data_nascimento, genero: null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: false }] };
   const porNome = await buscar("conceicao av");
   expect(porNome.statusCode, porNome.body).toBe(200);
   expect(porNome.headers["cache-control"]).toBe("no-store");

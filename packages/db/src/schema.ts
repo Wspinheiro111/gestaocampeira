@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { sqliteTable, sqliteView, text, integer, real, check, index, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { sqliteTable, sqliteView, text, integer, real, check, index, primaryKey, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 export const tenants = sqliteTable("tenants", {
   id: text("id").primaryKey().notNull(),
@@ -735,6 +735,42 @@ export const auditoria_entidades = sqliteTable("auditoria_entidades", {
   check("ck_auditoria_entidades_origem", sql`origem IN ('ADMINISTRACAO', 'ENTIDADE', 'PROPRIA_PESSOA', 'COMANDO', 'PROVEDOR')`),
   check("ck_auditoria_entidades_autor", sql`(origem IN ('ADMINISTRACAO', 'ENTIDADE')) = (usuario_id IS NOT NULL)`),
   index("idx_auditoria_entidades_tenant").on(t.tenant_id, t.created_at),
+]);
+
+// Entidade ligada ao CTG correspondente no GestãoCTG. Os laçadores só vêm depois que o patrão autoriza, e a busca roda fora do pedido dele.
+export const ligacoes_gestaoctg = sqliteTable("ligacoes_gestaoctg", {
+  tenant_id: text("tenant_id").primaryKey().notNull().references((): AnySQLiteColumn => tenants.id),
+  ctg_id: text("ctg_id").notNull().unique("uq_ligacoes_gestaoctg_ctg"),
+  ctg_nome: text("ctg_nome").notNull(),
+  ligado_por: text("ligado_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  ligado_em: text("ligado_em").notNull(),
+  lacadores_autorizado_por: text("lacadores_autorizado_por").references((): AnySQLiteColumn => usuarios.id),
+  lacadores_autorizado_em: text("lacadores_autorizado_em"),
+  lacadores_pedido_em: text("lacadores_pedido_em"),
+  // Início da última busca, com ou sem sucesso. Anterior ao pedido: ainda falta buscar.
+  lacadores_tentado_em: text("lacadores_tentado_em"),
+  // Última busca que chegou inteira.
+  lacadores_em: text("lacadores_em"),
+  lacadores_total: integer("lacadores_total").notNull().default(0),
+  lacadores_sem_cpf: integer("lacadores_sem_cpf").notNull().default(0),
+  lacadores_falha: text("lacadores_falha"),
+}, () => [
+  check("ck_ligacoes_gestaoctg_autorizacao", sql`(lacadores_autorizado_por IS NULL) = (lacadores_autorizado_em IS NULL) AND (lacadores_autorizado_em IS NULL) = (lacadores_pedido_em IS NULL)`),
+  check("ck_ligacoes_gestaoctg_sem_autorizacao", sql`lacadores_autorizado_em IS NOT NULL OR (lacadores_tentado_em IS NULL AND lacadores_em IS NULL AND lacadores_total = 0 AND lacadores_sem_cpf = 0 AND lacadores_falha IS NULL)`),
+  check("ck_ligacoes_gestaoctg_contagem", sql`lacadores_total >= 0 AND lacadores_sem_cpf >= 0`),
+]);
+
+// Cópia do quadro social para o balcão completar o cadastro. É refeita a cada busca e apagada quando o patrão retira: não é cadastro deste sistema.
+export const lacadores_entidade = sqliteTable("lacadores_entidade", {
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  cpf: text("cpf").notNull(),
+  nome: text("nome").notNull(),
+  data_nascimento: text("data_nascimento"),
+  genero: text("genero"),
+}, (t) => [
+  primaryKey({ name: "pk_lacadores_entidade", columns: [t.tenant_id, t.cpf] }),
+  check("ck_lacadores_entidade_cpf", sql`length(cpf) = 11 AND cpf NOT GLOB '*[^0-9]*'`),
+  check("ck_lacadores_entidade_genero", sql`genero IS NULL OR genero IN ('M', 'F')`),
 ]);
 
 export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));

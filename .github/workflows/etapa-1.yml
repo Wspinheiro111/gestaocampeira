@@ -114,6 +114,8 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:cadastro
       - name: Validar cadastro de CTG, convite do patrão e troca de senha
         run: pnpm --filter @gestao-campeira/web test:e2e:plataforma
+      - name: Validar a ligação com o GestãoCTG, do cadastro ao balcão
+        run: pnpm --filter @gestao-campeira/web test:e2e:gestaoctg
   fluxos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

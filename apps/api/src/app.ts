@@ -9,6 +9,7 @@ import { bancoOcupado, canchas, databaseUrl, openDatabase, preflight_checklists,
 import { registrarAcesso } from "./acesso/rotas.js";
 import { criarEmail, emailConfigSchema } from "./adapters/email.js";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { registrarMinhaEntidade } from "./gestaoctg/rotas.js";
 import { registrarPlataforma } from "./plataforma/rotas.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarSincronizacao } from "./realtime/sincronizacao.js";
@@ -66,6 +67,7 @@ import { registrarPorteira } from "./rodeios/porteira.js";
 import { registrarConsultaPreFila, registrarPreFilaPublica } from "./prefila/rotas.js";
 import { registrarRecompraPublica } from "./prefila/recompra.js";
 import { criarErp, erpSchema } from "./adapters/erp.js";
+import { criarGestaoCtg, gestaoctgConfigSchema } from "./adapters/gestaoctg.js";
 import { criarPagamentos, pagamentosSchema } from "./adapters/index.js";
 import { registrarCheckout } from "./inscricoes/checkout.js";
 import { registrarBuscaEntidades, registrarCadastroEntidades } from "./inscricoes/entidades.js";
@@ -114,6 +116,8 @@ const configSchema = z.object({
   pagamentos: pagamentosSchema.optional(),
   /** Só a nuvem envia: é ela que recebe tudo o que entra online depois do encerramento. */
   erp: erpSchema.optional(),
+  /** Só a nuvem consulta: CTG, patrão e laçadores do GestãoCTG. Sem isso, o cadastro é digitado. */
+  gestaoctg: gestaoctgConfigSchema.optional(),
   /** Só a nuvem envia: link para quem esqueceu a senha. Sem isso, o link sai pela patronagem ou pela administração. */
   email: emailConfigSchema.optional(),
   // Endereços do proxy HTTPS. Sem isso, todos os aparelhos chegam com o IP do proxy e dividem o mesmo limite de tentativas.
@@ -247,7 +251,9 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarOrganizacao(api, db);
       registrarPatrocinadores(api, db);
       registrarEquipe(api, db, configuracao.jwtSecret);
-      registrarPlataforma(api, db, configuracao.jwtSecret);
+      const gestaoctg = configuracao.gestaoctg ? criarGestaoCtg(configuracao.gestaoctg) : undefined;
+      registrarPlataforma(api, db, configuracao.jwtSecret, gestaoctg);
+      registrarMinhaEntidade(api, db, gestaoctg);
       registrarAcesso(api, db, { segredo: configuracao.jwtSecret, webOrigin: configuracao.webOrigin, email: configuracao.email ? criarEmail(configuracao.email) : undefined });
       registrarCheckout(api, db, pagamentos);
       registrarBuscaEntidades(api, db);

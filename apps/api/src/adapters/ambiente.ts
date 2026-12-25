@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { emailConfigSchema } from "./email.js";
 import type { erpSchema } from "./erp.js";
+import type { gestaoctgConfigSchema } from "./gestaoctg.js";
 import type { pagamentosSchema } from "./index.js";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
@@ -36,6 +37,14 @@ export function lerErp(env: Ambiente): z.input<typeof erpSchema> | undefined {
   const urlPadrao = env.EXTERNAL_ERP_WEBHOOK_URL?.trim() || undefined, segredo = env.EXTERNAL_ERP_WEBHOOK_SECRET?.trim();
   if (segredo) return { urlPadrao, segredo };
   if (urlPadrao) throw new Error("Defina EXTERNAL_ERP_WEBHOOK_SECRET para enviar o fechamento ao ERP.");
+  return undefined;
+}
+
+/** Sem as duas, o cadastro do CTG é digitado. Só uma delas impede a API de subir. */
+export function lerGestaoCtg(env: Ambiente): z.input<typeof gestaoctgConfigSchema> | undefined {
+  const url = env.GESTAOCTG_URL?.trim(), segredo = env.GESTAOCTG_SECRET?.trim();
+  if (url && segredo) return { url, segredo };
+  if (url || segredo) throw new Error("Defina GESTAOCTG_URL e GESTAOCTG_SECRET para ligar com o GestãoCTG.");
   return undefined;
 }
 

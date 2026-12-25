@@ -20,7 +20,7 @@ export const PAPEIS_CADASTRO = ["PATRAO", "DIRETOR_CAMPEIRO"] as const;
 export const SITUACOES_CADASTRO: readonly string[] = ["RASCUNHO", "INSCRICOES_ABERTAS"];
 
 export class ErroCadastro extends Error {
-  constructor(readonly status: 403 | 404 | 409 | 410 | 422, mensagem: string, readonly campos: Campo[] = []) { super(mensagem); }
+  constructor(readonly status: 403 | 404 | 409 | 410 | 422 | 424, mensagem: string, readonly campos: Campo[] = []) { super(mensagem); }
 }
 export const campo = (caminho: string, mensagem: string) => new ErroCadastro(422, "Confira os dados do cadastro.", [{ caminho, mensagem }]);
 

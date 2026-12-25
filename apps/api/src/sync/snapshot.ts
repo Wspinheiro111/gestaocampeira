@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { membroInscricaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import {
-  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, mutation_receipts,
+  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, hub_authorities, hub_sync_receipts, inscricao_membros, inscricoes, lacadores_entidade, mutation_receipts,
   modalidades, openDatabase, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila,
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
@@ -76,6 +76,7 @@ export async function montarSnapshot(tx: Transacao, tenantId: string, rodeioId: 
     // Só a ficha dos rodeios de onde os créditos vieram; nada deles volta a operar neste Hub.
     origens_creditos: idsOrigens.length ? await tx.select().from(rodeios).where(and(eq(rodeios.tenant_id, tenant.id), inArray(rodeios.id, idsOrigens))) : [],
     patrocinadores: await tx.select().from(patrocinadores_midia).where(and(eq(patrocinadores_midia.rodeio_id, rodeio.id), eq(patrocinadores_midia.tenant_id, tenant.id))),
+    lacadores: await tx.select().from(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenant.id)),
   };
 }
 

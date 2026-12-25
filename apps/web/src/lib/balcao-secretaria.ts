@@ -12,7 +12,7 @@ export type Responsavel = { nome: string; cpf: string; telefone: string; mascara
 /** O que está digitado para um laçador. `cadastro` é o que o Hub já sabe do CPF; o digitado só complementa. */
 export type Integrante = {
   cpf: string; nome: string; nascimento: string; menor: boolean; genero: "" | "M" | "F"; entidade_id: string; cavalo: string;
-  cadastro: Competidor | null; responsavel: Responsavel;
+  cadastro: Competidor | null; /** Veio preenchido do quadro social do CTG. */ do_quadro: boolean; responsavel: Responsavel;
 };
 /** Quem divide o cavalo com quem. O parceiro pode ser da mesma equipe ou já estar inscrito na modalidade. */
 export type Parceria = { cpf: string; com: { cpf: string; nome: string } };
@@ -20,7 +20,10 @@ export type Parceria = { cpf: string; com: { cpf: string; nome: string } };
 export const METODOS: readonly { metodo: MetodoBalcao; rotulo: string }[] = [
   { metodo: "DINHEIRO", rotulo: "Dinheiro" }, { metodo: "PIX", rotulo: "Pix" }, { metodo: "CARTAO_CREDITO", rotulo: "Cartão de crédito" }, { metodo: "CARTAO_DEBITO", rotulo: "Cartão de débito" },
 ];
-export const integranteVazio = (): Integrante => ({ cpf: "", nome: "", nascimento: "", menor: false, genero: "", entidade_id: "", cavalo: "", cadastro: null, responsavel: { nome: "", cpf: "", telefone: "", mascarar: false, aceite_em: null } });
+export const integranteVazio = (): Integrante => ({ cpf: "", nome: "", nascimento: "", menor: false, genero: "", entidade_id: "", cavalo: "", cadastro: null, do_quadro: false, responsavel: { nome: "", cpf: "", telefone: "", mascarar: false, aceite_em: null } });
+/** Quem está só no quadro social ainda não tem cadastro aqui: os dados dele entram como se fossem digitados, à vista de quem está no balcão. */
+export const integranteEscolhido = (pessoa: Competidor): Integrante => ({ ...integranteVazio(), cpf: pessoa.cpf, nome: pessoa.nome,
+  ...(pessoa.do_quadro_social ? { nascimento: pessoa.data_nascimento ?? "", genero: pessoa.genero ?? "", do_quadro: true } : { cadastro: pessoa }) });
 
 export const somenteDigitos = (texto: string) => texto.replace(/\D/g, "");
 export function cpfFormatado(cpf: string): string {

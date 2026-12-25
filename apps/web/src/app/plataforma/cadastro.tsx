@@ -2,14 +2,15 @@
 
 import { useState } from "react";
 import { entidadeCriadaSchema, entidadeGravadaSchema, UFS } from "@gestao-campeira/contracts";
-import type { EntidadeGravada, LinkAcesso } from "@gestao-campeira/contracts";
+import type { CtgEncontrado, EntidadeGravada, LinkAcesso } from "@gestao-campeira/contracts";
 import { z } from "zod";
 import { slugDoNome } from "../../lib/cadastro";
-import { COBRANCAS, entidadeExigeMotivo, entidadeNova, exemploDaTaxa, formularioDaEntidade, lerEntidade, lerNovaEntidade } from "../../lib/entidade";
+import { COBRANCAS, entidadeExigeMotivo, entidadeNova, exemploDaTaxa, formularioDaEntidade, lerEntidade, lerNovaEntidade, preencherDoCtg, preencherPatrao } from "../../lib/entidade";
 import type { FormularioEntidade } from "../../lib/entidade";
 import { LinkDeAcesso } from "../link-acesso";
 import { Escolha, Formulario, Marcar, Opcoes, Secao, Texto, usarFormulario } from "../painel/cadastro/formulario";
 import { Voltar } from "../painel/voltar";
+import { BuscaCtg } from "./gestaoctg";
 
 const ESTADOS = UFS.map((uf) => [uf, uf] as const);
 const entidadeSalvaSchema = z.object({ entidade: entidadeGravadaSchema });
@@ -34,17 +35,23 @@ function Campos({ valores, mudar, caminho = "" }: { valores: FormularioEntidade;
     </Secao></>;
 }
 
-export function NovoCtg({ aoVoltar, aoCriar }: { aoVoltar: () => void; aoCriar: (entidade: EntidadeGravada) => void }) {
+/** `gestaoctg`: esta instalação sabe procurar o CTG no GestãoCTG. Sem ele, ou sem resposta dele, o cadastro é digitado. */
+export function NovoCtg({ gestaoctg, aoVoltar, aoCriar }: { gestaoctg: boolean; aoVoltar: () => void; aoCriar: (entidade: EntidadeGravada) => void }) {
+  const [origem, setOrigem] = useState<CtgEncontrado | null>(null);
   const [entregar, setEntregar] = useState<{ link: LinkAcesso; nome: string; entidade: EntidadeGravada } | null>(null);
   const { estado, valores, mudar, adotar, salvar } = usarFormulario({ gravado: null, montar: entidadeNova, ler: lerNovaEntidade });
   if (entregar) return <section aria-label="CTG cadastrado"><h2>{entregar.entidade.nome_entidade} cadastrado</h2><p>Agora mande o convite. O patrão cria a própria senha e já entra para montar o primeiro rodeio.</p>
     <LinkDeAcesso link={entregar.link} nome={entregar.nome} aoEntregar={() => aoCriar(entregar.entidade)} /></section>;
   return <section aria-label="Novo CTG"><Voltar titulo="Novo CTG" texto="Voltar aos CTGs" aoVoltar={aoVoltar} />
-    <Formulario rotulo="Cadastro do CTG" estado={estado} botao="Cadastrar e gerar o convite" aoVoltar={aoVoltar} aoSalvar={() => salvar((dados) => ({ caminho: "/api/v1/plataforma/entidades", descricao: "criação do CTG", corpo: dados, resposta: entidadeCriadaSchema }), ({ entidade, link }) => {
+    {gestaoctg && <section className="bloco" aria-label="Trazer do GestãoCTG"><h3>O CTG já usa o GestãoCTG?</h3>
+      {origem ? <p role="status">Dados de <strong>{origem.nome}</strong> preenchidos abaixo. Confira antes de cadastrar: os dois sistemas ficam ligados. <button type="button" className="link" onClick={() => setOrigem(null)}>Não ligar</button></p>
+        : <><p>Procure pelo CNPJ ou pelo e-mail do patrão e o cadastro vem preenchido. Se não usa, siga direto para o formulário.</p><BuscaCtg botao="Usar este cadastro" aoEscolher={(ctg) => { setOrigem(ctg); mudar(preencherDoCtg(ctg)); }} /></>}</section>}
+    <Formulario rotulo="Cadastro do CTG" estado={estado} botao="Cadastrar e gerar o convite" aoVoltar={aoVoltar} aoSalvar={() => salvar((dados) => ({ caminho: "/api/v1/plataforma/entidades", descricao: "criação do CTG", corpo: { ...dados, ...(origem ? { gestaoctg_id: origem.id } : {}) }, resposta: entidadeCriadaSchema }), ({ entidade, link }) => {
       const nome = valores.patrao_nome.trim(); adotar(null); setEntregar({ link, nome, entidade });
     })}>
       <Campos valores={valores} mudar={mudar} caminho="entidade." />
       <Secao titulo="O patrão" texto="É quem cuida do CTG no sistema: monta os rodeios, cadastra a equipe e acompanha o dinheiro. Ele recebe um link e cria a própria senha.">
+        {origem && origem.patroes.length > 1 && <div className="campo-largo acoes-linha" role="group" aria-label="Patrões no GestãoCTG"><span>No GestãoCTG:</span>{origem.patroes.map((patrao) => <button key={`${patrao.nome} ${patrao.email ?? ""}`} type="button" onClick={() => mudar(preencherPatrao(patrao))}>{patrao.nome}</button>)}</div>}
         <Texto rotulo="Nome do patrão" caminho="patrao.nome" valor={valores.patrao_nome} maxLength={120} autoCapitalize="words" aoMudar={(patrao_nome) => mudar({ patrao_nome })} />
         <Texto rotulo="E-mail do patrão" caminho="patrao.email" tipo="email" valor={valores.patrao_email} maxLength={254} dica="É com ele que o patrão entra." aoMudar={(patrao_email) => mudar({ patrao_email })} />
       </Secao></Formulario></section>;

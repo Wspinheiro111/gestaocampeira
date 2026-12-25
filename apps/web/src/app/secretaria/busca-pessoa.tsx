@@ -42,8 +42,9 @@ export function BuscaPessoa({ rotulo, aoEscolher, aoCpfNovo, focar = false, dica
     let cancelado = false;
     const controle = new AbortController(), limite = setTimeout(() => controle.abort(), 5000);
     const espera = setTimeout(() => {
-      void consultar(`/api/v1/rodeios/${rodeio}/competidores/busca`, encontrados, controle.signal, { busca }).then(({ competidores }) => {
+      void consultar(`/api/v1/rodeios/${rodeio}/competidores/busca`, encontrados, controle.signal, { busca }).then((resposta) => {
         if (cancelado) return;
+        const competidores = responder.current.aoCpfNovo ? resposta.competidores : resposta.competidores.filter((pessoa) => !pessoa.do_quadro_social);
         const [primeiro] = competidores;
         if (porCpf && primeiro) { responder.current.aoEscolher(primeiro); return; }
         if (porCpf && responder.current.aoCpfNovo) { responder.current.aoCpfNovo(busca); return; }
@@ -68,6 +69,6 @@ export function BuscaPessoa({ rotulo, aoEscolher, aoCpfNovo, focar = false, dica
       aria-activedescendant={aberta ? `${id}-${ativo}` : undefined} onKeyDown={aoTeclar} onChange={(evento) => { const novo = evento.target.value; setTexto(ehCpf(novo) ? cpfFormatado(somenteDigitos(novo).slice(0, 11)) : novo); }} />
     <p id={`${id}-aviso`} className={aviso ? "busca-aviso" : "dica"} role="status">{aviso || (aberta ? `${lista.length} ${lista.length === 1 ? "pessoa encontrada" : "pessoas encontradas"}. Use as setas e o Enter.` : dica ?? "CPF ou três letras do nome.")}</p>
     {aberta && <ul id={`${id}-lista`} role="listbox" aria-label="Pessoas encontradas">{lista.map((pessoa, indice) => <li key={pessoa.cpf} id={`${id}-${indice}`} role="option" aria-selected={indice === ativo}
-      onMouseDown={(evento) => evento.preventDefault()} onClick={() => aoEscolher(pessoa)}><strong>{pessoa.nome}</strong><span>{cpfParcial(pessoa.cpf)}{pessoa.data_nascimento && ` · nasc. ${dataBrasileira(pessoa.data_nascimento)}`}</span></li>)}</ul>}
+      onMouseDown={(evento) => evento.preventDefault()} onClick={() => aoEscolher(pessoa)}><strong>{pessoa.nome}</strong><span>{cpfParcial(pessoa.cpf)}{pessoa.data_nascimento && ` · nasc. ${dataBrasileira(pessoa.data_nascimento)}`}{pessoa.do_quadro_social && " · quadro social do CTG"}</span></li>)}</ul>}
   </div>;
 }

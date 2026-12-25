@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { encerrarOperacaoSchema, motivoCadastroSchema, previaEncerramentoSchema, resultadoEncerramentoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { audit_logs, inscricoes, local_event_store, modalidades, mutation_receipts, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, inscricoes, lacadores_entidade, local_event_store, modalidades, mutation_receipts, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { liberarReservas, plural, temCampeao } from "../financeiro/creditos.js";
@@ -116,6 +116,9 @@ export function registrarEncerramento(api: FastifyInstance, banco: Banco): void 
         if (impedimentos.length) throw new ErroEncerramento(impedimentos.join(" "));
         const evento = encerramentoEventoSchema.parse({ audit_id: v7(), motivo, alertas, encerrado_em: new Date().toISOString() });
         const resultado = await aplicarEncerramento(tx, { ...escopo, actor_id: sessao.actorId, device_id }, evento);
+        // O balcão não inscreve mais ninguém: a cópia do quadro social não tem por que ficar no computador do parque.
+        const [outro] = await tx.select({ id: rodeios.id }).from(rodeios).where(and(eq(rodeios.tenant_id, escopo.tenant_id), eq(rodeios.status, "EM_ANDAMENTO"))).limit(1);
+        if (!outro) await tx.delete(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, escopo.tenant_id));
         await tx.insert(local_event_store).values({ ...escopo, cancha_id: null, actor_user_id: sessao.actorId, device_id, client_mutation_id, event_type: "OPERACAO_ENCERRADA", payload_json: JSON.stringify(evento), occurred_at: evento.encerrado_em });
         await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(resultado), created_at: evento.encerrado_em });
         return { dados: resultado, replay: false };

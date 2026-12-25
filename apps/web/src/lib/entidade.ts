@@ -1,8 +1,8 @@
-import { ACORDO_ENTIDADE, entidadeCadastroSchema, patraoCadastroSchema } from "@gestao-campeira/contracts";
-import type { EntidadeCadastro, EntidadeGravada, LinkAcesso, PessoaEntidade, RegistroEntidade } from "@gestao-campeira/contracts";
+import { ACORDO_ENTIDADE, buscarCtgSchema, entidadeCadastroSchema, patraoCadastroSchema } from "@gestao-campeira/contracts";
+import type { CtgEncontrado, EntidadeCadastro, EntidadeGravada, LinkAcesso, PessoaEntidade, RegistroEntidade } from "@gestao-campeira/contracts";
 import { z } from "zod";
 import { reais } from "./balcao-secretaria";
-import { conferir, decimal, dinheiro, flag, textoDecimal, textoDeCentavos } from "./cadastro";
+import { conferir, decimal, dinheiro, flag, slugDoNome, textoDecimal, textoDeCentavos } from "./cadastro";
 
 type Modelo = EntidadeCadastro["modelo_cobranca_padrao"];
 export const COBRANCAS: readonly { valor: Modelo; nome: string; texto: string }[] = [
@@ -51,3 +51,12 @@ export function convite({ tipo }: Pick<LinkAcesso, "tipo">, nome: string, url: s
 }
 const ORIGENS: Record<RegistroEntidade["origem"], string> = { ADMINISTRACAO: "administração do sistema", ENTIDADE: "patronagem", PROPRIA_PESSOA: "a própria pessoa", COMANDO: "comando no servidor", PROVEDOR: "aviso do provedor de pagamento" };
 export const quemRegistrou = ({ por, origem }: Pick<RegistroEntidade, "por" | "origem">) => por ? `${por} (${ORIGENS[origem]})` : ORIGENS[origem].replace(/^./, (letra) => letra.toUpperCase());
+
+/** Um campo só para achar o CTG no GestãoCTG: o que tem arroba é e-mail, o resto é CNPJ. */
+export const lerBuscaCtg = (texto: string) => buscarCtgSchema.safeParse(texto.includes("@") ? { email: texto } : { cnpj: texto }).data ?? null;
+/** O que veio do GestãoCTG entra no formulário para ser conferido. O que falta lá fica como estava; com mais de um patrão, quem cadastra escolhe. */
+export function preencherDoCtg({ nome, cnpj, cidade, uf, patroes }: CtgEncontrado): Partial<FormularioNovaEntidade> {
+  const [patrao, ...outros] = patroes;
+  return { nome, slug: slugDoNome(nome), ...(cnpj ? { cnpj: mostrarCnpj(cnpj) } : {}), ...(cidade ? { cidade } : {}), ...(uf ? { uf } : {}), ...(patrao && outros.length === 0 ? preencherPatrao(patrao) : {}) };
+}
+export const preencherPatrao = ({ nome, email }: CtgEncontrado["patroes"][number]) => ({ patrao_nome: nome, patrao_email: email ?? "" });

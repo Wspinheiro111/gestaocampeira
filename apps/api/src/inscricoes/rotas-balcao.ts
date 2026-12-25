@@ -5,7 +5,7 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, inscricaoRecebidaSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { CampoCadastro, DecisaoCadastro, PreviaBalcao } from "@gestao-campeira/contracts";
-import { competidores, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
+import { competidores, inscricoes, lacadores_entidade, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
 import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { exigirSessao } from "../auth/sessao.js";
@@ -180,12 +180,16 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     const cpf = digitado.replace(/[.\-\s]/g, "");
     const porCpf = /^\d{11}$/.test(cpf);
     if (!params.success || !corpo.success || (!porCpf && !/\p{L}.*\p{L}.*\p{L}/u.test(digitado))) return reply.code(422).send({ erro: "Digite o CPF ou pelo menos três letras do nome." });
-    await exigirSessao(banco, request, ["SECRETARIA"], params.data.id);
-    const pessoas = await banco.select().from(competidores).where(porCpf ? eq(competidores.cpf, cpf) : undefined).orderBy(competidores.nome);
-    const termo = simplificarTexto(digitado);
-    const encontradas = (porCpf ? pessoas : pessoas.filter(({ nome }) => simplificarTexto(nome).includes(termo))).slice(0, 10);
-    return reply.header("cache-control", "no-store").send({ competidores: encontradas.map((pessoa) => ({
-      cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: pessoa.entidade_padrao_id,
-      responsavel_registrado: consentimentoDe(pessoa) !== undefined })) });
+    const { tenantId } = await exigirSessao(banco, request, ["SECRETARIA"], params.data.id);
+    const termo = simplificarTexto(digitado), procurar = <T extends { nome: string }>(pessoas: T[]) => porCpf ? pessoas : pessoas.filter(({ nome }) => simplificarTexto(nome).includes(termo));
+    const cadastrados = await banco.select().from(competidores).where(porCpf ? eq(competidores.cpf, cpf) : undefined).orderBy(competidores.nome);
+    const doQuadro = await banco.select().from(lacadores_entidade).where(and(eq(lacadores_entidade.tenant_id, tenantId), porCpf ? eq(lacadores_entidade.cpf, cpf) : undefined)).orderBy(lacadores_entidade.nome);
+    // Quem já laçou aqui tem cadastro próprio, conferido no balcão: ele vale mais que o do quadro social.
+    const conhecidos = new Set(cadastrados.map((pessoa) => pessoa.cpf));
+    const encontradas = [
+      ...procurar(cadastrados).map((pessoa) => ({ cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: pessoa.entidade_padrao_id, responsavel_registrado: consentimentoDe(pessoa) !== undefined, do_quadro_social: false })),
+      ...procurar(doQuadro).filter((pessoa) => !conhecidos.has(pessoa.cpf)).map((pessoa) => ({ cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true })),
+    ];
+    return reply.header("cache-control", "no-store").send({ competidores: encontradas.slice(0, 10) });
   });
 }

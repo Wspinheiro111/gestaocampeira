@@ -6,6 +6,7 @@
 /* Ficha de um CTG: várias partes na mesma página, cada uma com o seu título. */
 .ficha-ctg > * + :is(h3, section) { margin-top:28px; }.ficha-ctg > h3, .ficha-ctg > section:not(.bloco) > h3 { margin-bottom:8px; }
 .acoes-linha { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-top:12px; }
+.busca-ctg { margin:10px 0 4px; }.busca-ctg label { display:block; font-weight:700; margin-bottom:4px; }.busca-ctg-campo { display:flex; flex-wrap:wrap; gap:10px; }.busca-ctg-campo input { flex:1 1 260px; min-width:0; max-width:460px; }
 
 .formulario { flex:1 1 100%; min-width:0; }.painel .conjunto { display:block; border:0; padding:0; margin:0; }.terminal .conjunto:disabled { opacity:1; }
 .cadastro .secao { margin-bottom:14px; }.secao > h3 { color:var(--verde); font-size:18px; }.cadastro .secao > .dica { margin-top:2px; }

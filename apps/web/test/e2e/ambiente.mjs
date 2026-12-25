@@ -17,8 +17,8 @@ export const PINS = { PATRAO: "111111", DIRETOR: "222222", JUIZ_CHEFE: "333333",
 const segredo = "chave-exclusiva-do-teste-e2e-sem-dados-reais", credencial = "credencial-exclusiva-do-teste-e2e-sem-dados-reais", segredoPagamento = "segredo-do-sandbox-exclusivo-do-teste-e2e";
 export const PRIVADOS = ["cpf", "telefone_whatsapp", "data_nascimento", "email", "responsavel_legal_cpf"];
 
-/** `preparar` recebe o banco da nuvem antes de qualquer serviço subir. O Hub só liga quando o teste pede. */
-export async function montarAmbiente(nome, { preparar } = {}) {
+/** `preparar` recebe o banco da nuvem antes de qualquer serviço subir, e `nuvem` são variáveis a mais para ela. O Hub só liga quando o teste pede. */
+export async function montarAmbiente(nome, { preparar, nuvem = {} } = {}) {
   const pasta = await mkdtemp(join(tmpdir(), `gestaocampeira-${nome}-e2e-`)), servicos = {}, errosPagina = [];
   const capturas = process.env.CAPTURAS;
   let browser;
@@ -37,7 +37,7 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     const comum = { WEB_ORIGIN: origemWeb, JWT_SECRET: segredo };
     const subirNuvem = async () => {
       servicos.nuvem = iniciar(["--filter", "@gestao-campeira/api", "start"], { ...comum, NODE_ENV: "test", DATABASE_URL: url("nuvem"), PORT: String(portaNuvem), HUB_SYNC_CREDENTIALS: JSON.stringify([{ tenantId: TENANT, token: credencial }]),
-        PAYMENT_PROVIDER: "SANDBOX", SANDBOX_WEBHOOK_SECRET: segredoPagamento, GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299" });
+        PAYMENT_PROVIDER: "SANDBOX", SANDBOX_WEBHOOK_SECRET: segredoPagamento, GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299", ...nuvem });
       await aguardar(`${origemNuvem}/`, servicos.nuvem.processo);
     };
     let device = v7();

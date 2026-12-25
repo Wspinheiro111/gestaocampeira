@@ -114,7 +114,14 @@ subir() { compor "$1" --progress quiet up -d --no-build --wait --wait-timeout 18
 # Com o Traefik na frente, os pedidos passam pela espera, que responde no lugar da entrada fechada. Precisa estar de pé antes de fechar.
 ligar_espera() { ! com_traefik "$1" || subir "$1" espera; }
 # A porta só abre depois que tudo atrás dela responde.
-abrir() { ligar_espera "$1" && subir "$1" "${SERVICOS[@]}" && subir "$1" --remove-orphans entrada; }
+abrir() { ligar_espera "$1" && subir "$1" "${SERVICOS[@]}" && { subir "$1" --remove-orphans entrada || { quem_ocupa "$1"; return 1; }; }; }
+# A entrada que não liga quase sempre é porta tomada, e quem a tomou pode sair antes de alguém olhar. Fica escrito na hora.
+quem_ocupa() {
+  local ocupantes
+  if com_traefik "$1" || [ -n "$(compor "$1" ps -q --status running entrada)" ]; then return; fi
+  ocupantes=$(ss -Htanp '( sport = :80 or sport = :443 )' 2> /dev/null | head -n 10) || true
+  dizer "Quem está nas portas 80 e 443 deste servidor agora: ${ocupantes:-ninguém}"
+}
 
 # --- Uma coisa de cada vez --------------------------------------------------------------------------------------------------------------------------
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { v7 } from "uuid";
 import { COPIAS, CORREIO, docker, DOMINIO, montarServidor, ORIGEM } from "./servidor-nuvem.mjs";
@@ -82,6 +83,8 @@ try {
   const programa = await servico("api"), partida = await docker("inspect", "-f", "{{.State.StartedAt}}", programa); await docker("exec", programa, "node", "-e", "process.kill(1, 'SIGKILL'); const [filho] = require('fs').readFileSync('/proc/1/task/1/children', 'utf8').split(' '); process.kill(Number(filho), 'SIGKILL')").catch(() => undefined);
   await esperar(async () => await docker("inspect", "-f", "{{.State.StartedAt}}", programa) !== partida, "a API que morreu ligar de novo sozinha"); await noAr();
   const antigas = cartas.length; await docker("stop", await servico("telas")); recusado(await nuvem(["situacao"]), "PROBLEMA  Telas na internet"); await esperar(() => cartas.length > antigas, "o aviso chegar por e-mail", 240_000); const aviso = cartas.at(-1); assert.deepEqual(aviso.para, [DONA]); assert.match(aviso.texto.replaceAll("=\r\n", ""), /sudo nuvem registros telas/); certo(await nuvem(["ligar"]), "Tudo ligado."); certo(await nuvem(["situacao"]), "Certo     Telas na internet");
+  // Outro programa tomou a porta enquanto a entrada estava parada: o comando diz quem é, e basta repetir quando ele sair.
+  await docker("stop", await servico("entrada")); const intruso = createServer(); await new Promise((pronto, falhou) => { intruso.once("error", falhou).listen(443, "0.0.0.0", pronto); }); recusado(await nuvem(["ligar"]), "Quem está nas portas 80 e 443 deste servidor agora: ", "LISTEN", `pid=${process.pid}`); await new Promise(pronto => intruso.close(pronto)); certo(await nuvem(["ligar"]), "Tudo ligado."); await noAr();
 
   etapa("Voltando uma cópia.");
   certo(await nuvem(["copiar"]), "Cópia guardada fora do servidor."); await criarCtg("CTG Depois da Cópia"); recusado(await nuvem(["restaurar", "ultima"], { respostas: ["sim"] }), "Nada mudou."); assert.equal((await ctgs()).length, 3);

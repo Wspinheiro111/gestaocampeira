@@ -1,0 +1,78 @@
+# Somado à receita da nuvem quando as portas 80 e 443 do servidor são de um Traefik que já atende outros sistemas. O certificado passa a ser dele, e ninguém
+# daqui abre porta. Quem usa este arquivo é o comando `nuvem`, com `instalar --entrada traefik`.
+#
+# visitante > Traefik (rede do servidor, endereço 1) > espera (4) > entrada (2) > telas (3) e API
+services:
+  # É a única que o Traefik conhece, e nunca para. Sem ela, fechar a entrada numa troca de versão faria o Traefik responder 404, e as telas leem 404 como recusa:
+  # quem estivesse se inscrevendo veria o pedido negado e faria outro. Com a entrada fechada ela responde 503, que diz para insistir no mesmo pedido.
+  espera:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+    tmpfs: ["/tmp", "/config", "/data"]
+    networks: { default: { ipv4_address: "${CAMPEIRA_REDE:-172.30.77}.4" } }
+    # A receita vai no ambiente, e não num arquivo da pasta da versão, para este serviço atravessar as publicações. Mudar algo aqui recria ele, e o endereço some por segundos.
+    entrypoint: ["sh", "-c", 'printf "%s" "$$RECEITA" > /tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile']
+    environment:
+      RECEITA: |
+        {
+          admin off
+          servers {
+            trusted_proxies static ${CAMPEIRA_REDE:-172.30.77}.1/32
+          }
+        }
+        http:// {
+          reverse_proxy ${CAMPEIRA_REDE:-172.30.77}.2:80 {
+            transport http {
+              dial_timeout 2s
+            }
+          }
+          handle_errors {
+            header {
+              Cache-Control no-store
+              Retry-After 30
+              -Server
+            }
+            @api path /api/* /socket.io/* /instalar
+            handle @api {
+              header Content-Type "application/json; charset=utf-8"
+              respond `{"erro":"O sistema parou por um instante. Espere um minuto e tente de novo."}` 503
+            }
+            handle {
+              header Content-Type "text/html; charset=utf-8"
+              respond `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="15"><title>Gestão Campeira</title><body style="font:1.125rem/1.5 system-ui;margin:3rem auto;max-width:30rem;padding:0 1rem"><h1>Já voltamos</h1><p>O sistema parou por um instante. Esta página tenta de novo sozinha.</p>` 503
+            }
+          }
+        }
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "80"], interval: 15s, timeout: 5s, retries: 4, start_period: 15s, start_interval: 1s }
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: campeira-nuvem_default
+      traefik.http.routers.campeira-nuvem.rule: "Host(`${DOMINIO:?}`)"
+      traefik.http.routers.campeira-nuvem.entrypoints: ${CAMPEIRA_TRAEFIK_PORTA:?}
+      traefik.http.routers.campeira-nuvem.tls.certresolver: ${CAMPEIRA_TRAEFIK_CERTIFICADO:?}
+      # Alta para um vizinho que atenda qualquer nome não ficar com este. A regra só vale para o nosso, então não tira nada de ninguém.
+      traefik.http.routers.campeira-nuvem.priority: "10000"
+      traefik.http.routers.campeira-nuvem.service: campeira-nuvem
+      traefik.http.services.campeira-nuvem.loadbalancer.server.port: "80"
+
+  # Há Traefik que publica todo contêiner que encontra. Os de dentro só se alcançam pela espera.
+  entrada:
+    environment: { ENDERECO: "http://${DOMINIO:?}", QUEM_ENTREGA: "${CAMPEIRA_REDE:-172.30.77}.4/32" }
+    ports: !reset []
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "80"] }
+    labels: { traefik.enable: "false" }
+  api:
+    environment: { TRUSTED_PROXIES: "${CAMPEIRA_REDE:-172.30.77}.1,${CAMPEIRA_REDE:-172.30.77}.2,${CAMPEIRA_REDE:-172.30.77}.3,${CAMPEIRA_REDE:-172.30.77}.4" }
+    labels: { traefik.enable: "false" }
+  telas:
+    labels: { traefik.enable: "false" }
+  vigia:
+    labels: { traefik.enable: "false" }
+  tarefa:
+    labels: { traefik.enable: "false" }

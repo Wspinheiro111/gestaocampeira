@@ -15,7 +15,7 @@ ABERTA=$DADOS/publicacao-aberta
 DONO=10001:10001
 SERVICOS=(api telas vigia)
 # Trocar estes por engano perde os computadores do parque ou as cópias. O domínio também está escrito dentro das telas.
-FIXOS=" DOMINIO EMAIL HUB_INSTALL_SECRET COPIA_SENHA "
+FIXOS=" DOMINIO EMAIL ENTRADA HUB_INSTALL_SECRET COPIA_SENHA "
 
 dizer() { printf '%s\n' "$*"; }
 passo() { printf '\n> %s\n' "$*"; }
@@ -64,27 +64,57 @@ codificar() {
 # --- Versões ----------------------------------------------------------------------------------------------------------------------------------------
 
 atual() { cat "$DADOS/atual" 2>/dev/null || true; }
-# A versão é a data e o ponto exato do código. O final muda com o domínio, que está escrito nas telas, e com qualquer arquivo mexido à mão neste servidor.
+# A versão é a data e o ponto exato do código. O final muda com o domínio, que está escrito nas telas, com o Traefik da frente e com qualquer arquivo mexido à mão neste servidor.
 versao_do_codigo() {
   local marca
-  marca=$({ ler DOMINIO; git -C "$REPO" status --porcelain; git -C "$REPO" diff HEAD; } | sha256sum)
+  marca=$({ ler DOMINIO; printf '%s\n' "$TRAEFIK_PORTA" "$TRAEFIK_CERTIFICADO"; git -C "$REPO" status --porcelain; git -C "$REPO" diff HEAD; } | sha256sum)
   printf '%s-%s\n' "$(git -C "$REPO" show -s --format=%cd-%h --date=format:%Y.%m.%d --abbrev=10 HEAD)" "${marca:0:6}"
 }
+# Num servidor que já tem outros sistemas, as portas 80 e 443 costumam ser de um Traefik, e o endereço da nuvem é entregue por ele. Aqui se descobre como ele
+# chama a porta segura e quem lhe dá certificado, lendo com o que ele foi ligado. Nada dele é mudado.
+TRAEFIK='' TRAEFIK_PORTA='' TRAEFIK_CERTIFICADO=''
+achar_traefik() {
+  local id ligado
+  for id in $(docker ps --format '{{.ID}} {{.Image}}' | awk '$2 ~ /(^|\/)traefik(:|@|$)/ { print $1 }'); do
+    ligado=$(docker inspect -f '{{.HostConfig.NetworkMode}}{{println}}{{range .Args}}{{println .}}{{end}}' "$id")
+    [ "$(head -n 1 <<< "$ligado")" = host ] && grep -qiE '^--providers\.docker(=true|\.|$)' <<< "$ligado" || continue
+    TRAEFIK_PORTA=$(sed -nE 's/^--entrypoints\.([A-Za-z0-9_-]+)\.address=[^ ]*:443(\/tcp)?$/\1/Ip' <<< "$ligado" | head -n 1)
+    TRAEFIK_CERTIFICADO=$(sed -nE 's/^--certificatesresolvers\.([A-Za-z0-9_-]+)\.acme.*/\1/Ip' <<< "$ligado" | head -n 1)
+    [ -n "$TRAEFIK_PORTA" ] && [ -n "$TRAEFIK_CERTIFICADO" ] || continue
+    TRAEFIK=$(docker inspect -f '{{.Name}}' "$id"); TRAEFIK=${TRAEFIK#/}; return 0
+  done
+  return 1
+}
+# Antes de dar nome à versão e de montar a receita dela.
+conhecer_entrada() { TRAEFIK='' TRAEFIK_PORTA='' TRAEFIK_CERTIFICADO=''; [ "$(ler ENTRADA)" != traefik ] || exigir_traefik; }
+exigir_traefik() { achar_traefik || parar "Não achei neste servidor um Traefik ligado que sirva. Ele precisa estar em um contêiner na rede do servidor (network_mode: host), procurar os sistemas pelo Docker, atender a porta 443 e ter certificado automático, tudo escrito no comando dele. É assim no modelo com Traefik da Hostinger."; }
+com_traefik() { [ -f "$VERSOES/$1/docker-compose.traefik.yml" ]; }
 # Cada versão guarda a própria receita, para a volta usar a de antes e não a que falhou.
 preparar_versao() {
   local pasta=$VERSOES/$1
   mkdir -p "$pasta"
   cp "$REPO/infra/docker-compose.cloud.yml" "$REPO/infra/nuvem/Caddyfile" "$pasta/"
   printf '%s\n' "VERSAO=$1" "DOMINIO=$(ler DOMINIO)" "EMAIL=$(ler EMAIL)" "CAMPEIRA_CONFIG=$CONFIG" "CAMPEIRA_DADOS=$DADOS" "CAMPEIRA_REPO=$REPO" "CAMPEIRA_REDE=$REDE" > "$pasta/valores.env"
+  rm -f "$pasta/docker-compose.traefik.yml"
+  if [ "$(ler ENTRADA)" = traefik ]; then
+    printf '%s\n' "CAMPEIRA_TRAEFIK_PORTA=$TRAEFIK_PORTA" "CAMPEIRA_TRAEFIK_CERTIFICADO=$TRAEFIK_CERTIFICADO" >> "$pasta/valores.env"
+    cp "$REPO/infra/docker-compose.traefik.yml" "$pasta/"
+  fi
 }
 compor() {
-  local pasta=$VERSOES/$1; shift
-  env -u VERSAO -u DOMINIO -u EMAIL -u CAMPEIRA_CONFIG -u CAMPEIRA_DADOS -u CAMPEIRA_REPO -u CAMPEIRA_REDE -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES \
-    docker compose --ansi never --project-directory "$pasta" --env-file "$pasta/valores.env" -f "$pasta/docker-compose.cloud.yml" "$@"
+  local pasta=$VERSOES/$1 receitas=(-f "$VERSOES/$1/docker-compose.cloud.yml")
+  ! com_traefik "$1" || receitas+=(-f "$pasta/docker-compose.traefik.yml")
+  shift
+  env -u VERSAO -u DOMINIO -u EMAIL -u CAMPEIRA_CONFIG -u CAMPEIRA_DADOS -u CAMPEIRA_REPO -u CAMPEIRA_REDE -u CAMPEIRA_TRAEFIK_PORTA -u CAMPEIRA_TRAEFIK_CERTIFICADO -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u COMPOSE_PROFILES \
+    docker compose --ansi never --project-directory "$pasta" --env-file "$pasta/valores.env" "${receitas[@]}" "$@"
 }
 tarefa() { local versao=$1; shift; compor "$versao" --progress quiet run --rm -T tarefa "$@" < /dev/null; }
 instalada() { [ -f "$ENV" ] && [ -n "$(atual)" ] || parar "A nuvem ainda não está instalada neste servidor. Comece com: sudo $REPO/infra/nuvem/nuvem instalar --dominio seu.dominio --email seu@email"; }
 subir() { compor "$1" --progress quiet up -d --no-build --wait --wait-timeout 180 "${@:2}"; }
+# Com o Traefik na frente, os pedidos passam pela espera, que responde no lugar da entrada fechada. Precisa estar de pé antes de fechar.
+ligar_espera() { ! com_traefik "$1" || subir "$1" espera; }
+# A porta só abre depois que tudo atrás dela responde.
+abrir() { ligar_espera "$1" && subir "$1" "${SERVICOS[@]}" && subir "$1" --remove-orphans entrada; }
 
 # --- Uma coisa de cada vez --------------------------------------------------------------------------------------------------------------------------
 
@@ -106,8 +136,7 @@ desfazer() {
   compor "$nova" --progress quiet stop entrada "${SERVICOS[@]}" || true
   if [ -z "$anterior" ]; then rm -f "$ABERTA"; dizer "Era a primeira versão, então não há para onde voltar. Corrija o que os registros acima mostram e repita o comando."; return; fi
   if [ -n "$foto" ]; then tarefa "$anterior" voltar-banco "$foto"; fi
-  subir "$anterior" "${SERVICOS[@]}"
-  subir "$anterior" entrada
+  abrir "$anterior"
   printf '%s\n' "$anterior" > "$DADOS/atual"
   rm -f "$ABERTA"
   dizer "A versão $anterior voltou ao ar, com o banco de antes."
@@ -141,9 +170,10 @@ esperar_endereco() {
   done
   dizer "O sistema está ligado, mas https://$dominio ainda não responde. Confira:"
   dizer "  1. O registro A do domínio aponta para o número deste servidor. Hoje ele aponta para: $(getent ahostsv4 "$dominio" | awk '{print $1}' | sort -u | paste -sd ' ' || true)"
-  dizer "  2. Não há registro AAAA para o domínio."
+  if com_traefik "$versao"; then dizer "  2. Se houver registro AAAA, ele também aponta para este servidor."; else dizer "  2. Não há registro AAAA para o domínio."; fi
   dizer "  3. As portas 80 e 443 estão abertas no painel da hospedagem."
-  dizer "Depois de corrigir ele liga sozinho. O que a entrada está dizendo: sudo nuvem registros entrada"
+  if com_traefik "$versao" && achar_traefik; then dizer "Depois de corrigir ele liga sozinho. Quem cuida do certificado é o Traefik, e o que ele está dizendo sai com: sudo docker logs --tail 50 $TRAEFIK"
+  else dizer "Depois de corrigir ele liga sozinho. O que a entrada está dizendo: sudo nuvem registros entrada"; fi
   return 1
 }
 # Ficam a versão no ar e a de antes dela.
@@ -159,13 +189,14 @@ limpar_versoes() {
 
 publicar_codigo() {
   local nova anterior foto
-  completar_configuracao
+  completar_configuracao; conhecer_entrada
   nova=$(versao_do_codigo) anterior=$(atual)
-  if [ "$nova" = "$anterior" ]; then passo "A versão $nova já é a que está no ar."; subir "$nova" "${SERVICOS[@]}" entrada; return; fi
+  if [ "$nova" = "$anterior" ]; then passo "A versão $nova já é a que está no ar."; abrir "$nova"; return; fi
   preparar_versao "$nova"
   compilar "$nova"
   passo "Conferindo a configuração com a versão nova"
   tarefa "$nova" conferir-configuracao
+  ligar_espera "$nova"
 
   if [ -n "$anterior" ]; then passo "Trocando a versão. O sistema fica fora do ar por menos de um minuto."; else passo "Ligando pela primeira vez"; fi
   trap encerrar EXIT; trap 'exit 130' INT TERM
@@ -173,9 +204,8 @@ publicar_codigo() {
   if [ -n "$anterior" ]; then compor "$anterior" --progress quiet stop entrada; compor "$anterior" --progress quiet stop "${SERVICOS[@]}"; fi
   foto=$(tarefa "$nova" migrar | sed -n 's/^antes=//p')
   printf 'nova=%s\nanterior=%s\nfoto=%s\n' "$nova" "$anterior" "$foto" > "$ABERTA"
-  subir "$nova" "${SERVICOS[@]}"
-  # Só agora a porta abre. Antes dela, voltar atrás não perde nada de ninguém.
-  subir "$nova" entrada
+  # Até a porta abrir, voltar atrás não perde nada de ninguém.
+  abrir "$nova"
   printf '%s\n' "$nova" > "$DADOS/atual"
   rm -f "$ABERTA"
   trap - EXIT INT TERM
@@ -190,9 +220,9 @@ conferir_servidor() {
   command -v git > /dev/null || parar "Falta o git. Instale com: apt-get install -y git"
   command -v docker > /dev/null || parar "Falta o Docker. Instale com: curl -fsSL https://get.docker.com | sh"
   docker=$(docker version --format '{{.Server.Version}}' 2> /dev/null) || parar "O Docker está instalado, mas não responde. Ligue com: systemctl enable --now docker"
-  [ "${docker%%.*}" -ge 25 ] || parar "O Docker é da versão $docker e precisa ser 25 ou mais novo. Atualize com: curl -fsSL https://get.docker.com | sh"
+  [ "${docker%%.*}" -ge 25 ] || parar "O Docker é da versão $docker e precisa ser 25 ou mais novo. Atualize com: curl -fsSL https://get.docker.com | sh    Se houver outros sistemas em contêiner neste servidor, eles param por alguns instantes."
   compose=$(docker compose version --short 2> /dev/null) || parar "Falta o Docker Compose. Instale com: apt-get install -y docker-compose-plugin"
-  [ "$(printf '%s\n' 2.30.0 "${compose#v}" | sort -V | head -n 1)" = 2.30.0 ] || parar "O Docker Compose é da versão $compose e precisa ser 2.30 ou mais novo. Atualize com: curl -fsSL https://get.docker.com | sh"
+  [ "$(printf '%s\n' 2.30.0 "${compose#v}" | sort -V | head -n 1)" = 2.30.0 ] || parar "O Docker Compose é da versão $compose e precisa ser 2.30 ou mais novo. Atualize com: curl -fsSL https://get.docker.com | sh    Se houver outros sistemas em contêiner neste servidor, eles param por alguns instantes."
   [ "$(uname -m)" = x86_64 ] || parar "O servidor precisa ser de 64 bits comum (x86_64). Este é $(uname -m)."
   memoria=$(awk '/^(MemTotal|SwapTotal):/ { soma += $2 } END { print int(soma / 1024) }' /proc/meminfo)
   [ "$memoria" -ge 3500 ] || parar "O servidor tem $memoria MB de memória e compilar precisa de 4 GB. Aumente o plano ou crie memória de troca."
@@ -200,15 +230,24 @@ conferir_servidor() {
   [ "$livre" -ge 12000 ] || parar "Restam $livre MB no disco e a instalação precisa de 12 GB livres."
 }
 
+# Só na primeira vez. Depois, quem está nas portas é a própria entrada.
+exigir_portas() {
+  local porta dica="Confira com: ss -ltnp"
+  ! achar_traefik || dica="Elas são do Traefik ($TRAEFIK), que atende outros sistemas daqui. Para entrar ao lado deles, repita o comando com: --entrada traefik"
+  for porta in 80 443; do ! (exec 3<> "/dev/tcp/127.0.0.1/$porta") 2> /dev/null || parar "A porta $porta deste servidor já está em uso, e o sistema precisa da 80 e da 443. $dica"; done
+}
+
 instalar() {
-  local dominio='' email='' recuperar='' antes codigo
+  local dominio='' email='' entrada='' recuperar='' antes codigo
   while [ $# -gt 0 ]; do case $1 in
     --dominio) dominio=${2:-}; shift 2 || parar "Faltou o domínio." ;;
     --email) email=${2:-}; shift 2 || parar "Faltou o e-mail." ;;
+    --entrada) entrada=${2:-}; shift 2 || parar "Faltou dizer de quem são as portas."; case $entrada in traefik|propria) ;; *) parar "Responda --entrada traefik ou --entrada propria." ;; esac ;;
     --recuperar) recuperar=1; shift ;;
-    *) parar "Não conheço $1. Use: nuvem instalar --dominio seu.dominio --email seu@email [--recuperar]" ;;
+    *) parar "Não conheço $1. Use: nuvem instalar --dominio seu.dominio --email seu@email [--entrada traefik] [--recuperar]" ;;
   esac; done
-  if [ -f "$ENV" ]; then dominio=${dominio:-$(ler DOMINIO)} email=${email:-$(ler EMAIL)}; fi
+  if [ -f "$ENV" ]; then dominio=${dominio:-$(ler DOMINIO)} email=${email:-$(ler EMAIL)} entrada=${entrada:-$(ler ENTRADA)}; fi
+  [ "$entrada" != propria ] || entrada=''
   [[ $dominio =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] || parar "Informe o domínio em letras minúsculas, sem https:// e sem barra: --dominio sistema.exemplo.com.br"
   [[ $email =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || parar "Informe o e-mail de quem cuida do sistema: --email pessoa@exemplo.com.br"
 
@@ -218,15 +257,16 @@ instalar() {
   conferir_servidor
   [ -z "$recuperar" ] || [ -z "$(atual)" ] || parar "Este servidor já tem uma nuvem no ar. Para voltar uma cópia aqui: sudo nuvem restaurar ultima"
   [ ! -f "$ABERTA" ] || parar "Uma publicação ficou no meio do caminho. Termine com: sudo nuvem ligar"
+  if [ "$entrada" = traefik ]; then exigir_traefik; elif [ -z "$(atual)" ]; then exigir_portas; fi
   if [ ! -f "$ENV" ]; then
     cp "$REPO/infra/nuvem/nuvem.env.modelo" "$ENV.novo"; gravar_env "$ENV.novo"
     trocar_valores JWT_SECRET "$(segredo)" HUB_INSTALL_SECRET "$(segredo)" COPIA_SENHA "$(segredo)" VIGIA_EMAIL "$email"
   fi
   ln -sfn "$REPO/infra/nuvem/nuvem" /usr/local/bin/nuvem
   registrar
-  if [ -n "$recuperar" ]; then recuperar "$dominio" "$email"; fi
+  if [ -n "$recuperar" ]; then recuperar "$dominio" "$email" "$entrada"; fi
   antes=$(mktemp "$CONFIG/.antes.XXXXXX"); cp -p "$ENV" "$antes"
-  trocar_valores DOMINIO "$dominio" EMAIL "$email"
+  trocar_valores DOMINIO "$dominio" EMAIL "$email" ENTRADA "$entrada"
   set +e; ( set -e; publicar_codigo ); codigo=$?; set -e
   if [ "$codigo" -ne 0 ]; then
     # Primeira instalação que falhou guarda o que foi digitado, para repetir o comando continuar de onde parou.
@@ -251,8 +291,8 @@ recuperar() {
   dizer "Tenha em mãos a folha de recuperação, aquela que o comando folha mostrou no servidor antigo."
   perguntar externa "Endereço da cópia externa (COPIA_EXTERNA)"; perguntar chave "Chave (COPIA_CHAVE)"
   esconder segredo_externo "Segredo (COPIA_SEGREDO)"; esconder senha "Senha das cópias (COPIA_SENHA)"
-  trocar_valores DOMINIO "$1" EMAIL "$2" COPIA_EXTERNA "$externa" COPIA_CHAVE "$chave" COPIA_SEGREDO "$segredo_externo" COPIA_SENHA "$senha"
-  versao=$(versao_do_codigo); preparar_versao "$versao"; compilar "$versao"
+  trocar_valores DOMINIO "$1" EMAIL "$2" ENTRADA "$3" COPIA_EXTERNA "$externa" COPIA_CHAVE "$chave" COPIA_SEGREDO "$segredo_externo" COPIA_SENHA "$senha"
+  conhecer_entrada; versao=$(versao_do_codigo); preparar_versao "$versao"; compilar "$versao"
   passo "Trazendo a cópia mais nova"
   tarefa "$versao" restaurar ultima --de EXTERNO --configuracao-em /copias/configuracao-que-voltou
   volta=$ENV.volta; mv -f "$DADOS/copias/configuracao-que-voltou" "$volta"; gravar_env "$volta"
@@ -276,7 +316,7 @@ publicar() {
 ligar() {
   travar
   if [ -f "$ABERTA" ]; then registrar; desfazer; return; fi
-  instalada; subir "$(atual)" "${SERVICOS[@]}" entrada; dizer "Tudo ligado."
+  instalada; abrir "$(atual)"; dizer "Tudo ligado."
 }
 
 # Troca valores com a nuvem no ar. Se a versão não ligar com eles, volta o que estava antes.
@@ -358,7 +398,7 @@ restaurar() {
   perguntar resposta "Para continuar, escreva RESTAURAR"
   [ "$resposta" = RESTAURAR ] || parar "Nada mudou."
   registrar
-  trap 'subir "$(atual)" "${SERVICOS[@]}" entrada || dizer "O sistema não ligou. Veja: sudo nuvem registros api"' EXIT
+  trap 'abrir "$(atual)" || dizer "O sistema não ligou. Veja: sudo nuvem registros api"' EXIT
   trap 'exit 130' INT TERM
   compor "$versao" --progress quiet stop entrada; compor "$versao" --progress quiet stop "${SERVICOS[@]}"
   tarefa "$versao" restaurar "$@" || codigo=$?
@@ -393,6 +433,7 @@ Uso: sudo nuvem COMANDO
   ajustar NOME                  troca um valor da configuração
 
   instalar --dominio D --email E [--recuperar]        primeira vez, servidor novo ou troca de domínio
+           [--entrada traefik]                        ao lado de outros sistemas, atrás do Traefik que já atende este servidor
 FIM
 }
 
@@ -405,7 +446,7 @@ principal() {
     instalar|publicar|ligar|ajustar|email|pagamento|gestaoctg|folha|restaurar|acesso) "$comando" "$@" ;;
     copia-externa) copia_externa ;;
     situacao|copiar|copias|ensaiar|testar-aviso) instalada; tarefa "$(atual)" "$comando" ;;
-    registros) instalada; compor "$(atual)" logs --tail 200 --follow "$@" ;;
+    registros) instalada; if com_traefik "$(atual)" && achar_traefik; then dizer "O endereço e o certificado são do Traefik. O que ele diz sai com: sudo docker logs --tail 200 $TRAEFIK"; fi; compor "$(atual)" logs --tail 200 --follow "$@" ;;
     *) ajuda >&2; exit 2 ;;
   esac
 }

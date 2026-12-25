@@ -8,7 +8,7 @@ A nuvem inteira roda em um servidor só: painel, portal, inscrição online, có
 | :--- | :--- |
 | Servidor com **Ubuntu 24.04 de 64 bits (x86_64)**, 4 GB de memória e 12 GB livres no disco | Ligado, o sistema usa menos de 500 MB. A memória maior é para compilar cada versão, que passa de 1,5 GB. |
 | Domínio com registro **A** apontando para o número do servidor, **sem registro AAAA** | O certificado do endereço seguro sai por ele. O sistema só atende em IPv4. |
-| Portas 80 e 443 abertas no painel da hospedagem | São as únicas usadas. O firewall `ufw` não vale para elas, porque o Docker passa por fora dele. |
+| Portas 80 e 443 livres no servidor e abertas no painel da hospedagem | São as únicas usadas. O firewall `ufw` não vale para elas, porque o Docker passa por fora dele. Se outro sistema já usa as duas, veja [servidor que já tem outros sistemas](#servidor-que-já-tem-outros-sistemas). |
 | Conta de envio de e-mail (SMTP) | Convites, "esqueci a senha" e avisos de queda. |
 | Balde S3 em **outra empresa** que não a do servidor | Cópia de segurança fora dali. **Crie o balde antes**, no painel de quem guarda. |
 
@@ -35,6 +35,29 @@ Depois, um de cada vez. Cada comando pergunta o que precisa, confere antes de ap
 | `sudo nuvem ajustar VIGIA_SINAL_URL` | Endereço de um serviço de fora que avisa quando o servidor inteiro some. |
 
 Sem a folha de recuperação e sem a cópia externa, perder o servidor é perder tudo o que estava nele. A senha das cópias não tem segunda via.
+
+### Servidor que já tem outros sistemas
+
+Se um **Traefik** já é o dono das portas 80 e 443, como no modelo "Docker and Traefik" da Hostinger, a nuvem entra atrás dele. O Docker já está lá, então pule a primeira linha da instalação, que atualizaria o Docker e pararia os outros sistemas por alguns instantes:
+
+```bash
+sudo git clone <repositório> /opt/gestaocampeira
+sudo /opt/gestaocampeira/infra/nuvem/nuvem instalar --dominio sistema.exemplo.com.br --email pessoa@exemplo.com.br --entrada traefik
+```
+
+O comando só lê com o que o Traefik foi ligado e não muda nada nele nem nos vizinhos. Sem a opção, ele percebe as portas ocupadas e para antes de mexer em qualquer coisa. A escolha fica gravada e vale para as publicações seguintes. Ao recuperar em outro servidor, diga de novo.
+
+| O que o Traefik precisa ter | Por quê |
+| :--- | :--- |
+| Estar em contêiner, na rede do servidor (`network_mode: host`) | É assim que ele alcança a nuvem sem ela abrir porta, e que se sabe de quem aceitar o endereço do visitante. |
+| Procurar os sistemas pelo Docker, atender a porta 443 e tirar certificado sozinho, tudo escrito no comando dele | De lá o instalador tira o nome da porta e de quem dá o certificado. Configuração em arquivo não é lida. |
+
+O que muda nesse modo:
+
+- O certificado e o desvio de `http` para `https` são do Traefik. Os registros dele saem com `sudo docker logs`, e o comando mostra o nome certo.
+- O domínio pode ter registro AAAA, desde que aponte para o mesmo servidor.
+- Existe um quinto programa, a **espera**, entre o Traefik e a entrada, que nunca para. Enquanto a entrada está fechada, numa troca de versão ou numa volta de cópia, é ele quem responde "tente de novo". Sem ele o Traefik diria que o endereço não existe, e as telas tomariam isso por recusa.
+- Compilar uma versão ocupa o processador e mais de 1,5 GB de memória por alguns minutos. Os vizinhos continuam no ar, mas podem ficar mais lentos. Prefira um horário calmo.
 
 ## No dia a dia
 
@@ -92,7 +115,7 @@ O vigia mora no mesmo servidor: se ele inteiro cair, não há quem escreva. Por 
 
 `HUB_INSTALL_SECRET` não muda nunca: dele saem a senha e o certificado de cada computador do parque ([instalação](instalacao-do-parque.md)). `COPIA_SENHA` também não: sem ela as cópias antigas não abrem. O comando recusa trocar os dois.
 
-São quatro programas em contêiner. Só a **entrada** (Caddy) tem porta aberta; **telas**, **API** e **vigia** falam por dentro. Telas, API e vigia rodam sem administrador e sem poder mudar o próprio código. A receita está em `infra/docker-compose.cloud.yml` e `infra/nuvem`.
+São quatro programas em contêiner. Só a **entrada** (Caddy) tem porta aberta, e nem ela quando há um Traefik na frente; **telas**, **API** e **vigia** falam por dentro. Telas, API e vigia rodam sem administrador e sem poder mudar o próprio código. A receita está em `infra/docker-compose.cloud.yml` e `infra/nuvem`, e o que muda atrás de um Traefik está em `infra/docker-compose.traefik.yml`.
 
 ## Diferença em relação à SPEC
 
@@ -103,6 +126,7 @@ A SPEC (seções 0 e 2) cita `sqld` ou Turso no banco da nuvem. Aqui o banco é 
 | Teste | O que prova |
 | :--- | :--- |
 | `apps/web/test/e2e/nuvem.mjs` | O comando inteiro com Docker de verdade: instalação do zero, certificado emitido por uma autoridade de teste (ACME), primeiro acesso no navegador, e-mail, balde e chave errados, cópia externa, troca de versão, versão estragada, queda no meio da publicação, aviso de queda, volta de uma cópia e recuperação em outro servidor. |
+| `apps/web/test/e2e/nuvem-vizinha.mjs` | A instalação num servidor ocupado, com um Traefik de verdade nas portas e outro sistema no ar atrás dele: recusa sem a opção, certificado tirado pelo Traefik, limite de tentativas por visitante, troca de versão, versão estragada e volta de cópia sem nenhuma resposta que as telas tomem por recusa. O vizinho é consultado o tempo todo, não falha e não é reiniciado. |
 | `apps/web/test/e2e/do-zero.mjs` | A nuvem instalada pelo comando, um CTG criado pela tela, conta de recebimento, rodeio, inscrição paga e computador do parque instalado em máquina vazia. O Asaas é uma imitação local. |
 | `apps/api/test/nuvem*.test.ts` | Foto, cofre, restauração, migração, configuração e regras do vigia. |
 

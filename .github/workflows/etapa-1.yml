@@ -185,6 +185,22 @@ jobs:
         run: sudo -E env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" node apps/web/test/e2e/nuvem.mjs
       - name: Do servidor vazio ao computador do parque, com um CTG criado pela tela
         run: sudo -E env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" node apps/web/test/e2e/do-zero.mjs
+  nuvem-vizinha:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Instalar ao lado de outro sistema, atrás do Traefik que já atende o servidor
+        run: sudo -E env "PATH=$PATH" node apps/web/test/e2e/nuvem-vizinha.mjs
   caos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

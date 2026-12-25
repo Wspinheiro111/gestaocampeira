@@ -28,6 +28,7 @@
     "test:e2e:computadores": "node test/e2e/computadores.mjs",
     "test:e2e:instalacao": "node test/e2e/instalacao.mjs",
     "test:e2e:nuvem": "node test/e2e/nuvem.mjs",
+    "test:e2e:nuvem-vizinha": "node test/e2e/nuvem-vizinha.mjs",
     "test:e2e:do-zero": "node test/e2e/do-zero.mjs"
   },
   "dependencies": {

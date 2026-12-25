@@ -4,10 +4,12 @@
 	email {$EMAIL}
 	servers {
 		protocols h1 h2
+		# Com um Traefik na frente, só se aceita ouvir quem é o visitante de quem entrega os pedidos dele. Sem ele, de ninguém: este endereço é o próprio contêiner.
+		trusted_proxies static {$QUEM_ENTREGA:127.0.0.1/32}
 	}
 }
 
-{$DOMINIO} {
+{$ENDERECO} {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"

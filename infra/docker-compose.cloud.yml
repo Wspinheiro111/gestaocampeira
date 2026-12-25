@@ -37,7 +37,7 @@ services:
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     cap_add: [NET_BIND_SERVICE]
     tmpfs: ["/tmp", "/config"]
-    environment: { DOMINIO: "${DOMINIO:?}", EMAIL: "${EMAIL:?}" }
+    environment: { ENDERECO: "${DOMINIO:?}", EMAIL: "${EMAIL:?}" }
     # Só IPv4: pelo IPv6 o Docker trocaria o endereço de quem chega, e todos dividiriam o mesmo limite de tentativas.
     ports: ["0.0.0.0:80:80", "0.0.0.0:443:443"]
     volumes:
@@ -81,4 +81,5 @@ services:
 
 networks:
   default:
-    ipam: { config: [{ subnet: "${CAMPEIRA_REDE:-172.30.77}.0/24", ip_range: "${CAMPEIRA_REDE:-172.30.77}.128/25" }] }
+    # O endereço 1 é o do próprio servidor nesta rede. Sem dizer, o Docker escolheria o primeiro da faixa, e a receita do Traefik confia pelo número.
+    ipam: { config: [{ subnet: "${CAMPEIRA_REDE:-172.30.77}.0/24", gateway: "${CAMPEIRA_REDE:-172.30.77}.1", ip_range: "${CAMPEIRA_REDE:-172.30.77}.128/25" }] }

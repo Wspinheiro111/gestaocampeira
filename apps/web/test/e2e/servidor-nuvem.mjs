@@ -17,6 +17,8 @@ import { raiz } from "./servicos.mjs";
  */
 export const DOMINIO = "nuvem.campeira.test", ORIGEM = `https://${DOMINIO}`;
 const PEBBLE = "ghcr.io/letsencrypt/pebble:latest@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef";
+// O mesmo que as hospedagens entregam pronto para dividir um servidor entre vários sistemas.
+const TRAEFIK = "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09";
 const BALDE = "versity/versitygw:latest@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158";
 const REDE = "172.30.78", CASA = `${REDE}.1`, ATALHO = "/usr/local/bin/nuvem", PROJETO = "campeira-nuvem";
 export const COPIAS = { endereco: "s3:https://s3.campeira.test/copias-da-campeira", chave: "chave-das-copias", segredo: "segredo+das/copias=de-teste" };
@@ -28,7 +30,9 @@ export const docker = (...argumentos) => rodar("docker", argumentos);
 /** Troca um trecho que precisa existir. Se o arquivo de verdade mudar, o teste para aqui e não finge que adaptou. */
 const trocar = (texto, trocas) => trocas.reduce((atual, [de, para]) => { assert.equal(atual.split(de).length, 2, `esperava achar uma vez só: ${de}`); return atual.replace(de, () => para); }, texto);
 
-export async function montarServidor({ asaas = null } = {}) {
+/** Com `vizinho`, o servidor já chega ocupado: um Traefik dono das portas 80 e 443 e outro sistema no ar atrás dele. */
+export const VIZINHO = "vizinho.campeira.test";
+export async function montarServidor({ asaas = null, vizinho = false } = {}) {
   assert.equal(process.getuid(), 0, "este teste instala uma nuvem de verdade nesta máquina: rode com sudo");
   assert.ok(!existsSync(ATALHO) && !(await docker("ps", "-aq", "--filter", `label=com.docker.compose.project=${PROJETO}`)).trim(), "já existe uma nuvem instalada nesta máquina, e o teste não mexe nela");
   const pasta = await mkdtemp(join(tmpdir(), "campeira-nuvem-")), internet = join(pasta, "internet"), origem = join(pasta, "origem"), marca = `campeira-teste-${process.pid}`, fechaduras = [];
@@ -78,18 +82,29 @@ export async function montarServidor({ asaas = null } = {}) {
 
     // Quem emite o certificado confere o domínio batendo nas portas 80 e 443 desta máquina, como a Let's Encrypt faria.
     await writeFile(join(internet, "pebble.json"), JSON.stringify({ pebble: { listenAddress: "0.0.0.0:14000", managementListenAddress: "0.0.0.0:15000", certificate: "test/certs/localhost/cert.pem", privateKey: "test/certs/localhost/key.pem", httpPort: 80, tlsPort: 443, ocspResponderURL: "", externalAccountBindingRequired: false } }));
-    const pebble = await ligar("pebble", PEBBLE, ["--network-alias", "pebble", "--add-host", `${DOMINIO}:${CASA}`, "-e", "PEBBLE_VA_NOSLEEP=1", "-v", `${internet}/pebble.json:/test/config/pebble-config.json:ro`]);
+    const pebble = await ligar("pebble", PEBBLE, ["--network-alias", "pebble", "--add-host", `${DOMINIO}:${CASA}`, "--add-host", `${VIZINHO}:${CASA}`, "-e", "PEBBLE_VA_NOSLEEP=1", "-v", `${internet}/pebble.json:/test/config/pebble-config.json:ro`]);
     await docker("cp", `${pebble}:/test/certs/pebble.minica.pem`, join(internet, "pebble.pem")); await chmod(join(internet, "pebble.pem"), 0o644);
     const numero = (await docker("inspect", "-f", `{{(index .NetworkSettings.Networks "${marca}").IPAddress}}`, pebble)).trim(), caPebble = await readFile(join(internet, "pebble.pem"));
     const buscarRaiz = () => new Promise((pronto, falhou) => { get({ host: numero, port: 15000, path: "/roots/0", servername: "localhost", ca: caPebble, timeout: 5000 }, resposta => { let corpo = ""; resposta.on("data", parte => { corpo += parte; }).on("end", () => pronto(corpo)); }).on("error", falhou); });
     let raizDaNuvem = ""; for (let vez = 0; !raizDaNuvem.includes("BEGIN CERTIFICATE"); vez++) { assert.ok(vez < 50, "o Pebble não ligou"); raizDaNuvem = await buscarRaiz().catch(() => ""); if (!raizDaNuvem) await new Promise(pronto => setTimeout(pronto, 200)); }
     await writeFile(join(internet, "autoridades.pem"), `${await readFile(autoridade, "utf8")}\n${raizDaNuvem}`);
 
+    let ocupantes = null;
+    if (vizinho) {
+      // O vizinho também atende qualquer nome que ninguém mais atenda, como faz quem mostra uma página própria de "não encontrado".
+      const rotulos = objeto => Object.entries(objeto).flatMap(([nome, valor]) => ["--label", `${nome}=${valor}`]), rota = (nome, regra) => ({ [`traefik.http.routers.${nome}.rule`]: regra, [`traefik.http.routers.${nome}.entrypoints`]: "websecure", [`traefik.http.routers.${nome}.service`]: "vizinho" });
+      const sistema = await ligar("vizinho", caddy, rotulos({ "traefik.enable": "true", ...rota("vizinho", `Host(\`${VIZINHO}\`)`), "traefik.http.routers.vizinho.tls.certresolver": "letsencrypt", ...rota("vizinho-qualquer", "HostRegexp(`^.+$`)"), "traefik.http.routers.vizinho-qualquer.tls": "true", "traefik.http.services.vizinho.loadbalancer.server.port": "8080" }), ["caddy", "respond", "--listen", ":8080", "--body", "sou o vizinho"]);
+      const id = `${marca}-traefik`; await docker("run", "-d", "--name", id, "--network", "host", "--add-host", `pebble:${numero}`, "-e", "LEGO_CA_CERTIFICATES=/teste/pebble.pem", "-v", `${internet}:/teste:ro`, "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", "-v", "/letsencrypt", TRAEFIK,
+        "--providers.docker=true", "--providers.docker.exposedbydefault=false", "--entrypoints.web.address=:80", "--entrypoints.web.http.redirections.entrypoint.to=websecure", "--entrypoints.web.http.redirections.entrypoint.scheme=https", "--entrypoints.websecure.address=:443",
+        "--certificatesresolvers.letsencrypt.acme.httpchallenge=true", "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web", "--certificatesresolvers.letsencrypt.acme.email=dono@campeira.test", "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json", "--certificatesresolvers.letsencrypt.acme.caserver=https://pebble:14000/dir");
+      fechaduras.push(() => docker("rm", "-f", "-v", id)); ocupantes = { sistema, traefik: id };
+    }
+
     // O repositório de onde o servidor baixa. Leva o que está nesta árvore, com um commit que só ensina a acreditar na internet de mentira.
     await mkdir(origem); await rodar("bash", ["-c", 'set -o pipefail; cd "$1" && git ls-files -z -co --exclude-standard | while IFS= read -r -d "" nome; do [ ! -e "$nome" ] || printf "%s\\0" "$nome"; done | tar --null -T - -c | tar -x -C "$2"', "copiar", raiz, origem]);
     const compose = join(origem, "infra/docker-compose.cloud.yml"), entrada = join(origem, "infra/nuvem/Caddyfile"), { rede: redeDaObra, argumentos = {} } = JSON.parse(process.env.NUVEM_OBRA ?? "{}");
     await writeFile(compose, trocar(await readFile(compose, "utf8"), [
-      ['options: { max-size: 10m, max-file: "5" } }\n', `options: { max-size: 10m, max-file: "5" } }\n  extra_hosts: ["${DOMINIO}:${CASA}", "${CORREIO.servidor}:${CASA}"]\n`],
+      ['options: { max-size: 10m, max-file: "5" } }\n', `options: { max-size: 10m, max-file: "5" } }\n  extra_hosts: ["${DOMINIO}:${CASA}", ${vizinho ? `"${DOMINIO}:2001:db8::7", ` : ""}"${CORREIO.servidor}:${CASA}"]\n`],
       ["  environment:\n    NODE_ENV: production\n", "  networks: { default: {}, internet: {} }\n  environment:\n    NODE_ENV: production\n    NODE_EXTRA_CA_CERTS: /teste/autoridades.pem\n    RESTIC_CACERT: /teste/autoridades.pem\n"],
       ["    - ${CAMPEIRA_CONFIG:?}:/configuracao:ro\n", `    - \${CAMPEIRA_CONFIG:?}:/configuracao:ro\n    - ${internet}:/teste:ro\n`],
       ["      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n", `      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n      - ${internet}:/teste:ro\n`],
@@ -129,6 +144,6 @@ export async function montarServidor({ asaas = null } = {}) {
     const servidorNovo = async () => { await sumirComOServidor(); servidor = join(pasta, "servidor-novo"); casa = { CAMPEIRA_CONFIG: join(pasta, "etc-novo"), CAMPEIRA_DADOS: join(pasta, "var-novo") }; await git(origem, "clone", "-q", origem, servidor); };
     const dados = (...partes) => join(casa.CAMPEIRA_DADOS, ...partes), configuracao = async () => Object.fromEntries((await readFile(join(casa.CAMPEIRA_CONFIG, "nuvem.env"), "utf8")).split("\n").filter(linha => /^[A-Z]/.test(linha)).map(linha => [linha.slice(0, linha.indexOf("=")), linha.slice(linha.indexOf("=") + 1)]));
     const servico = async nome => (await docker("ps", "-aq", "--filter", `label=com.docker.compose.project=${PROJETO}`, "--filter", `label=com.docker.compose.service=${nome}`, "--filter", "label=com.docker.compose.oneoff=False")).trim();
-    return { pasta, origem, internet, nuvem, enviarCodigo, desfazerCodigo, pedir, api, abrirNavegador, servidorNovo, dados, configuracao, servico, cartas, correio, sinais, balde, raizDaNuvem, CASA, marca, rodar, get servidor() { return servidor; }, fechar };
+    return { pasta, origem, internet, nuvem, enviarCodigo, desfazerCodigo, pedir, api, abrirNavegador, servidorNovo, dados, configuracao, servico, cartas, correio, sinais, balde, ocupantes, raizDaNuvem, CASA, marca, rodar, get servidor() { return servidor; }, fechar };
   } catch (erro) { await fechar().catch(() => undefined); throw erro; }
 }

@@ -57,7 +57,7 @@ try {
   await asaas.avisarCobranca(ORIGEM, "PAYMENT_RECEIVED", "AWAITING_CREDIT"); await portal.getByRole("heading", { name: "Equipe inscrita" }).waitFor({ timeout: 25_000 }); await capturar(portal, "5-inscrito");
 
   etapa("O computador do parque se instala numa máquina vazia, com o pacote que a nuvem publicou.");
-  parque = await montarParque({ pasta: servidor.pasta, publicada: { dominio: DOMINIO, autoridade: join(servidor.pasta, "raiz-da-nuvem.pem") } }); computador = await parque.ligarMaquina("secretaria-01", NUMERO);
+  parque = await montarParque({ pasta: servidor.pasta, publicada: { dominio: DOMINIO, endereco: servidor.CASA, autoridade: join(servidor.pasta, "raiz-da-nuvem.pem") } }); computador = await parque.ligarMaquina("secretaria-01", NUMERO);
   await abrirComSenha(celular, "/painel/computadores", PATRAO, SENHA_PATRAO); await campo("Nome do computador", celular).fill(COMPUTADOR); await botao("Gerar o código", celular).click(); const quadro = celular.getByRole("region", { name: `Instalar ${COMPUTADOR}`, exact: true }); await quadro.waitFor(); const comando = (await quadro.getByText(/^wget -qO- /).first().innerText()).trim(); await capturar(celular, "6-comando");
   assert.ok(comando.startsWith(`wget -qO- ${ORIGEM}/instalar | sudo bash -s -- `), comando); certo(await computador.digitar(comando), `${COMPUTADOR}, de ${NOME_CTG}.`, `Endereço para os aparelhos: https://${NUMERO}`, "> Instalação pronta", "O painel já mostra esta conferência.");
   const instalado = celular.getByRole("region", { name: COMPUTADOR, exact: true }); await instalado.getByRole("link", { name: `https://${NUMERO}`, exact: true }).waitFor({ timeout: 25_000 }); await capturar(celular, "7-instalado");

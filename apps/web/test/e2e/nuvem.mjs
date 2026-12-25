@@ -17,9 +17,13 @@ try {
   const esperar = async (conferir, oQue, limite = 60_000) => { for (const fim = Date.now() + limite; ;) { const achado = await conferir(); if (achado) return achado; assert.ok(Date.now() < fim, `não aconteceu: ${oQue}`); await dormir(500); } };
   const noAr = () => esperar(async () => (await pedir(`${ORIGEM}/api/v1/saude`).catch(() => ({ ok: false }))).ok, "a nuvem responder");
   const versaoNoAr = async () => (await readFile(dados("atual"), "utf8")).trim();
+  // Outro programa numa das portas. Ele solta quem liga: uma ligação presa, como a do vigia conferindo o endereço, não deixaria a porta fechar.
+  const ocuparPorta = async endereco => { const intruso = createServer(ligacao => ligacao.destroy()); await new Promise((pronto, falhou) => { intruso.once("error", falhou).listen(443, endereco, pronto); }); return () => new Promise(pronto => intruso.close(pronto)); };
 
   etapa("Instalando num servidor vazio.");
   recusado(await nuvem(["situacao"]), "A nuvem ainda não está instalada neste servidor."); recusado(await nuvem(["instalar", "--dominio", "https://Errado/", "--email", DONA]), "Informe o domínio em letras minúsculas");
+  // Basta um programa num endereço interno para a porta não abrir, e o comando diz isso antes de compilar qualquer coisa.
+  const liberar = await ocuparPorta("127.0.0.3"); recusado(await nuvem(["instalar", "--dominio", DOMINIO, "--email", DONA], { limite: 30_000 }), "A porta 443 deste servidor já está em uso", "127.0.0.3:443", `pid=${process.pid}`); await liberar();
   const comeco = Date.now(); certo(await nuvem(["instalar", "--dominio", DOMINIO, "--email", DONA]), "> Ligando pela primeira vez", `No ar: ${ORIGEM}`, "sudo nuvem acesso"); etapa(`Instalada em ${Math.round((Date.now() - comeco) / 1000)} segundos.`);
   // O certificado é o que a autoridade emitiu, ninguém entra sem ele, e só as portas 80 e 443 atendem.
   const semSeguro = await pedir(`${ORIGEM}/acesso`); assert.equal(semSeguro.status, 200); assert.match(semSeguro.headers["strict-transport-security"], /max-age=\d+/); assert.equal(semSeguro.headers.server, undefined);
@@ -84,8 +88,7 @@ try {
   await esperar(async () => await docker("inspect", "-f", "{{.State.StartedAt}}", programa) !== partida, "a API que morreu ligar de novo sozinha"); await noAr();
   const antigas = cartas.length; await docker("stop", await servico("telas")); recusado(await nuvem(["situacao"]), "PROBLEMA  Telas na internet"); await esperar(() => cartas.length > antigas, "o aviso chegar por e-mail", 240_000); const aviso = cartas.at(-1); assert.deepEqual(aviso.para, [DONA]); assert.match(aviso.texto.replaceAll("=\r\n", ""), /sudo nuvem registros telas/); certo(await nuvem(["ligar"]), "Tudo ligado."); certo(await nuvem(["situacao"]), "Certo     Telas na internet");
   // Outro programa tomou a porta enquanto a entrada estava parada: o comando diz quem é, e basta repetir quando ele sair.
-  // Ele solta quem liga, porque o vigia confere o endereço por ali e uma ligação presa não deixaria a porta fechar.
-  await docker("stop", await servico("entrada")); const intruso = createServer(ligacao => ligacao.destroy()); await new Promise((pronto, falhou) => { intruso.once("error", falhou).listen(443, "0.0.0.0", pronto); }); recusado(await nuvem(["ligar"]), "Quem está nas portas 80 e 443 deste servidor agora: ", "LISTEN", `pid=${process.pid}`); await new Promise(pronto => intruso.close(pronto)); certo(await nuvem(["ligar"]), "Tudo ligado."); await noAr();
+  await docker("stop", await servico("entrada")); const sair = await ocuparPorta("127.0.0.1"); recusado(await nuvem(["ligar"]), "Quem está nas portas 80 e 443 deste servidor agora: ", "LISTEN", `pid=${process.pid}`); await sair(); certo(await nuvem(["ligar"]), "Tudo ligado."); await noAr();
 
   etapa("Voltando uma cópia.");
   certo(await nuvem(["copiar"]), "Cópia guardada fora do servidor."); await criarCtg("CTG Depois da Cópia"); recusado(await nuvem(["restaurar", "ultima"], { respostas: ["sim"] }), "Nada mudou."); assert.equal((await ctgs()).length, 3);

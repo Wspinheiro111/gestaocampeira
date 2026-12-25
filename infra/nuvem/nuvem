@@ -119,9 +119,11 @@ abrir() { ligar_espera "$1" && subir "$1" "${SERVICOS[@]}" && { subir "$1" --rem
 quem_ocupa() {
   local ocupantes
   if com_traefik "$1" || [ -n "$(compor "$1" ps -q --status running entrada)" ]; then return; fi
-  ocupantes=$(ss -Htanp '( sport = :80 or sport = :443 )' 2> /dev/null | head -n 10) || true
+  ocupantes=$(ouvindo 80; ouvindo 443)
   dizer "Quem está nas portas 80 e 443 deste servidor agora: ${ocupantes:-ninguém}"
 }
+# Quem ouve numa porta, em qualquer endereço IPv4: basta um deles, mesmo interno, para a entrada não poder abrir a porta inteira. Só IPv6 não atrapalha.
+ouvindo() { ss -Htlnp "sport = :$1" 2> /dev/null | awk '$4 !~ /^\[/ || $4 ~ /^\[::ffff:/' || true; }
 
 # --- Uma coisa de cada vez --------------------------------------------------------------------------------------------------------------------------
 
@@ -239,9 +241,13 @@ conferir_servidor() {
 
 # Só na primeira vez. Depois, quem está nas portas é a própria entrada.
 exigir_portas() {
-  local porta dica="Confira com: ss -ltnp"
+  local porta quem dica="Confira com: ss -ltnp"
   ! achar_traefik || dica="Elas são do Traefik ($TRAEFIK), que atende outros sistemas daqui. Para entrar ao lado deles, repita o comando com: --entrada traefik"
-  for porta in 80 443; do ! (exec 3<> "/dev/tcp/127.0.0.1/$porta") 2> /dev/null || parar "A porta $porta deste servidor já está em uso, e o sistema precisa da 80 e da 443. $dica"; done
+  for porta in 80 443; do
+    quem=$(ouvindo "$porta")
+    if [ -z "$quem" ] && ! (exec 3<> "/dev/tcp/127.0.0.1/$porta") 2> /dev/null; then continue; fi
+    parar "A porta $porta deste servidor já está em uso, e o sistema precisa da 80 e da 443. $dica${quem:+$'\n'Quem está nela agora: $quem}"
+  done
 }
 
 instalar() {

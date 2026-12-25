@@ -66,9 +66,9 @@ async function internetDoParque({ pasta, origemNuvem }) {
   };
 }
 
-/** `publicada`: a nuvem que já atende em https nas portas desta máquina, com o domínio dela e o arquivo da autoridade que assinou o certificado. */
+/** `publicada`: a nuvem que já atende em https nas portas desta máquina, com o domínio dela, o endereço em que ela atende e o arquivo da autoridade que assinou o certificado. */
 export async function montarParque({ pasta, origemNuvem, publicada = null }) {
-  const { dominio, autoridade, fechar: fecharInternet = async () => undefined, ...internet } = publicada ?? await internetDoParque({ pasta, origemNuvem });
+  const { dominio, endereco = ROTEADOR, autoridade, fechar: fecharInternet = async () => undefined, ...internet } = publicada ?? await internetDoParque({ pasta, origemNuvem });
 
   const marca = `campeira-${process.pid}`, maquinas = new Set(), soCgroup1 = (await docker(["info", "-f", "{{.CgroupVersion}}"])).trim() === "1";
   if (!process.env.IMAGEM_MAQUINA_LIMPA) await docker(["image", "inspect", IMAGEM]).catch(() => docker(["build", "-q", "-t", IMAGEM, join(raiz, "infra/parque/teste")], { timeout: 600_000 }));
@@ -76,7 +76,7 @@ export async function montarParque({ pasta, origemNuvem, publicada = null }) {
 
   async function ligarMaquina(nome, ip) {
     const id = `${marca}-${nome}`;
-    await docker(["run", "-d", "--name", id, "--hostname", nome, "--network", marca, "--ip", ip, "--add-host", `${dominio}:${ROTEADOR}`, "--privileged", "--tmpfs", "/run", "--tmpfs", "/tmp:exec", ...(soCgroup1 ? ["--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw"] : ["--cgroupns=private"]), IMAGEM]);
+    await docker(["run", "-d", "--name", id, "--hostname", nome, "--network", marca, "--ip", ip, "--add-host", `${dominio}:${endereco}`, "--privileged", "--tmpfs", "/run", "--tmpfs", "/tmp:exec", ...(soCgroup1 ? ["--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw"] : ["--cgroupns=private"]), IMAGEM]);
     maquinas.add(id);
     const rodar = (comando, { usuario = "root", limite = 300_000 } = {}) => docker(["exec", "-u", usuario, id, "bash", "-c", comando], { timeout: limite });
     for (let vez = 0; ; vez++) { const estado = await rodar("systemctl is-system-running || true").catch(() => ""); if (/running|degraded/.test(estado)) break; assert.ok(vez < 60, `${nome} não ligou: ${estado}`); await new Promise(resolve => setTimeout(resolve, 500)); }

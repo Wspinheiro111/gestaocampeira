@@ -8,7 +8,7 @@ import { docker, DOMINIO, montarServidor, ORIGEM, VIZINHO } from "./servidor-nuv
 const DONA = "dona@campeira.test", hora = () => new Date().toISOString().slice(11, 19), etapa = texto => { console.log(`${hora()} ${texto}`); }, dormir = ms => new Promise(pronto => setTimeout(pronto, ms));
 const servidor = await montarServidor({ vizinho: true }), sondas = [];
 try {
-  const { nuvem, api, pedir, enviarCodigo, configuracao, dados, servico, ocupantes, CASA } = servidor;
+  const { nuvem, api, pedir, enviarCodigo, configuracao, dados, servico, ocupantes, CASA, AQUI } = servidor;
   const certo = ({ codigo, saida }, ...trechos) => { assert.equal(codigo, 0, saida); for (const trecho of trechos) assert.ok(saida.includes(trecho), `faltou "${trecho}" em:\n${saida}`); return saida; };
   const recusado = ({ codigo, saida }, ...trechos) => { assert.notEqual(codigo, 0, saida); for (const trecho of trechos) assert.ok(saida.includes(trecho), `faltou "${trecho}" em:\n${saida}`); return saida; };
   /** Pergunta sem parar e guarda cada resposta. Ninguém escolhe a hora em que um laçador aperta o botão. */
@@ -35,7 +35,7 @@ try {
   const acesso = await pedir(`${ORIGEM}/acesso`); assert.equal(acesso.status, 200); assert.match(acesso.headers["strict-transport-security"], /max-age=\d+/); assert.equal(acesso.headers.server, undefined);
   const desviado = await servidor.rodar("curl", ["-sS", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", "--noproxy", "*", "--resolve", `${DOMINIO}:80:127.0.0.1`, `http://${DOMINIO}/r/rodeio`]); assert.match(desviado, new RegExp(`^30[1278] ${ORIGEM}/r/rodeio$`));
   // O telão e a transmissão recebem por uma ligação que fica aberta, e ela também atravessa as duas portas.
-  const aberta = await servidor.rodar("bash", ["-c", 'curl -sS -o /dev/null -w "%{http_code}" --http1.1 -m 3 --noproxy "*" --cacert "$1" --resolve "$2:443:127.0.0.1" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: Y2FtcGVpcmEtdGVzdGUtMQ==" "https://$2/socket.io/?EIO=4&transport=websocket" 2> /dev/null || true', "ligar", join(servidor.internet, "autoridades.pem"), DOMINIO]); assert.equal(aberta, "101");
+  const aberta = await servidor.rodar("bash", ["-c", 'curl -sS -o /dev/null -w "%{http_code}" --http1.1 -m 3 --noproxy "*" --cacert "$1" --resolve "$2:443:$3" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: Y2FtcGVpcmEtdGVzdGUtMQ==" "https://$2/socket.io/?EIO=4&transport=websocket" 2> /dev/null || true', "ligar", join(servidor.internet, "autoridades.pem"), DOMINIO, AQUI]); assert.equal(aberta, "101");
   assert.match(certo(await nuvem(["acesso", "Dona da Campeira", DONA])), /https:\/\/\S+\/acesso#\S+/); certo(await nuvem(["situacao"]), "Certo     Endereço seguro", "Certo     Sistema na internet", "Certo     Telas na internet");
   const deAntes = await servico("api"); certo(await nuvem(["instalar"]), "já é a que está no ar"); assert.equal(await servico("api"), deAntes);
   // Os registros da entrada não falam do certificado, então o comando diz onde olhar.
@@ -43,7 +43,7 @@ try {
 
   etapa("O limite de tentativas continua sendo de cada visitante.");
   const errar = cabecalhos => api("/auth/login", { dados: { email: DONA, senha: "errada-de-proposito" }, cabecalhos }), tentativas = []; for (let vez = 1; vez <= 7; vez++) tentativas.push((await errar({ "x-forwarded-for": `203.0.113.${vez}`, "x-real-ip": `203.0.113.${vez}` })).status); assert.equal(tentativas.at(-1), 429, tentativas.join(" "));
-  const deOutroLugar = await servidor.rodar("curl", ["-sS", "-o", "/dev/null", "-w", "%{http_code}", "--noproxy", "*", "--cacert", join(servidor.internet, "autoridades.pem"), "--interface", CASA, "--resolve", `${DOMINIO}:443:${CASA}`, "-H", "content-type: application/json", "-d", JSON.stringify({ email: DONA, senha: "errada-de-proposito" }), `${ORIGEM}/api/v1/auth/login`]); assert.equal(deOutroLugar, "401", "o limite de um visitante caiu sobre outro");
+  const deOutroLugar = await servidor.rodar("curl", ["-sS", "-o", "/dev/null", "-w", "%{http_code}", "--noproxy", "*", "--cacert", join(servidor.internet, "autoridades.pem"), "--interface", AQUI === CASA ? "127.0.0.1" : CASA, "--resolve", `${DOMINIO}:443:${CASA}`, "-H", "content-type: application/json", "-d", JSON.stringify({ email: DONA, senha: "errada-de-proposito" }), `${ORIGEM}/api/v1/auth/login`]); assert.equal(deOutroLugar, "401", "o limite de um visitante caiu sobre outro");
 
   // Um 404 no meio da troca seria lido pelas telas como recusa: a pessoa acharia que a inscrição não foi aceita e faria outra. E ninguém fica olhando a tela parada.
   // Sem sessão a API responde 401 quando está aberta, e essa rota não tem limite de chamadas. As telas esperam até 30 segundos por uma resposta.

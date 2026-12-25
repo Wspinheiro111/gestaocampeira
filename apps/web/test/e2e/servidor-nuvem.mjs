@@ -20,7 +20,7 @@ const PEBBLE = "ghcr.io/letsencrypt/pebble:latest@sha256:0c81f05db371f436c97fb89
 // O mesmo que as hospedagens entregam pronto para dividir um servidor entre vários sistemas.
 const TRAEFIK = "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09";
 const BALDE = "versity/versitygw:latest@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158";
-const REDE = "172.30.78", CASA = `${REDE}.1`, ATALHO = "/usr/local/bin/nuvem", PROJETO = "campeira-nuvem";
+const REDE = "172.30.78", CASA = `${REDE}.1`, ATALHO = "/usr/local/bin/nuvem", PROJETO = "campeira-nuvem", DA_MAQUINA = "127.0.0.2:443";
 export const COPIAS = { endereco: "s3:https://s3.campeira.test/copias-da-campeira", chave: "chave-das-copias", segredo: "segredo+das/copias=de-teste" };
 export const CORREIO = { servidor: "smtp.campeira.test", usuario: "avisos@campeira.test", senha: "chimarrão & cuia/#1?" };
 
@@ -89,13 +89,18 @@ export async function montarServidor({ asaas = null, vizinho = false } = {}) {
     let raizDaNuvem = ""; for (let vez = 0; !raizDaNuvem.includes("BEGIN CERTIFICATE"); vez++) { assert.ok(vez < 50, "o Pebble não ligou"); raizDaNuvem = await buscarRaiz().catch(() => ""); if (!raizDaNuvem) await new Promise(pronto => setTimeout(pronto, 200)); }
     await writeFile(join(internet, "autoridades.pem"), `${await readFile(autoridade, "utf8")}\n${raizDaNuvem}`);
 
+    // Algumas máquinas do GitHub já chegam com um programa delas na 443, só em 127.0.0.2, e ninguém mais abre a porta inteira (actions/runner-images#15496).
+    // Não se mexe nele: aqui a nuvem abre a 443 nos dois endereços por onde o teste chega. Nas outras máquinas nada muda. O Traefik só abre um endereço por entrada, e todos vão por ele.
+    const dividida = (await rodar("ss", ["-Htln", "sport = :443"])).split("\n").some(linha => linha.includes(` ${DA_MAQUINA} `)), AQUI = dividida && vizinho ? CASA : "127.0.0.1";
+    if (dividida) console.log(`A 443 já é de um programa desta máquina em ${DA_MAQUINA}. A nuvem atende só em ${vizinho ? CASA : `127.0.0.1 e ${CASA}`}.`);
+
     let ocupantes = null;
     if (vizinho) {
       // O vizinho também atende qualquer nome que ninguém mais atenda, como faz quem mostra uma página própria de "não encontrado".
       const rotulos = objeto => Object.entries(objeto).flatMap(([nome, valor]) => ["--label", `${nome}=${valor}`]), rota = (nome, regra) => ({ [`traefik.http.routers.${nome}.rule`]: regra, [`traefik.http.routers.${nome}.entrypoints`]: "websecure", [`traefik.http.routers.${nome}.service`]: "vizinho" });
       const sistema = await ligar("vizinho", caddy, rotulos({ "traefik.enable": "true", ...rota("vizinho", `Host(\`${VIZINHO}\`)`), "traefik.http.routers.vizinho.tls.certresolver": "letsencrypt", ...rota("vizinho-qualquer", "HostRegexp(`^.+$`)"), "traefik.http.routers.vizinho-qualquer.tls": "true", "traefik.http.services.vizinho.loadbalancer.server.port": "8080" }), ["caddy", "respond", "--listen", ":8080", "--body", "sou o vizinho"]);
       const id = `${marca}-traefik`; await docker("run", "-d", "--name", id, "--network", "host", "--add-host", `pebble:${numero}`, "-e", "LEGO_CA_CERTIFICATES=/teste/pebble.pem", "-v", `${internet}:/teste:ro`, "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", "-v", "/letsencrypt", TRAEFIK,
-        "--providers.docker=true", "--providers.docker.exposedbydefault=false", "--entrypoints.web.address=:80", "--entrypoints.web.http.redirections.entrypoint.to=websecure", "--entrypoints.web.http.redirections.entrypoint.scheme=https", "--entrypoints.websecure.address=:443",
+        "--providers.docker=true", "--providers.docker.exposedbydefault=false", "--entrypoints.web.address=:80", "--entrypoints.web.http.redirections.entrypoint.to=websecure", "--entrypoints.web.http.redirections.entrypoint.scheme=https", `--entrypoints.websecure.address=${dividida ? CASA : ""}:443`,
         "--certificatesresolvers.letsencrypt.acme.httpchallenge=true", "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web", "--certificatesresolvers.letsencrypt.acme.email=dono@campeira.test", "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json", "--certificatesresolvers.letsencrypt.acme.caserver=https://pebble:14000/dir");
       fechaduras.push(() => docker("rm", "-f", "-v", id)); ocupantes = { sistema, traefik: id };
     }
@@ -110,9 +115,11 @@ export async function montarServidor({ asaas = null, vizinho = false } = {}) {
       ["      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n", `      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n      - ${internet}:/teste:ro\n`],
       ['networks: { default: { ipv4_address: "${CAMPEIRA_REDE:-172.30.77}.2" } }', 'networks: { default: { ipv4_address: "${CAMPEIRA_REDE:-172.30.77}.2" }, internet: {} }'],
       ["\nnetworks:\n  default:\n", `\nnetworks:\n  internet: { external: true, name: ${marca} }\n  default:\n`],
+      ...(dividida ? [['ports: ["0.0.0.0:80:80", "0.0.0.0:443:443"]', `ports: ["0.0.0.0:80:80", "127.0.0.1:443:443", "${CASA}:443:443"]`]] : []),
       ['args: { DOMINIO: "${DOMINIO:?}", VERSAO: "${VERSAO:?}" }', `args: ${JSON.stringify({ DOMINIO: "${DOMINIO:?}", VERSAO: "${VERSAO:?}", ...argumentos })}${redeDaObra ? `\n      network: ${redeDaObra}` : ""}`],
     ]));
     await writeFile(entrada, trocar(await readFile(entrada, "utf8"), [["\temail {$EMAIL}\n", "\temail {$EMAIL}\n\tacme_ca https://pebble:14000/dir\n\tacme_ca_root /teste/pebble.pem\n"]]));
+    if (dividida) { const comando = join(origem, "infra/nuvem/nuvem"); await writeFile(comando, trocar(await readFile(comando, "utf8"), [["awk '$4 !~", `awk '$4 != "${DA_MAQUINA}" && ($4 !~`], ["/^\\[::ffff:/'", "/^\\[::ffff:/)'"]])); }
     await git(origem, "init", "-q", "-b", "main"); await git(origem, "add", "-A"); await git(origem, "commit", "-q", "-m", "Versão de partida do teste"); await git(origem, "clone", "-q", origem, servidor);
 
     /** O comando como a pessoa digita. `respostas` é o que ela escreve quando ele pergunta. */
@@ -126,7 +133,7 @@ export async function montarServidor({ asaas = null, vizinho = false } = {}) {
     const desfazerCodigo = () => git(origem, "revert", "--no-edit", "HEAD");
 
     // Quem chega de fora. O nome aponta para esta máquina, e o certificado é conferido como qualquer navegador conferiria.
-    const confia = new Agent({ ca: raizDaNuvem, keepAlive: false, lookup: (_nome, opcoes, pronto) => { if (opcoes.all) pronto(null, [{ address: "127.0.0.1", family: 4 }]); else pronto(null, "127.0.0.1", 4); } });
+    const confia = new Agent({ ca: raizDaNuvem, keepAlive: false, lookup: (_nome, opcoes, pronto) => { if (opcoes.all) pronto(null, [{ address: AQUI, family: 4 }]); else pronto(null, AQUI, 4); } });
     const pedir = (endereco, { method = "GET", headers = {}, body, prazo = 20_000 } = {}) => new Promise((pronto, falhou) => {
       request(endereco, { method, headers, agent: confia, timeout: prazo }, resposta => { const partes = []; resposta.on("data", parte => partes.push(parte)).on("end", () => { const corpo = Buffer.concat(partes); pronto({ ok: resposta.statusCode < 300, status: resposta.statusCode, headers: resposta.headers, corpo, texto: corpo.toString("utf8"), json: async () => JSON.parse(corpo.toString("utf8")) }); }).on("error", falhou); })
         .on("timeout", function vencer() { this.destroy(new Error("a nuvem não respondeu a tempo")); }).on("error", falhou).end(body);
@@ -140,13 +147,13 @@ export async function montarServidor({ asaas = null, vizinho = false } = {}) {
     const confiado = join(pasta, "navegador"), cofre = join(confiado, ".pki/nssdb"); await mkdir(cofre, { recursive: true }); await writeFile(join(pasta, "raiz-da-nuvem.pem"), raizDaNuvem);
     await rodar("certutil", ["-d", `sql:${cofre}`, "-N", "--empty-password"]); await rodar("certutil", ["-d", `sql:${cofre}`, "-A", "-t", "C,,", "-n", "nuvem", "-i", join(pasta, "raiz-da-nuvem.pem")]);
     const abrirNavegador = async (opcoes = {}) => {
-      const navegador = await chromium.launch({ headless: true, env: { ...process.env, HOME: confiado }, args: ["--no-proxy-server", "--disable-http2", `--host-resolver-rules=MAP ${DOMINIO} 127.0.0.1`], ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) });
+      const navegador = await chromium.launch({ headless: true, env: { ...process.env, HOME: confiado }, args: ["--no-proxy-server", "--disable-http2", `--host-resolver-rules=MAP ${DOMINIO} ${AQUI}`], ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) });
       const contexto = await navegador.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, ...opcoes }); contexto.setDefaultTimeout(20_000); return { navegador, contexto };
     };
     /** Um servidor vazio no lugar do que se perdeu: outra pasta, outro clone, nada do anterior. */
     const servidorNovo = async () => { await sumirComOServidor(); servidor = join(pasta, "servidor-novo"); casa = { CAMPEIRA_CONFIG: join(pasta, "etc-novo"), CAMPEIRA_DADOS: join(pasta, "var-novo") }; await git(origem, "clone", "-q", origem, servidor); };
     const dados = (...partes) => join(casa.CAMPEIRA_DADOS, ...partes), configuracao = async () => Object.fromEntries((await readFile(join(casa.CAMPEIRA_CONFIG, "nuvem.env"), "utf8")).split("\n").filter(linha => /^[A-Z]/.test(linha)).map(linha => [linha.slice(0, linha.indexOf("=")), linha.slice(linha.indexOf("=") + 1)]));
     const servico = async nome => (await docker("ps", "-aq", "--filter", `label=com.docker.compose.project=${PROJETO}`, "--filter", `label=com.docker.compose.service=${nome}`, "--filter", "label=com.docker.compose.oneoff=False")).trim();
-    return { pasta, origem, internet, nuvem, enviarCodigo, desfazerCodigo, pedir, api, abrirNavegador, servidorNovo, dados, configuracao, servico, cartas, correio, sinais, balde, ocupantes, raizDaNuvem, CASA, marca, rodar, get servidor() { return servidor; }, fechar };
+    return { pasta, origem, internet, nuvem, enviarCodigo, desfazerCodigo, pedir, api, abrirNavegador, servidorNovo, dados, configuracao, servico, cartas, correio, sinais, balde, ocupantes, raizDaNuvem, CASA, AQUI, marca, rodar, get servidor() { return servidor; }, fechar };
   } catch (erro) { await fechar().catch(() => undefined); throw erro; }
 }

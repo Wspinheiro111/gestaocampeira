@@ -33,9 +33,9 @@ A administração não entra no painel do CTG e não vê competidor, inscrição
 - **Convite** (pessoa sem senha) vale 7 dias. **Senha nova** vale 24 horas quando alguém gera, e 60 minutos quando a própria pessoa pede.
 - Serve uma vez. Gerar outro, trocar o e-mail ou desativar a pessoa cancela o anterior.
 - O código fica depois do `#` no endereço, que o navegador não envia ao servidor nem aos registros de acesso. O banco guarda só o identificador, nunca o código.
-- Criar a senha pelo link derruba as sessões abertas com a senha antiga.
+- Trocar a senha derruba as sessões abertas com a senha antiga, seja pelo link, seja em **Definir senha**.
 
-O patrão gera link para a equipe dele em **Equipe**, sem precisar escolher a senha de ninguém. **Definir senha** continua disponível, mas não derruba sessão aberta: ela vale até vencer, no máximo 8 horas.
+O patrão gera link para a equipe dele em **Equipe**, sem precisar escolher a senha de ninguém. **Definir senha** continua disponível.
 
 ### Esqueci minha senha
 

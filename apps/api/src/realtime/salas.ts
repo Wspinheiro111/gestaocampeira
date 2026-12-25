@@ -5,14 +5,14 @@ import type { Socket } from "socket.io";
 import { z } from "zod";
 import { roleSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { canchas, openDatabase, rodeios, tenants, usuarios } from "@gestao-campeira/db";
-import { senhaTrocadaEm } from "../auth/sessao.js";
+import { colunasDaSessao, sessaoContinua } from "../auth/sessao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 declare module "fastify" {
   interface FastifyInstance { salas: Server }
 }
 const claimsSchema = z.object({
-  sub: uuidV7Schema, tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema.optional(), exp: z.number().int().positive(), iat: z.number().int(),
+  sub: uuidV7Schema, tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema.optional(), exp: z.number().int().positive(), iat: z.number().int(), marca: z.string().optional(),
 });
 const papeisInternos = ["SUPER_ADMIN", "PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "JUIZ", "NARRADOR"];
 
@@ -25,11 +25,11 @@ export async function emitirInterno(api: FastifyInstance, banco: Banco, canchaId
       return claims.success ? [{ socket, claims: claims.data }] : [];
     });
     if (!sessoes.length) return;
-    const contas = await banco.select({ id: usuarios.id, tenant: usuarios.tenant_id, papel: usuarios.role, senhaTrocadaEm }).from(usuarios)
+    const contas = await banco.select({ id: usuarios.id, tenant: usuarios.tenant_id, papel: usuarios.role, ...colunasDaSessao }).from(usuarios)
       .innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
       .where(and(inArray(usuarios.id, sessoes.map((item) => item.claims.sub)), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
     for (const { socket, claims } of sessoes) {
-      if (claims.exp * 1000 > Date.now() && contas.some((conta) => conta.id === claims.sub && conta.tenant === claims.tenant_id && claims.iat >= Number(conta.senhaTrocadaEm) && papeisInternos.includes(conta.papel))) socket.emit(evento, dados);
+      if (claims.exp * 1000 > Date.now() && contas.some((conta) => conta.id === claims.sub && conta.tenant === claims.tenant_id && sessaoContinua(claims, conta) && papeisInternos.includes(conta.papel))) socket.emit(evento, dados);
       else await socket.leave(`cancha:${canchaId}:interno`);
     }
   } catch { api.log.error("Não foi possível entregar atualização interna da cancha."); }
@@ -44,10 +44,10 @@ export function criarSalas(api: FastifyInstance, banco: Banco, origem: string, a
       const claims = claimsSchema.parse(api.jwt.verify(token));
       // Recusar é definitivo para o aparelho. Com sessão boa e Hub ainda vazio, fechar a conexão faz ele tentar de novo até o rodeio chegar.
       if (await hubVazio?.()) { socket.conn.close(); return next(new Error("Hub sem rodeio.")); }
-      const [usuario] = await banco.select({ role: usuarios.role, senhaTrocadaEm }).from(usuarios)
+      const [usuario] = await banco.select({ role: usuarios.role, ...colunasDaSessao }).from(usuarios)
         .innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
         .where(and(eq(usuarios.id, claims.sub), eq(usuarios.tenant_id, claims.tenant_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
-      if (!usuario || claims.iat < Number(usuario.senhaTrocadaEm) || !roleSchema.safeParse(usuario.role).success || claims.exp * 1000 <= Date.now()) return next(new Error("Sessão inválida."));
+      if (!usuario || !sessaoContinua(claims, usuario) || !roleSchema.safeParse(usuario.role).success || claims.exp * 1000 <= Date.now()) return next(new Error("Sessão inválida."));
       socket.data.sessao = claims;
       return next();
     } catch {

@@ -77,10 +77,13 @@ it("manda o link por e-mail só para quem tem conta, sem contar a ninguém quem 
   expect(recebidas[0]).toMatchObject({ para: [patrao.email.toLowerCase()], de: "nao-responda@exemplo.com.br" });
   const codigo = codigoDe(recebidas[0]?.texto ?? "");
   const antiga = sessao(patrao, Math.floor(Date.now() / 1000) - 60);
-  expect((await comToken("GET", "rodeios", antiga)).statusCode).toBe(200);
+  // Entrou com a senha antiga no mesmo segundo da troca: o horário da sessão não denuncia, a senha sim.
+  const comSenhaAntiga = await livre("auth/login", { email: patrao.email, senha: "campeira123" }), mesmoSegundo = api.jwt.sign({ ...api.jwt.decode<object>(comSenhaAntiga.json().token), iat: Math.floor(Date.now() / 1000) + 5 });
+  for (const token of [antiga, mesmoSegundo]) expect((await comToken("GET", "rodeios", token)).statusCode).toBe(200);
   expect((await livre("acesso/usar", { client_mutation_id: v7(), codigo, senha })).statusCode).toBe(200);
   // Quem redefiniu pode ter perdido o aparelho: a sessão de antes cai e a entrada nova funciona no mesmo segundo.
   expect((await comToken("GET", "rodeios", antiga)).statusCode).toBe(401);
+  expect((await comToken("GET", "rodeios", mesmoSegundo)).statusCode).toBe(401);
   const entrada = await livre("auth/login", { email: patrao.email, senha });
   expect((await comToken("GET", "rodeios", entrada.json().token)).statusCode).toBe(200);
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { compare } from "bcryptjs";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -12,10 +13,17 @@ const sessaoSchema = z.object({
   sub: uuidV7Schema,
   tenant_id: uuidV7Schema,
   rodeio_id: uuidV7Schema.optional(),
-  iat: z.number().int(),
+  iat: z.number().int(), marca: z.string().optional(),
 });
-/** Segundo em que a pessoa criou a senha pelo link, ou zero. Quem redefine a senha pode ter perdido o aparelho: a sessão aberta antes disso não vale mais. */
-export const senhaTrocadaEm = sql<number>`coalesce((select max(cast(strftime('%s', links_acesso.usado_em) as integer)) from links_acesso where links_acesso.usuario_id = ${usuarios.id}), 0)`;
+/** Segundo em que a pessoa criou a senha pelo link, ou zero. Quem redefine a senha pode ter perdido o aparelho: a sessão aberta antes disso não vale mais, nem a do PIN. */
+const senhaTrocadaEm = sql<number>`coalesce((select max(cast(strftime('%s', links_acesso.usado_em) as integer)) from links_acesso where links_acesso.usuario_id = ${usuarios.id}), 0)`;
+
+/** Identifica a senha usada na entrada sem revelar nada dela. O relógio da sessão conta segundos: só a marca distingue a senha antiga da nova quando a entrada e a troca caem no mesmo segundo. */
+const marcaDaSenha = (hash: string | null) => createHash("sha256").update(hash ?? "").digest("base64url").slice(0, 16);
+/** O que toda conferência de sessão precisa ler da pessoa. */
+export const colunasDaSessao = { senha: usuarios.password_hash, senhaTrocadaEm };
+export const sessaoContinua = (sessao: { iat: number; marca?: string }, conta: { senha: string | null; senhaTrocadaEm: number }) =>
+  sessao.iat >= Number(conta.senhaTrocadaEm) && (sessao.marca === undefined || sessao.marca === marcaDaSenha(conta.senha));
 
 const loginSchema = z.strictObject({
   email: z.email().max(254).transform((email) => email.toLowerCase()),
@@ -41,10 +49,10 @@ export async function exigirSessao(
     throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
   }
 
-  const [usuario] = await banco.select({ id: usuarios.id, role: usuarios.role, senhaTrocadaEm })
+  const [usuario] = await banco.select({ id: usuarios.id, role: usuarios.role, ...colunasDaSessao })
     .from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
     .where(and(eq(usuarios.id, sessao.sub), eq(usuarios.tenant_id, sessao.tenant_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
-  if (!usuario || sessao.iat < Number(usuario.senhaTrocadaEm)) throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
+  if (!usuario || !sessaoContinua(sessao, usuario)) throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
   const papel = roleSchema.parse(usuario.role);
   if (!papeis.includes(papel)) throw new ErroDeSessao(403, "Seu perfil não tem acesso a esta operação.");
 
@@ -76,7 +84,7 @@ export function registrarAutenticacao(api: FastifyInstance, banco: Banco): void 
     if (!usuario || !confere) return reply.code(401).send({ erro: "Credenciais inválidas." });
 
     reply.header("cache-control", "no-store");
-    return { token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId }), papel: roleSchema.parse(usuario.role) };
+    return { token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, marca: marcaDaSenha(usuario.senha) }), papel: roleSchema.parse(usuario.role) };
   });
 
   api.post("/api/v1/auth/login-pin", limite, async (request, reply) => {

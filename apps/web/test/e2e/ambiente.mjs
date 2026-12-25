@@ -82,9 +82,17 @@ export async function montarAmbiente(nome, { preparar, nuvem = {} } = {}) {
     }
 
     browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) });
+    /** Últimas respostas dos serviços em cada página, para uma falha que só acontece no GitHub contar o que a tela recebeu. */
+    const diarios = new Map(), anotar = (pagina, texto) => { const linhas = diarios.get(pagina) ?? []; diarios.set(pagina, linhas); linhas.push(`${new Date().toISOString().slice(11, 23)} ${texto}`); if (linhas.length > 25) linhas.shift(); };
+    const observar = pagina => {
+      pagina.on("pageerror", erro => errosPagina.push(erro.message));
+      const daApi = endereco => { const { pathname } = new URL(endereco); return pathname.startsWith("/api/") ? pathname : null; };
+      pagina.on("response", resposta => { const caminho = daApi(resposta.url()); if (caminho) anotar(pagina, `${resposta.status()} ${resposta.request().method()} ${caminho}`); });
+      pagina.on("requestfailed", pedido => { const caminho = daApi(pedido.url()); if (caminho) anotar(pagina, `sem resposta (${pedido.failure()?.errorText}) ${pedido.method()} ${caminho}`); });
+    };
     async function novoAparelho(opcoes = {}) {
       const contexto = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "pt-BR", timezoneId: "America/Sao_Paulo", ...opcoes }); contexto.setDefaultTimeout(15_000);
-      contexto.on("page", pagina => pagina.on("pageerror", erro => errosPagina.push(erro.message)));
+      contexto.on("page", observar);
       return contexto;
     }
     const capturar = async (pagina, nomeCaptura, opcoes = {}) => { if (capturas) { await mkdir(capturas, { recursive: true }); await pagina.evaluate(() => window.scrollTo(0, 0)); await pagina.screenshot({ path: join(capturas, `${nomeCaptura}.png`), fullPage: true, ...opcoes }); } };
@@ -93,6 +101,10 @@ export async function montarAmbiente(nome, { preparar, nuvem = {} } = {}) {
     const esperar = async (condicao, descricao, limiteMs = 20_000) => { const fim = Date.now() + limiteMs; for (;;) { const valor = await condicao(); if (valor) return valor; if (Date.now() > fim) throw new Error(`Não aconteceu a tempo: ${descricao}`); await new Promise(resolve => setTimeout(resolve, 150)); } };
     const falhou = async () => {
       for (const [qual, servico] of Object.entries(servicos)) console.error(`--- ${qual} ---\n${servico.saida()}`);
+      for (const [pagina, linhas] of diarios) {
+        const tela = pagina.isClosed() ? "página fechada" : await pagina.evaluate(() => `${location.pathname} (${document.visibilityState})\n${[...document.querySelectorAll("h1, h2, [role=alert], [role=status], dialog[open]")].map(item => item.textContent.trim()).filter(Boolean).join(" | ").slice(0, 600)}`).catch(erro => `sem resposta da página: ${erro.message}`);
+        console.error(`--- página ${tela} ---\n${linhas.join("\n")}`);
+      }
       if (capturas) { await mkdir(capturas, { recursive: true }); for (const [i, contexto] of browser.contexts().entries()) for (const [j, pagina] of contexto.pages().entries()) await pagina.screenshot({ path: join(capturas, `falha-${i}-${j}.png`), fullPage: true }).catch(() => undefined); }
     };
     return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarOperacao, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, ligarOutroHub, rodarNoHub, liberarAdministracao, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };

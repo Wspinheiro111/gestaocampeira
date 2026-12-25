@@ -187,11 +187,17 @@ it("cadastra a equipe com PIN único e senha própria, e a pessoa entra com eles
   expect((await post(`${caminho}/${id}/senha`, { senha: "cavalo-crioulo-7" })).json().membro.tem_senha).toBe(true);
   const entrar = (rota: string, payload: object) => api.inject({ method: "POST", url: `/api/v1/auth/${rota}`, payload });
   expect((await entrar("login-pin", { rodeio_id: rodeioId, pin: "730264" })).json().papel).toBe("TESOUREIRO");
-  expect((await entrar("login", { email: "tesouraria@sentinela.com.br", senha: "cavalo-crioulo-7" })).json().papel).toBe("TESOUREIRO");
+  const porSenha = (await entrar("login", { email: "tesouraria@sentinela.com.br", senha: "cavalo-crioulo-7" })).json(), porPin = (await entrar("login-pin", { rodeio_id: rodeioId, pin: "730264" })).json();
+  expect(porSenha.papel).toBe("TESOUREIRO");
+  // Trocar a senha encerra quem entrou com a anterior; quem está no parque com o PIN segue trabalhando.
+  expect((await get("rodeios", porSenha.token)).statusCode).toBe(200);
+  expect((await post(`${caminho}/${id}/senha`, { senha: "outra-tropilha-9" })).statusCode).toBe(200);
+  expect((await get("rodeios", porSenha.token)).statusCode).toBe(401);
+  expect((await get(`rodeios/${rodeioId}/preflight`, porPin.token)).statusCode).not.toBe(401);
 
   const registros = JSON.stringify([await auditoria(id), await banco.db.select().from(mutation_receipts)]);
-  expect((await auditoria(id)).map(({ acao }) => acao)).toEqual(["CRIAR_USUARIO", "DEFINIR_PIN", "DEFINIR_SENHA"]);
-  for (const segredo of ["730264", "cavalo-crioulo-7", "$2"]) expect(registros).not.toContain(segredo);
+  expect((await auditoria(id)).map(({ acao }) => acao)).toEqual(["CRIAR_USUARIO", "DEFINIR_PIN", "DEFINIR_SENHA", "DEFINIR_SENHA"]);
+  for (const segredo of ["730264", "cavalo-crioulo-7", "outra-tropilha-9", "$2"]) expect(registros).not.toContain(segredo);
 }, 60_000);
 
 it("não deixa a entidade sem patrão, exige motivo e corta o acesso na hora", async () => {

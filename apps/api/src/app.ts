@@ -90,6 +90,7 @@ import { instalacaoSchema, prepararInstalacao } from "./parque/instalacao.js";
 import { registrarMaquinaDoParque } from "./parque/maquina.js";
 import { origemDoParque } from "./parque/origem.js";
 import { registrarComputadores } from "./parque/rotas.js";
+import { registrarSaude } from "./nuvem/saude.js";
 import { registrarImpressoes } from "./impressoes/rotas.js";
 import type { EnviarImpressora } from "./impressoes/rotas.js";
 
@@ -262,6 +263,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       });
       const credenciais = criarCredenciais(db, configuracao.hubSyncCredentials, instalacao?.segredos ?? null);
       const pagamentos = configuracao.pagamentos ? criarPagamentos(configuracao.pagamentos) : undefined;
+      registrarSaude(api, client);
       registrarCadastro(api, db);
       registrarOrganizacao(api, db);
       registrarPatrocinadores(api, db);

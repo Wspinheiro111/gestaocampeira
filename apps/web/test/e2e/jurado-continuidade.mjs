@@ -114,8 +114,42 @@ try {
   assert.deepEqual(consultar("select pin_verificado, count(*) as total from audit_logs where acao = 'DESCONSIDERAR_ARMADA_RECUSADA' group by pin_verificado"), [{ pin_verificado: 1, total: 1 }]);
   await naBrete(cinco); await lancar(1); await confirmadas(1); await capturar("5-operacao-retomada");
   assert.equal(armadas().length, 7); assert.equal(ordem().find(item => item.codigo === quatro)?.status, "PULADO");
+
+  // 4. A página recarrega sem o retrato guardado e com o Hub fora do ar: a tela espera o Hub e volta aos lançamentos sem pedir o PIN.
+  await pagina.evaluate(async () => {
+    for (const { name } of await indexedDB.databases()) {
+      const banco = await new Promise((resolve, reject) => { const pedido = indexedDB.open(name); pedido.onsuccess = () => resolve(pedido.result); pedido.onerror = () => reject(pedido.error); });
+      if (banco.objectStoreNames.contains("estados")) await new Promise((resolve, reject) => { const troca = banco.transaction("estados", "readwrite"); troca.objectStore("estados").clear(); troca.oncomplete = resolve; troca.onerror = () => reject(troca.error); });
+      banco.close();
+    }
+  });
+  await derrubarHub(); await pagina.reload();
+  await pagina.getByText("A sessão e as armadas continuam guardadas", { exact: false }).waitFor(); await capturar("6-esperando-o-hub");
+  const reabertos = () => pagina.getByText("Lançamentos reabertos depois da recarga.", { exact: false }).waitFor({ timeout: 45_000 });
+  await subirHub(); await reabertos(); await naBrete(cinco);
+
+  // 5. Outra aba já está lançando: a que recarrega tenta de novo, avisa e não toma o lugar dela.
+  const segunda = await contexto.newPage(); segunda.on("pageerror", erro => errosPagina.push(erro.message));
+  await segunda.goto(`${origemWeb}/jurado/${cancha}/operacao?rodeio=${rodeio}`);
+  await segunda.getByLabel("PIN do jurado").fill("444444"); await segunda.getByRole("button", { name: "Consultar cancha", exact: true }).click();
+  await segunda.getByRole("button", { name: "Abrir lançamentos", exact: true }).waitFor();
+  await segunda.evaluate(({ canchaId, rodeioId }) => {
+    const sessao = JSON.parse(sessionStorage.getItem(`gestaocampeira:sessao-jurado:${canchaId}:${rodeioId}`));
+    sessionStorage.setItem(`gestaocampeira:lancamentos-abertos:${canchaId}:${rodeioId}`, sessao.escopo.usuario_id);
+  }, { canchaId: cancha, rodeioId: rodeio });
+  await segunda.reload(); await segunda.getByText("Os lançamentos desta cancha já estão abertos em outra aba.").waitFor();
+  assert.equal(await segunda.getByRole("button", { name: "Abrir lançamentos", exact: true }).isVisible(), true); await segunda.close();
+
+  // 6. O jurado sai com uma armada guardada e entra de novo: ela vai para o Hub sem que ele toque em mais nada.
+  await contexto.route(/\/julgamentos\?/, rota => rota.abort("failed"));
+  await lancar(1); await botao("Sair").click();
+  await pagina.getByLabel("PIN do jurado").fill("444444"); await botao("Consultar cancha").click(); await preservadas(1);
+  await contexto.unroute(/\/julgamentos\?/); await confirmadas(1); await capturar("7-enviada-depois-do-pin");
+  assert.equal(await botao("Abrir lançamentos").isVisible(), true); assert.equal(armadas().length, 8);
+  await pagina.reload(); await pagina.getByRole("heading", { name: "Ordem da cancha" }).waitFor(); await pagina.waitForTimeout(1500);
+  assert.equal(await botao("Abrir lançamentos").isVisible(), true, "Sair precisa esquecer que os lançamentos estavam abertos.");
   assert.deepEqual(errosPagina, []);
-  console.log("Jurado E2E: lançamentos após queda do Hub, Hub restaurado de cópia antiga com reenvio sem duplicar e armada recusada decidida pela comissão verificados.");
+  console.log("Jurado E2E: lançamentos após queda do Hub, Hub restaurado de cópia antiga com reenvio sem duplicar, armada recusada decidida pela comissão, volta aos lançamentos depois da recarga e envio automático depois de novo PIN verificados.");
 } catch (erro) {
   if (hub) console.error("Hub de teste:", hub.saida());
   if (web) console.error("Web de teste:", web.saida());

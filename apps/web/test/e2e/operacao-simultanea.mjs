@@ -64,7 +64,7 @@ try {
   await juradoC1.equipe(dois); await juradoC1.lancar("REPETIÇÃO (3/R)"); await juradoC1.guardadas(guardadas += 1);
   await juradoC1.botao("Desfazer última armada").click(); await juradoC1.pagina.getByText("Desfazer guardado neste aparelho", { exact: false }).waitFor();
   await juradoC1.pagina.reload(); await juradoC1.pagina.getByText("Retrato local recuperado nesta aba", { exact: false }).waitFor(); await juradoC1.guardadas(guardadas); await capturar(juradoC1.pagina, "2-jurado-sem-rede");
-  await juradoC1.botao("Abrir lançamentos").click(); await juradoC1.equipe(dois);
+  await juradoC1.pagina.getByText("Lançamentos reabertos depois da recarga.", { exact: false }).waitFor(); await juradoC1.equipe(dois);
   for (const nome of ["NEGATIVA (2/N)", "POSITIVA (1/P)", "POSITIVA (1/P)", "NEGATIVA (2/N)"]) { await juradoC1.lancar(nome); await juradoC1.guardadas(guardadas += 1); }
   await juradoC1.equipe(tres); assert.equal(guardadas, 10);
 

@@ -6,6 +6,7 @@ const escopoSchema = z.strictObject({ tenant_id: uuidV7Schema, rodeio_id: uuidV7
 const registroSchema = z.strictObject({ token: z.string().min(1).max(8192), escopo: escopoSchema });
 const claimsSchema = z.object({ sub: uuidV7Schema, tenant_id: uuidV7Schema, rodeio_id: uuidV7Schema, aud: z.literal("campeira-hub"), iss: z.literal("gestaocampeira"), exp: z.number().int().positive() });
 const chave = (cancha: string, rodeio: string) => `gestaocampeira:sessao-jurado:${cancha}:${rodeio}`;
+const chaveLancamentos = (cancha: string, rodeio: string) => `gestaocampeira:lancamentos-abertos:${cancha}:${rodeio}`;
 
 function conteudoDoToken(token: string): unknown {
   const partes = token.split(".");
@@ -51,5 +52,12 @@ export function lerSessaoJurado(cancha: string, rodeio: string) {
   }
 }
 export function apagarSessaoJurado(cancha: string, rodeio: string): void {
-  try { sessionStorage.removeItem(chave(cancha, rodeio)); } catch { /* a saída também limpa a sessão em memória */ }
+  try { sessionStorage.removeItem(chave(cancha, rodeio)); sessionStorage.removeItem(chaveLancamentos(cancha, rodeio)); } catch { /* a saída também limpa a sessão em memória */ }
+}
+/** Lembra, nesta aba, que o jurado estava lançando: depois de uma recarga a tela volta para onde ele parou. */
+export function marcarLancamentosAbertos({ cancha_id, rodeio_id, usuario_id }: EscopoJurado): void {
+  try { sessionStorage.setItem(chaveLancamentos(cancha_id, rodeio_id), usuario_id); } catch { /* sem armazenamento, a volta exige o toque */ }
+}
+export function lancamentosEstavamAbertos({ cancha_id, rodeio_id, usuario_id }: EscopoJurado): boolean {
+  try { return sessionStorage.getItem(chaveLancamentos(cancha_id, rodeio_id)) === usuario_id; } catch { return false; }
 }

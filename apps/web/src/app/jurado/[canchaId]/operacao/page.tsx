@@ -13,11 +13,14 @@ import { adotarHistoricoDoHub, concluirDecididas, localizarAusentes, tentarNovam
 import type { ConsultarArmadas } from "../../../../lib/conferencia-jurado";
 import { prepararShellJurado } from "../../../../lib/shell-jurado";
 import { criarSinaisJurado } from "../../../../lib/audio-haptics";
-import { apagarSessaoJurado, guardarSessaoJurado, lerSessaoJurado } from "../../../../lib/sessao-jurado";
+import { apagarSessaoJurado, guardarSessaoJurado, lancamentosEstavamAbertos, lerSessaoJurado, marcarLancamentosAbertos } from "../../../../lib/sessao-jurado";
 import { DialogoComissao, PainelConferencia } from "./conferencia";
 
 type Decisao = "POSITIVA" | "NEGATIVA" | "REPETICAO" | "FALTA" | "WO";
 const AVISOS_HUB = ["cancha:brete_atualizada", "cancha:julgamento_interno", "cancha:julgamento_desfeito", "cancha:julgamento_revisado", "cancha:conflito_julgamento", "cancha:volta_homologada", "ordem:gerada"];
+/** Tentativas de reabrir os lançamentos enquanto outra aba, ou a página de antes da recarga, ainda segura a cancha. */
+const TENTATIVAS_REABRIR = 5, ESPERA_OUTRA_ABA_MS = 5_000;
+class OutraAba extends Error {}
 const escopoDe = (estado: EstadoJurado): EscopoJurado => ({ tenant_id: estado.tenant_id, rodeio_id: estado.rodeio_id, cancha_id: estado.cancha_id, usuario_id: estado.usuario_id });
 async function comBanco<T>(usar: (banco: BancoJurado) => Promise<T>): Promise<T> {
   const banco = new BancoJurado();
@@ -49,22 +52,30 @@ function ConsultaJurado() {
   /** Sem um retrato que inclua as armadas confirmadas, o próximo laçador é desconhecido e nada é lançado. */
   const [aguardandoRetrato, setAguardandoRetrato] = useState(false);
   const [comissao, setComissao] = useState(false);
+  /** Os lançamentos estavam abertos antes da recarga e voltam sozinhos assim que nada impedir. */
+  const [retomar, setRetomar] = useState(false);
   const gravando = useRef(false);
   const geracao = useRef(0);
   const leituraFila = useRef(0);
   /** Avança a cada escrita local: uma consulta iniciada antes dela não pode substituir a tela. */
   const marcoLocal = useRef(0);
   const liberarOperador = useRef<(() => void) | null>(null);
+  const pedidoOperador = useRef<Promise<boolean> | null>(null);
+  /** Os lançamentos usam a trava da cancha até a saída; um envio avulso a usa só enquanto dura. */
+  const operando = useRef(false);
+  const tentativasReabrir = useRef(0);
+  const outraAbaAte = useRef(0);
   const sinais = useRef<ReturnType<typeof criarSinaisJurado> | null>(null);
   const sincronizando = useRef(false);
   const token = useRef<string | null>(null);
   const ativa = useRef(true);
   const acompanhamento = useRef<ReturnType<typeof acompanharCancha> | null>(null);
+  const recuperacao = useRef<ReturnType<typeof acompanharCancha> | null>(null);
   const receber = useRef<(retrato: EstadoJurado, marco: number) => Promise<void>>(async () => {});
   const recusar = useRef<(status: number) => void>(() => {});
   function encerrarSessao(mensagem = "") {
-    geracao.current++; token.current = null; soltarOperador(); apagarSessaoJurado(canchaId, rodeio);
-    setExpiraEm(null); setEstado(null); setFilaLocal(null); setModoOperacao(false); setUltimaArmada(null); setNoHub(null); setContatoHub(null); setDivergente(false); setAusentes(null); setAguardandoRetrato(false); setComissao(false); setErro(mensagem);
+    geracao.current++; token.current = null; operando.current = false; soltarOperador(); recuperacao.current?.encerrar(); recuperacao.current = null; apagarSessaoJurado(canchaId, rodeio);
+    setExpiraEm(null); setEstado(null); setFilaLocal(null); setModoOperacao(false); setUltimaArmada(null); setNoHub(null); setContatoHub(null); setDivergente(false); setAusentes(null); setAguardandoRetrato(false); setComissao(false); setRetomar(false); setErro(mensagem);
   }
   recusar.current = (status) => encerrarSessao(status === 404 ? "A cancha não foi encontrada ou não está disponível para esta sessão. As armadas permanecem guardadas." : "A sessão foi recusada pelo Hub. Entre novamente; as armadas permanecem guardadas.");
   useEffect(() => {
@@ -74,17 +85,18 @@ function ConsultaJurado() {
       setOcupado(true);
       void comBanco(async (banco) => {
         try {
-          const guardado = await lerRetrato(banco, sessao.escopo);
-          if (!guardado || guardado.precisa_reconciliar) throw new Error("O retrato local precisa ser atualizado pelo Hub.");
-          if (ativa.current && lerSessaoJurado(canchaId, rodeio)) {
-            token.current = sessao.token; setEstado(guardado.retrato); setOrigemRetrato("LOCAL"); setExpiraEm(sessao.expiraEm);
-            await verificarFila(guardado.retrato);
-          }
-        } catch { if (ativa.current) setErro("Não foi possível recuperar o retrato local. Conecte ao Hub para entrar novamente."); }
-        finally { if (ativa.current) setOcupado(false); }
+          // Retrato ilegível depois de uma atualização vale como ausente: o Hub manda outro.
+          const guardado = await lerRetrato(banco, sessao.escopo).catch(() => null);
+          if (!ativa.current || !lerSessaoJurado(canchaId, rodeio)) return;
+          setRetomar(lancamentosEstavamAbertos(sessao.escopo));
+          if (!guardado) { recuperarDoHub(sessao); return; }
+          // Se ele ainda não inclui as armadas confirmadas, a tela abre esperando o Hub, sem lançar.
+          token.current = sessao.token; setEstado(guardado.retrato); setOrigemRetrato("LOCAL"); setExpiraEm(sessao.expiraEm);
+          await verificarFila(guardado.retrato);
+        } finally { if (ativa.current) setOcupado(false); }
       });
     }
-    return () => { ativa.current = false; geracao.current++; token.current = null; soltarOperador(); void sinais.current?.encerrar(); sinais.current = null; };
+    return () => { ativa.current = false; geracao.current++; token.current = null; operando.current = false; soltarOperador(); recuperacao.current?.encerrar(); recuperacao.current = null; void sinais.current?.encerrar(); sinais.current = null; };
   }, [canchaId, rodeio]);
   useEffect(() => {
     if (!expiraEm) return;
@@ -104,6 +116,24 @@ function ConsultaJurado() {
     const retrato = estadoJuradoSchema.parse(resposta);
     if (retrato.cancha_id !== canchaId || retrato.rodeio_id !== rodeio) throw new Error("O Hub respondeu com dados de outra cancha ou rodeio.");
     return retrato;
+  }
+  /** A sessão desta aba continua válida, mas falta o retrato: pergunta ao Hub até ele responder, sem pedir o PIN de novo. */
+  function recuperarDoHub({ token: credencial, escopo, expiraEm: validade }: NonNullable<ReturnType<typeof lerSessaoJurado>>) {
+    const controle = acompanharCancha<EstadoJurado>({
+      ler: async (sinal) => {
+        const retrato = await ler(credencial, sinal);
+        if (recuperacao.current !== controle) return retrato;
+        if (retrato.usuario_id !== escopo.usuario_id || retrato.tenant_id !== escopo.tenant_id) throw new Error("O Hub respondeu para outra sessão.");
+        controle.encerrar(); recuperacao.current = null;
+        token.current = credencial; setErro(""); setEstado(retrato); setOrigemRetrato("HUB"); setExpiraEm(validade);
+        await guardarConsultaLocal(retrato, credencial); await verificarFila(retrato);
+        return retrato;
+      },
+      aoMudar: ({ confirmado, mensagem }) => { if (!confirmado && recuperacao.current === controle) setErro(`${mensagem ?? "Sem conexão com o Hub."} A sessão e as armadas continuam guardadas: a tela volta sozinha quando ele responder.`); },
+      aoRecusar: (falha) => { if (recuperacao.current === controle) recusar.current(falha.status); },
+    });
+    recuperacao.current = controle; setExpiraEm(validade);
+    void controle.atualizar();
   }
   const consultarArmadas = (credencial: string): ConsultarArmadas => async (ids) => situacaoArmadasSchema.parse(await requisitar(`/api/v1/canchas/${encodeURIComponent(canchaId)}/armadas/situacao?ids=${ids.join(",")}`, credencial, undefined, origem(process.env.NEXT_PUBLIC_HUB_API_URL, true), AbortSignal.timeout(10_000))).armadas;
   async function verificarFila(retrato: EstadoJurado) {
@@ -218,10 +248,14 @@ function ConsultaJurado() {
   function soltarOperador() {
     const liberar = liberarOperador.current; liberarOperador.current = null; liberar?.();
   }
-  async function adquirirOperador(escopo: { tenant_id: string; rodeio_id: string; cancha_id: string }): Promise<boolean> {
-    if (liberarOperador.current) return true;
-    if (!navigator.locks) return false;
-    const nome = `gestaocampeira:operador:${escopo.tenant_id}:${escopo.rodeio_id}:${escopo.cancha_id}`;
+  const soltarSeLivre = () => { if (!operando.current && !sincronizando.current) soltarOperador(); };
+  function adquirirOperador(escopo: { tenant_id: string; rodeio_id: string; cancha_id: string }): Promise<boolean> {
+    if (liberarOperador.current) return Promise.resolve(true);
+    if (!navigator.locks) return Promise.resolve(false);
+    // Lançamentos e envio podem pedir juntos: os dois esperam a mesma resposta, senão um acusaria o outro de ser outra aba.
+    return pedidoOperador.current ??= pedirOperador(`gestaocampeira:operador:${escopo.tenant_id}:${escopo.rodeio_id}:${escopo.cancha_id}`).finally(() => { pedidoOperador.current = null; });
+  }
+  function pedirOperador(nome: string): Promise<boolean> {
     return new Promise<boolean>((resolve, reject) => {
       void navigator.locks.request(nome, { ifAvailable: true }, async trava => {
         if (!trava || !ativa.current) { resolve(false); return; }
@@ -229,18 +263,20 @@ function ConsultaJurado() {
       }).catch(reject);
     });
   }
-  async function sincronizar() {
+  async function sincronizar(sozinho = false) {
     if (!estado || !token.current || ocupado || sincronizando.current) return;
-    sincronizando.current = true; setEnviando(true); setSituacaoSync("");
+    sincronizando.current = true;
     const credencial = token.current, geracaoAtual = geracao.current, escopo = escopoDe(estado);
-    let filaEsvaziada = false, travaTemporaria = false, exibido = estado;
+    let filaEsvaziada = false, exibido = estado;
     const atual = () => ativa.current && geracao.current === geracaoAtual && token.current === credencial;
     try {
-      if (!modoOperacao) {
-        if (!await adquirirOperador(escopo)) throw new Error("Outro terminal desta cancha está aberto nesta rede do navegador.");
-        travaTemporaria = true;
-      } else if (!liberarOperador.current) throw new Error("A proteção do terminal foi encerrada; abra os lançamentos novamente.");
+      if (!await adquirirOperador(escopo)) {
+        // A outra aba já cuida do envio: esta só volta a olhar a fila.
+        if (sozinho) { outraAbaAte.current = Date.now() + ESPERA_OUTRA_ABA_MS; return; }
+        throw new Error("Os lançamentos desta cancha já estão abertos em outra aba, que cuida do envio.");
+      }
       if (!atual()) return;
+      setEnviando(true); setSituacaoSync("");
       const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
       const resultado = await comBanco((banco) => drenarFilaLocal(banco, escopo, async (item, contexto) => {
         const caminho = item.cancelamento ? "julgamentos-desfeitos-offline" : "julgamentos";
@@ -285,8 +321,8 @@ function ConsultaJurado() {
       else if (atual()) setSituacaoSync(filaEsvaziada ? "As confirmações foram preservadas, mas não foi possível atualizar o retrato. Confira a fila e consulte o Hub novamente." : falha instanceof Error ? falha.message : "Não foi possível sincronizar. Preserve a fila para conferência.");
     } finally {
       if (atual()) await verificarFila(exibido);
-      if (travaTemporaria) soltarOperador();
       sincronizando.current = false;
+      soltarSeLivre();
       if (ativa.current) setEnviando(false);
     }
   }
@@ -311,25 +347,30 @@ function ConsultaJurado() {
   });
   const repetirRecusada = (id: string) => conferir((banco, _credencial, escopo) => tentarNovamente(banco, escopo, id));
   const concluirComissao = () => { setComissao(false); void conferir(async (banco, credencial, escopo) => { await concluirDecididas(banco, escopo, consultarArmadas(credencial)); if (ativa.current) setSituacaoSync("Decisão da comissão registrada."); }); };
-  async function abrirLancamentos() {
-    if (!estado || !token.current || ocupado || gravando.current || sincronizando.current) return;
-    gravando.current = true; setOcupado(true); setErro("");
+  async function abrirLancamentos(sozinho = false) {
+    if (!estado || !token.current || ocupado || gravando.current) return;
+    gravando.current = true; operando.current = true; setOcupado(true); setErro("");
     const banco = new BancoJurado();
-    let adquiriu = false;
     const geracaoAtual = geracao.current, credencial = token.current;
     const escopo = escopoDe(estado);
     try {
       if (!window.isSecureContext || !navigator.locks) throw new Error("Os lançamentos exigem HTTPS e um navegador com proteção entre abas.");
       const sessao = lerSessaoJurado(canchaId, rodeio);
       if (!sessao || sessao.token !== token.current || sessao.escopo.usuario_id !== escopo.usuario_id || sessao.escopo.tenant_id !== escopo.tenant_id) throw new Error("A sessão desta aba precisa ser renovada no Hub.");
-      if (!await adquirirOperador(escopo)) throw new Error("Os lançamentos desta cancha já estão abertos em outra aba.");
-      adquiriu = true;
+      if (!await adquirirOperador(escopo)) throw new OutraAba("Os lançamentos desta cancha já estão abertos em outra aba.");
       const guardado = await lerRetrato(banco, escopo), fila = await listarFilaLocal(banco, escopo);
       if (!ativa.current || geracao.current !== geracaoAtual || token.current !== credencial || !liberarOperador.current) throw new Error("A sessão foi encerrada. Entre novamente.");
       if (!guardado || guardado.precisa_reconciliar) throw new Error("Atualize o retrato da cancha no Hub antes de lançar.");
       if (fila.some(item => item.usuario_id !== escopo.usuario_id || item.estado !== "PENDENTE")) throw new Error("A fila local precisa de conferência antes de novos lançamentos.");
-      if (ativa.current) { setEstado(guardado.retrato); setOrigemRetrato("LOCAL"); setModoOperacao(true); await verificarFila(guardado.retrato); }
-    } catch (falha) { if (adquiriu) soltarOperador(); if (ativa.current) setErro(falha instanceof Error ? falha.message : "Não foi possível abrir os lançamentos."); }
+      marcarLancamentosAbertos(escopo); setRetomar(false);
+      if (sozinho) setAvisoArmada("Lançamentos reabertos depois da recarga. Confira quem está na brete.");
+      setEstado(guardado.retrato); setOrigemRetrato("LOCAL"); setModoOperacao(true); await verificarFila(guardado.retrato);
+    } catch (falha) {
+      if (geracao.current === geracaoAtual) operando.current = false;
+      soltarSeLivre();
+      if (sozinho && falha instanceof OutraAba && ++tentativasReabrir.current < TENTATIVAS_REABRIR) return;
+      if (ativa.current) { setRetomar(false); setErro(falha instanceof Error ? falha.message : "Não foi possível abrir os lançamentos."); }
+    }
     finally { banco.close(); gravando.current = false; if (ativa.current) setOcupado(false); }
   }
   async function lancar(resultado: Decisao) {
@@ -368,14 +409,21 @@ function ConsultaJurado() {
     } catch (falha) { if (ativa.current) setErro(falha instanceof Error ? falha.message : "Não foi possível desfazer a armada."); }
     finally { banco.close(); gravando.current = false; if (ativa.current) setOcupado(false); }
   }
+  // Depois da recarga, os lançamentos voltam sozinhos. Conferência pendente, histórico divergente ou retrato antigo vêm antes.
   useEffect(() => {
-    if (!modoOperacao || !estado || !filaLocal?.length || ocupado || enviando || divergente || filaLocal.some(item => item.usuario_id !== estado.usuario_id || item.estado !== "PENDENTE")) return;
-    const prazo = Math.max(filaLocal[0]?.tentar_apos ?? 0, ...filaLocal.map(item => item.cancelamento ? 0 : item.pode_desfazer_ate ?? 0));
-    const tentar = () => { if (navigator.onLine && Date.now() >= prazo) void sincronizar(); };
+    if (!retomar || !estado || modoOperacao || ocupado || !filaLocal || erroFila || divergente || aguardandoRetrato || filaLocal.some(item => item.usuario_id !== estado.usuario_id || item.estado !== "PENDENTE")) return;
+    const temporizador = setTimeout(() => { void abrirLancamentos(true); }, tentativasReabrir.current ? 1_000 : 0);
+    return () => clearTimeout(temporizador);
+  }, [retomar, estado, modoOperacao, ocupado, filaLocal, erroFila, divergente, aguardandoRetrato]);
+  // A fila anda com ou sem os lançamentos abertos: quem entra de novo com o PIN não precisa pedir o envio.
+  useEffect(() => {
+    if (!estado || !filaLocal?.length || ocupado || enviando || divergente || filaLocal.some(item => item.usuario_id !== estado.usuario_id || item.estado !== "PENDENTE")) return;
+    const prazo = Math.max(outraAbaAte.current, filaLocal[0]?.tentar_apos ?? 0, ...filaLocal.map(item => item.cancelamento ? 0 : item.pode_desfazer_ate ?? 0));
+    const tentar = () => { if (navigator.onLine && Date.now() >= prazo) void sincronizar(true); };
     const temporizador = setTimeout(tentar, Math.min(60_000, Math.max(250, prazo - Date.now())));
     window.addEventListener("online", tentar);
     return () => { clearTimeout(temporizador); window.removeEventListener("online", tentar); };
-  }, [modoOperacao, estado, filaLocal, ocupado, enviando, divergente]);
+  }, [estado, filaLocal, ocupado, enviando, divergente]);
   useEffect(() => {
     if (!modoOperacao || comissao) return;
     const tecla = (evento: KeyboardEvent) => {

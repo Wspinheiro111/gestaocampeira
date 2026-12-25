@@ -8,8 +8,13 @@ const CHAVE = "$aact_hmlg_chave-exclusiva-do-teste-e2e", TOKEN = "token-do-webho
 export const CHAVE_DO_CTG = "$aact_hmlg_chave-da-conta-do-ctg-que-ninguem-pode-guardar";
 export const SEGREDOS = [CHAVE, TOKEN, CHAVE_DO_CTG];
 
-/** `modo`: NORMAL responde; RECUSA devolve motivo, como faz com e-mail repetido; PERDE_RESPOSTA grava e some; FORA_DO_AR não atende. */
-export async function subirAsaas() {
+/**
+ * `publica`: endereço em que a nuvem recebe os avisos. `escuta`: rede em que atende, quando a nuvem não está nesta máquina.
+ * `modo`: NORMAL responde; RECUSA devolve motivo, como faz com e-mail repetido; PERDE_RESPOSTA grava e some; FORA_DO_AR não atende.
+ * `combinado`: o que os avisos usam. A nuvem instalada pelo comando cria o próprio token e só é achada depois, com `pedir`.
+ */
+export async function subirAsaas({ publica = PUBLICA, escuta = "127.0.0.1" } = {}) {
+  const combinado = { token: TOKEN, pedir: fetch };
   const estado = { modo: "NORMAL", contas: [], clientes: [], cobrancas: [] };
   const servidor = createServer((pedido, resposta) => {
     const partes = [], enviar = (status, corpo) => resposta.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(corpo)), sumir = () => void pedido.socket.destroy();
@@ -34,22 +39,22 @@ export async function subirAsaas() {
       return enviar(404, { errors: [{ code: "not_found", description: "" }] });
     });
   });
-  await new Promise(pronto => servidor.listen(0, "127.0.0.1", pronto));
-  const mandar = async (origem, caminho, token, corpo) => { const resposta = await fetch(`${origem}${caminho}`, { method: "POST", headers: { "content-type": "application/json", "asaas-access-token": token }, body: JSON.stringify({ id: `evt_${v7()}`, ...corpo }) }), lido = await resposta.json(); if (!resposta.ok) throw new Error(`Aviso recusado: ${resposta.status} ${JSON.stringify(lido)}`); return lido.situacao; };
+  await new Promise(pronto => servidor.listen(0, escuta, pronto));
+  const mandar = async (origem, caminho, token, corpo) => { const resposta = await combinado.pedir(`${origem}${caminho}`, { method: "POST", headers: { "content-type": "application/json", "asaas-access-token": token }, body: JSON.stringify({ id: `evt_${v7()}`, ...corpo }) }), lido = await resposta.json(); if (!resposta.ok) throw new Error(`Aviso recusado: ${resposta.status} ${JSON.stringify(lido)}`); return lido.situacao; };
   let relogio = Date.now();
   /** Aviso sobre a conta, no endereço e com o token que o nosso serviço combinou na abertura. */
   const avisarConta = (origem, conta, event, partes) => {
     const [{ url, authToken }] = conta.webhooks; relogio += 1000;
-    return mandar(origem, url.slice(PUBLICA.length), authToken, { event, dateCreated: new Date(relogio).toISOString().slice(0, 19).replace("T", " "), account: { id: conta.id, ownerId: null }, accountStatus: { id: "1", commercialInfo: "PENDING", bankAccountInfo: "PENDING", documentation: "PENDING", general: "PENDING", ...partes } });
+    return mandar(origem, url.slice(publica.length), authToken, { event, dateCreated: new Date(relogio).toISOString().slice(0, 19).replace("T", " "), account: { id: conta.id, ownerId: null }, accountStatus: { id: "1", commercialInfo: "PENDING", bankAccountInfo: "PENDING", documentation: "PENDING", general: "PENDING", ...partes } });
   };
   /** Aviso sobre a última cobrança. O repasse vai com a situação pedida. */
   const avisarCobranca = (origem, event, repasse, taxa = 0.99) => {
     const { id, value, externalReference, billingType, split } = estado.cobrancas.at(-1);
-    return mandar(origem, "/api/v1/financeiro/webhooks/asaas", TOKEN, { event, payment: { id, value, netValue: Number((value - taxa).toFixed(2)), billingType, status: "RECEIVED", externalReference, split: split.map((item, i) => ({ id: `split_${i + 1}`, ...item, status: repasse })) } });
+    return mandar(origem, "/api/v1/financeiro/webhooks/asaas", combinado.token, { event, payment: { id, value, netValue: Number((value - taxa).toFixed(2)), billingType, status: "RECEIVED", externalReference, split: split.map((item, i) => ({ id: `split_${i + 1}`, ...item, status: repasse })) } });
   };
   return {
-    estado, avisarConta, avisarCobranca,
-    nuvem: { PAYMENT_PROVIDER: "ASAAS", ASAAS_API_URL: `http://127.0.0.1:${servidor.address().port}`, ASAAS_API_KEY: CHAVE, ASAAS_WEBHOOK_TOKEN: TOKEN, PUBLIC_API_URL: PUBLICA, ASAAS_ALERT_EMAIL: "avisos@exemplo.com.br" },
+    estado, combinado, avisarConta, avisarCobranca, porta: servidor.address().port, chave: CHAVE,
+    nuvem: { PAYMENT_PROVIDER: "ASAAS", ASAAS_API_URL: `http://127.0.0.1:${servidor.address().port}`, ASAAS_API_KEY: CHAVE, ASAAS_WEBHOOK_TOKEN: TOKEN, PUBLIC_API_URL: publica, ASAAS_ALERT_EMAIL: "avisos@exemplo.com.br" },
     fechar: async () => { servidor.closeAllConnections(); await new Promise(pronto => servidor.close(pronto)); },
   };
 }

@@ -1,10 +1,84 @@
+# A nuvem inteira num servidor só: entrada com endereço seguro, telas, API e vigia. Quem usa este arquivo é o comando `nuvem`, de infra/nuvem, que
+# guarda uma cópia dele com cada versão publicada. O banco é um arquivo LibSQL no disco do servidor, com um programa só escrevendo.
+name: campeira-nuvem
+
+x-servico: &servico
+  restart: unless-stopped
+  init: true
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+x-programa: &programa
+  <<: *servico
+  image: campeira-nuvem-api:${VERSAO:?}
+  tmpfs: ["/tmp:size=256m,mode=1777"]
+  # `raw` lê cada valor como está escrito. Sem isso, a chave do Asaas, que começa com cifrão, chegaria cortada.
+  env_file: [{ path: "${CAMPEIRA_CONFIG:?}/nuvem.env", format: raw }]
+  environment:
+    NODE_ENV: production
+    PORT: "3333"
+    WEB_ORIGIN: https://${DOMINIO:?}
+    PUBLIC_API_URL: https://${DOMINIO:?}
+    DATABASE_URL: file:/dados/nuvem.db
+    PARQUE_PACOTE_DIR: /parque
+    TRUSTED_PROXIES: ${CAMPEIRA_REDE:-172.30.77}.2,${CAMPEIRA_REDE:-172.30.77}.3
+    COPIA_DIR: /copias
+    NUVEM_ENV: /configuracao/nuvem.env
+  volumes:
+    - ${CAMPEIRA_DADOS:?}/banco:/dados
+    - ${CAMPEIRA_DADOS:?}/copias:/copias
+    - ${CAMPEIRA_CONFIG:?}:/configuracao:ro
+
 services:
-  sqld:
-    image: ${LIBSQL_SERVER_IMAGE:-ghcr.io/tursodatabase/libsql-server:latest}
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8080:8080"
+  entrada:
+    <<: *servico
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    cap_add: [NET_BIND_SERVICE]
+    tmpfs: ["/tmp", "/config"]
+    environment: { DOMINIO: "${DOMINIO:?}", EMAIL: "${EMAIL:?}" }
+    # Só IPv4: pelo IPv6 o Docker trocaria o endereço de quem chega, e todos dividiriam o mesmo limite de tentativas.
+    ports: ["0.0.0.0:80:80", "0.0.0.0:443:443"]
     volumes:
-      - libsql_data:/var/lib/sqld
-volumes:
-  libsql_data:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CAMPEIRA_DADOS:?}/certificados:/data
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "443"], interval: 15s, timeout: 5s, retries: 4, start_period: 15s, start_interval: 1s }
+    networks: { default: { ipv4_address: "${CAMPEIRA_REDE:-172.30.77}.2" } }
+
+  telas:
+    <<: *servico
+    image: campeira-nuvem-telas:${VERSAO:?}
+    build: &obra
+      context: ${CAMPEIRA_REPO:-.}
+      dockerfile: infra/nuvem/Dockerfile
+      target: telas
+      args: { DOMINIO: "${DOMINIO:?}", VERSAO: "${VERSAO:?}" }
+    environment: { API_INTERNA_URL: "http://api:3333" }
+    tmpfs: ["/tmp:size=64m,mode=1777", "/telas/apps/web/.next/cache:size=128m,mode=1777"]
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/acesso').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"], interval: 30s, timeout: 10s, retries: 3, start_period: 60s, start_interval: 2s }
+    networks: { default: { ipv4_address: "${CAMPEIRA_REDE:-172.30.77}.3" } }
+
+  api:
+    <<: *programa
+    build: { <<: *obra, target: api }
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3333/api/v1/saude').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"], interval: 30s, timeout: 10s, retries: 3, start_period: 60s, start_interval: 2s }
+
+  vigia:
+    <<: *programa
+    hostname: campeira-vigia
+    command: ["node", "--import", "tsx", "src/nuvem/index.ts", "vigiar"]
+    # Uma cópia no meio do caminho termina antes de parar.
+    stop_grace_period: 60s
+    healthcheck: { test: ["CMD", "node", "-e", "process.exit(Date.now() - require('fs').statSync('/copias/estado/vigia.json').mtimeMs < 300000 ? 0 : 1)"], interval: 60s, timeout: 10s, retries: 3, start_period: 90s, start_interval: 2s }
+
+  # Não fica ligado: é por ele que o comando `nuvem` atualiza e restaura o banco, com o resto parado.
+  tarefa:
+    <<: *programa
+    restart: "no"
+    profiles: [tarefa]
+    entrypoint: ["node", "--import", "tsx", "src/nuvem/index.ts"]
+
+networks:
+  default:
+    ipam: { config: [{ subnet: "${CAMPEIRA_REDE:-172.30.77}.0/24", ip_range: "${CAMPEIRA_REDE:-172.30.77}.128/25" }] }

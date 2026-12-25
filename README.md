@@ -49,6 +49,8 @@ As telas leem `NEXT_PUBLIC_CLOUD_API_URL`, `NEXT_PUBLIC_HUB_API_URL` e `NEXT_PUB
 | Todos os fluxos no navegador, um por vez | `pnpm test:e2e` |
 | Um fluxo só | `pnpm --filter @gestao-campeira/web test:e2e:<nome>`, com os nomes em `apps/web/package.json` |
 | Computador do parque em máquinas vazias, com Docker e `certutil` | `pnpm --filter @gestao-campeira/web test:e2e:instalacao` |
+| Nuvem publicada num servidor vazio, com Docker e `certutil`, como administrador | `pnpm --filter @gestao-campeira/web test:e2e:nuvem` |
+| Do servidor vazio ao computador do parque, com um CTG criado pela tela | `pnpm --filter @gestao-campeira/web test:e2e:do-zero` |
 
 O navegador é o Chromium do Playwright: `pnpm --filter @gestao-campeira/web exec playwright install chromium`. Para usar outro, informe `PLAYWRIGHT_CHROMIUM_EXECUTABLE`.
 
@@ -66,6 +68,7 @@ O navegador é o Chromium do Playwright: `pnpm --filter @gestao-campeira/web exe
 
 ## Documentação
 
+- **Pôr no ar:** [publicação da nuvem, cópias de segurança e avisos](docs/publicacao-da-nuvem.md).
 - **Antes do rodeio:** [cadastro de CTG e acesso](docs/cadastro-de-ctg.md), [ligação com o GestãoCTG](docs/ligacao-gestaoctg.md), [painel](docs/painel.md), [cadastro de modalidades](docs/cadastro-modalidades.md), [página do rodeio e pré-fila](docs/pagina-do-rodeio.md), [inscrição online e pagamentos](docs/inscricao-e-pagamentos.md), [conta de recebimento do CTG](docs/conta-de-recebimento.md), [instalação do computador do parque](docs/instalacao-do-parque.md), [pré-voo](docs/preflight-preparacao.md), [conexões locais](docs/conexoes-locais.md).
 - **Durante:** [tela da secretaria](docs/secretaria.md), [balcão e recompra](docs/balcao-e-recompra.md), [impressão](docs/impressao.md), [jurado offline](docs/offline-jurado.md), [cockpit do narrador](docs/cockpit-narrador.md), [telão e transmissão](docs/telao-e-transmissao.md), [placar](docs/placar-reconexao.md), [estado da sincronização](docs/estado-sincronizacao.md), [contingência](docs/contingencia.md), [troca do computador do parque](docs/troca-do-computador.md).
 - **Resultado e encerramento:** [finais e premiação](docs/finais-e-premiacao.md), [créditos por chuva](docs/creditos-chuva.md), [encerramento](docs/encerramento-do-rodeio.md), [fechamento financeiro](docs/fechamento-financeiro.md).

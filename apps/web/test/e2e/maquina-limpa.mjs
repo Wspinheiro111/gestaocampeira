@@ -36,7 +36,8 @@ export async function outraVersao(pacote, destino, versao, mudar = async () => {
 }
 export const copiarPacote = async (pacote, destino) => { await mkdir(destino, { recursive: true }); for (const nome of [pacote.arquivo, "manifesto.json"]) await cp(join(pacote.pasta, nome), join(destino, nome)); };
 
-export async function montarParque({ pasta, origemNuvem }) {
+/** A nuvem que roda nesta máquina, sem nada em volta, ganha aqui o endereço https que ela teria na internet. */
+async function internetDoParque({ pasta, origemNuvem }) {
   const autoridade = join(pasta, "internet.crt"), chaveAutoridade = join(pasta, "internet.key"), chave = join(pasta, "nuvem.key"), pedido = join(pasta, "nuvem.csr"), certificado = join(pasta, "nuvem.crt"), extensao = join(pasta, "nuvem.ext");
   await openssl(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", chaveAutoridade, "-out", autoridade, "-days", "2", "-subj", "/CN=Internet de teste", "-addext", "basicConstraints=critical,CA:TRUE"]);
   await openssl(["req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", chave, "-out", pedido, "-subj", "/CN=nuvem.teste"]); await writeFile(extensao, "subjectAltName=DNS:nuvem.teste\n");
@@ -58,6 +59,16 @@ export async function montarParque({ pasta, origemNuvem }) {
   });
   entrada.on("connection", conexao => { if (!internet.ligada) { conexao.destroy(); return; } conexoes.add(conexao); conexao.on("close", () => conexoes.delete(conexao)).on("error", () => undefined); });
   await new Promise((resolve, reject) => { entrada.once("error", reject); entrada.listen(8443, "0.0.0.0", resolve); });
+  const derrubar = () => { for (const conexao of conexoes) conexao.destroy(); };
+  return {
+    dominio: "nuvem.teste", autoridade, internet, cortarInternet: () => { internet.ligada = false; derrubar(); }, voltarInternet: () => { internet.ligada = true; },
+    fechar: async () => { derrubar(); await new Promise(resolve => entrada.close(resolve)); },
+  };
+}
+
+/** `publicada`: a nuvem que já atende em https nas portas desta máquina, com o domínio dela e o arquivo da autoridade que assinou o certificado. */
+export async function montarParque({ pasta, origemNuvem, publicada = null }) {
+  const { dominio, autoridade, fechar: fecharInternet = async () => undefined, ...internet } = publicada ?? await internetDoParque({ pasta, origemNuvem });
 
   const marca = `campeira-${process.pid}`, maquinas = new Set(), soCgroup1 = (await docker(["info", "-f", "{{.CgroupVersion}}"])).trim() === "1";
   if (!process.env.IMAGEM_MAQUINA_LIMPA) await docker(["image", "inspect", IMAGEM]).catch(() => docker(["build", "-q", "-t", IMAGEM, join(raiz, "infra/parque/teste")], { timeout: 600_000 }));
@@ -65,7 +76,7 @@ export async function montarParque({ pasta, origemNuvem }) {
 
   async function ligarMaquina(nome, ip) {
     const id = `${marca}-${nome}`;
-    await docker(["run", "-d", "--name", id, "--hostname", nome, "--network", marca, "--ip", ip, "--add-host", `nuvem.teste:${ROTEADOR}`, "--privileged", "--tmpfs", "/run", "--tmpfs", "/tmp:exec", ...(soCgroup1 ? ["--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw"] : ["--cgroupns=private"]), IMAGEM]);
+    await docker(["run", "-d", "--name", id, "--hostname", nome, "--network", marca, "--ip", ip, "--add-host", `${dominio}:${ROTEADOR}`, "--privileged", "--tmpfs", "/run", "--tmpfs", "/tmp:exec", ...(soCgroup1 ? ["--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw"] : ["--cgroupns=private"]), IMAGEM]);
     maquinas.add(id);
     const rodar = (comando, { usuario = "root", limite = 300_000 } = {}) => docker(["exec", "-u", usuario, id, "bash", "-c", comando], { timeout: limite });
     for (let vez = 0; ; vez++) { const estado = await rodar("systemctl is-system-running || true").catch(() => ""); if (/running|degraded/.test(estado)) break; assert.ok(vez < 60, `${nome} não ligou: ${estado}`); await new Promise(resolve => setTimeout(resolve, 500)); }
@@ -105,7 +116,7 @@ export async function montarParque({ pasta, origemNuvem }) {
   const fechar = async () => {
     if (impressora.listening) await new Promise(resolve => impressora.close(resolve));
     for (const id of maquinas) await docker(["rm", "-f", "-v", id]).catch(() => undefined);
-    await docker(["network", "rm", marca]).catch(() => undefined); for (const conexao of conexoes) conexao.destroy(); await new Promise(resolve => entrada.close(resolve));
+    await docker(["network", "rm", marca]).catch(() => undefined); await fecharInternet();
   };
-  return { ligarMaquina, casaDoAparelho, aparelhoConfiado, ligarImpressora, internet, cortarInternet: () => { internet.ligada = false; for (const conexao of conexoes) conexao.destroy(); }, voltarInternet: () => { internet.ligada = true; }, diario: async ({ id }) => docker(["exec", id, "journalctl", "-u", "campeira-*", "-n", "60", "--no-pager", "-o", "cat"]).catch(erro => erro.message), fechar };
+  return { ligarMaquina, casaDoAparelho, aparelhoConfiado, ligarImpressora, ...internet, diario: async ({ id }) => docker(["exec", id, "journalctl", "-u", "campeira-*", "-n", "60", "--no-pager", "-o", "cat"]).catch(erro => erro.message), fechar };
 }

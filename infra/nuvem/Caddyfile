@@ -1,0 +1,25 @@
+# A porta de entrada da nuvem. O certificado do endereço seguro é pedido e renovado aqui, sem ninguém mexer.
+{
+	admin off
+	email {$EMAIL}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$DOMINIO} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+		-X-Powered-By
+	}
+	@api path /api/* /socket.io/* /instalar
+	handle @api {
+		reverse_proxy api:3333
+	}
+	handle {
+		reverse_proxy telas:3000
+	}
+}

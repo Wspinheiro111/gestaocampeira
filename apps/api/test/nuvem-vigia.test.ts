@@ -12,7 +12,7 @@ import { conferirConfiguracao, lerNuvem } from "../src/nuvem/ambiente.js";
 import { conferirCopias } from "../src/nuvem/conferencias.js";
 import type { EstadoCopias } from "../src/nuvem/copia.js";
 import { conferirUmaVez, tudoBem } from "../src/nuvem/vigia.js";
-import { avaliar, falhando, marcarAvisado, montarAviso } from "../src/nuvem/vigia-regras.js";
+import { aoLigar, avaliar, falhando, marcarAvisado, montarAviso } from "../src/nuvem/vigia-regras.js";
 import type { Conferencia, Situacoes } from "../src/nuvem/vigia-regras.js";
 import { prepararBancos } from "./apoio-bancos.js";
 
@@ -57,6 +57,9 @@ it("só avisa na terceira falha seguida, lembra uma vez por dia e conta quando v
   if (!volta) throw new Error("Aviso ausente.");
   situacoes = marcarAvisado(situacoes, volta, em(1504));
   expect([passar(1505, bom, { item: "DISCO", ok: true }), falhando("ENDERECO", situacoes.ENDERECO)]).toEqual([null, false]);
+  // O vigia religado três vezes seguidas junto com o sistema não conta como queda, mas disco cheio conta desde a primeira volta.
+  for (const minuto of [1506, 1507, 1508]) expect(passar(minuto, ...aoLigar([caiu]))).toBeNull();
+  expect(passar(1509, ...aoLigar([caiu, { item: "DISCO", ok: false, detalhe: "Resta 1 GB de 50 GB." }]))?.itens).toEqual(["DISCO"]);
 });
 
 it("cópia velha é problema, falha passageira não", () => {
@@ -69,6 +72,9 @@ it("cópia velha é problema, falha passageira não", () => {
     { item: "COPIA_EXTERNA", ok: false, detalhe: "Nenhuma foi feita até agora." }, { item: "ENSAIO", ok: false, detalhe: "Nenhuma cópia foi conferida até agora." },
   ]);
   expect(conferirCopias(velho, false, agora).map(({ item }) => item)).toEqual(["COPIA", "ENSAIO"]);
+  // Cópia que nunca funcionou não espera três horas para ser contada.
+  const recusada: EstadoCopias = { ...estado, EXTERNO: { ultima_em: null, arrumado_em: null, erro: "O balde não existe." } };
+  expect(conferirCopias(recusada, true, agora)[1]).toEqual({ item: "COPIA_EXTERNA", ok: false, detalhe: "Nenhuma foi feita até agora. O balde não existe." });
 });
 
 it("a saúde da nuvem é boa só com o banco na versão do programa, e o vigia manda o e-mail quando ela cai e quando volta", async () => {

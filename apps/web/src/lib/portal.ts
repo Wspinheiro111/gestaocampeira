@@ -10,7 +10,7 @@ import { nomeForca } from "./telas-midia";
 export type ModalidadePublica = RodeioPublico["modalidades"][number];
 export type Aba = "placar" | "inscricao";
 export const caminhoPublico = (slug: string, resto = "") => `/api/v1/publico/rodeios/${encodeURIComponent(slug)}${resto}`;
-export const lerRodeio = async (slug: string, base: string, sinal?: AbortSignal) => rodeioPublicoSchema.parse(await requisitar(caminhoPublico(slug), undefined, undefined, base, sinal));
+export const lerRodeio = async (slug: string, base: string, sinal?: AbortSignal, cabecalhos?: Readonly<Record<string, string>>) => rodeioPublicoSchema.parse(await requisitar(caminhoPublico(slug), undefined, undefined, base, sinal, cabecalhos));
 
 /** Antes da prova a página abre na inscrição; com o rodeio correndo, no placar. O endereço pode pedir outra aba. */
 export function abaDe(rodeio: Pick<RodeioPublico, "status">, pedida: string | null): Aba {

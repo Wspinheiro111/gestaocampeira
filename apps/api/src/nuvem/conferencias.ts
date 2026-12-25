@@ -54,10 +54,10 @@ async function conferirDisco(pastas: readonly string[]): Promise<Conferencia> {
   return { item: "DISCO", ok: true };
 }
 
-/** Uma falha solta não é notícia, porque dali a 15 minutos há outra tentativa. O que conta é há quanto tempo existe uma cópia boa. */
+/** Uma falha solta não é notícia, porque dali a 15 minutos há outra tentativa. O que conta é há quanto tempo existe uma cópia boa. Se nunca houve uma, a primeira falha já conta. */
 export function conferirCopias(estado: EstadoCopias, temExterno: boolean, agora: number): Conferencia[] {
   const idade = (item: Item, em: string | null, limite: number, erro: string | null, nunca: string): Conferencia => {
-    if (agora - Date.parse(em ?? estado.desde) < limite) return { item, ok: true };
+    if (agora - Date.parse(em ?? estado.desde) < limite && (em !== null || erro === null)) return { item, ok: true };
     return { item, ok: false, detalhe: `${em ? `A última foi em ${quando(em)}.` : nunca}${erro ? ` ${erro}` : ""}` };
   };
   return [
@@ -70,7 +70,7 @@ export function conferirCopias(estado: EstadoCopias, temExterno: boolean, agora:
 export async function conferirNuvem(nuvem: Nuvem, estado: EstadoCopias): Promise<Conferencia[]> {
   const [endereco, telas, certificado, disco] = await Promise.all([
     abrir("ENDERECO", `${nuvem.api}/api/v1/saude`, async (resposta) => resposta.ok && (await resposta.text()).includes('"OK"')),
-    abrir("TELAS", `${nuvem.portal}/`, async (resposta) => { await resposta.body?.cancel(); return resposta.ok; }),
+    abrir("TELAS", `${nuvem.portal}/`, async (resposta) => { await resposta.arrayBuffer(); return resposta.ok; }),
     conferirCertificado(nuvem.portal), conferirDisco([dirname(nuvem.banco), nuvem.copias]),
   ]);
   return [endereco, telas, ...certificado, disco, ...conferirCopias(estado, nuvem.externo !== null, Date.now())];

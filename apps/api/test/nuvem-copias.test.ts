@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { openDatabase, tenants } from "@gestao-campeira/db";
 import { lerNuvem } from "../src/nuvem/ambiente.js";
 import type { Nuvem } from "../src/nuvem/ambiente.js";
-import { listarCofre } from "../src/nuvem/cofre.js";
+import { garantirCofre, listarCofre } from "../src/nuvem/cofre.js";
 import { atualizarParaEstaVersao, copiar, ensaiar, lerEstadoCopias, restaurar, voltarBanco } from "../src/nuvem/copia.js";
 import { FOLGA_DO_DIARIO } from "../src/nuvem/restauro.js";
 import { prepararBancos } from "./apoio-bancos.js";
@@ -45,6 +46,19 @@ it("a configuração errada é explicada antes de qualquer cópia", () => {
   expect(() => lerNuvem({ ...base, COPIA_EXTERNA: "s3:https://servidor/balde" })).toThrow(/COPIA_CHAVE e COPIA_SEGREDO/);
   expect(lerNuvem({ ...base, COPIA_EXTERNA: "s3:https://servidor/balde", COPIA_CHAVE: "chave", COPIA_SEGREDO: "segredo" }).externo).toMatchObject({ repositorio: "s3:https://servidor/balde", chave: "chave" });
 });
+
+it("chave recusada e balde que não existe são contados em segundos, sem a insistência do restic", async () => {
+  let codigo = "";
+  const guarda = createServer((_pedido, resposta) => { resposta.writeHead(codigo === "NoSuchBucket" ? 404 : 403, { "content-type": "application/xml" }).end(`<?xml version="1.0"?><Error><Code>${codigo}</Code><Message>${codigo === "NoSuchBucket" ? "The specified bucket does not exist." : "The request signature we calculated does not match the signature you provided."}</Message></Error>`); });
+  await new Promise<void>((pronto) => { guarda.listen(0, "127.0.0.1", pronto); });
+  const endereco = guarda.address();
+  if (!endereco || typeof endereco === "string") throw new Error("Porta ausente.");
+  const pasta = await mkdtemp(join(tmpdir(), "campeira-cofre-")), cofre = { nome: "EXTERNO", repositorio: `s3:http://127.0.0.1:${endereco.port}/copias`, senha: "s".repeat(40), cache: join(pasta, "cache"), chave: "chave", segredo: "errado" } as const;
+  try {
+    codigo = "SignatureDoesNotMatch"; await expect(garantirCofre(cofre, pasta)).rejects.toThrow("Não foi possível abrir as cópias fora do servidor: a chave não foi aceita. Confira COPIA_CHAVE e COPIA_SEGREDO");
+    codigo = "NoSuchBucket"; await expect(listarCofre(cofre, pasta)).rejects.toThrow("o balde não existe. Crie com esse nome no painel de quem guarda as cópias");
+  } finally { guarda.closeAllConnections(); await new Promise((pronto) => { guarda.close(pronto); }); await rm(pasta, { recursive: true, force: true }); }
+}, 90_000);
 
 it("atualizar o banco guarda uma foto antes, e ela volta se a versão nova não ligar", async () => {
   await renomear("CTG de Antes");

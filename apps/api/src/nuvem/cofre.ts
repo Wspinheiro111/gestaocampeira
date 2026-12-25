@@ -14,6 +14,13 @@ const MAQUINA = "campeira-nuvem", MINUTO = 60_000;
 /** Quinze em quinze minutos nas últimas 6 horas, uma por hora em 2 dias e uma por dia em 35. */
 const PRAZOS = ["--keep-within", "6h", "--keep-within-hourly", "2d", "--keep-within-daily", "35d"];
 const SEM_COFRE = 10, OCUPADO = 11, SENHA_ERRADA = 12;
+/** O restic insiste por 15 minutos quando não consegue nem abrir o cofre, mesmo com chave errada. Na quarta recusa, uns 10 segundos depois, já não é a internet que piscou. */
+const INSISTIR = 4, NAO_ABRIU = /^\w+\(<config\/>\) returned error, retrying after [^:]+: (.+)$/gm;
+const MOTIVOS: readonly [RegExp, string][] = [
+  [/bucket does not exist/i, "o balde não existe. Crie com esse nome no painel de quem guarda as cópias, ou corrija COPIA_EXTERNA"],
+  [/signature|access key/i, "a chave não foi aceita. Confira COPIA_CHAVE e COPIA_SEGREDO"],
+  [/no such host/i, "o endereço não existe. Confira COPIA_EXTERNA"],
+];
 
 type Execucao = { codigo: number; saida: string; erro: string };
 /** Senha e chave vão pelo ambiente do restic, que só recebe o necessário, e nunca na linha de comando, que qualquer programa do servidor enxerga. */
@@ -22,9 +29,19 @@ function restic(cofre: Cofre, argumentos: string[], limiteMs: number, trabalho: 
   if (cofre.chave && cofre.segredo) { env.AWS_ACCESS_KEY_ID = cofre.chave; env.AWS_SECRET_ACCESS_KEY = cofre.segredo; }
   if (process.env.RESTIC_CACERT) env.RESTIC_CACERT = process.env.RESTIC_CACERT;
   return new Promise((resolver, rejeitar) => {
+    let desistiu: string | null = null, avisos = "";
     const processo = execFile("restic", ["--retry-lock", "5m", ...argumentos], { env, timeout: limiteMs, maxBuffer: 64 * 1024 * 1024 }, (falha, saida, erro) => {
       if (falha?.code === "ENOENT") { rejeitar(new ErroNuvem("O programa restic, que guarda as cópias, não está instalado.")); return; }
-      resolver({ codigo: falha === null ? 0 : processo.exitCode ?? 1, saida, erro: falha?.killed ? `passou de ${Math.round(limiteMs / MINUTO)} minutos` : erro });
+      resolver({ codigo: falha === null ? 0 : processo.exitCode ?? 1, saida, erro: desistiu ?? (falha?.killed ? `passou de ${Math.round(limiteMs / MINUTO)} minutos` : erro) });
+    });
+    processo.stderr?.on("data", (parte: string) => {
+      if (desistiu !== null) return;
+      avisos = (avisos + parte).slice(-8_000);
+      const recusas = [...avisos.matchAll(NAO_ABRIU)];
+      if (recusas.length < INSISTIR) return;
+      const causa = recusas.at(-1)?.[1] ?? "";
+      desistiu = MOTIVOS.find(([sinal]) => sinal.test(causa))?.[1] ?? causa;
+      processo.kill();
     });
   });
 }

@@ -31,6 +31,9 @@ export const quando = (instante: string): string => hora.format(new Date(instant
 const minuscula = (frase: string): string => frase.charAt(0).toLowerCase() + frase.slice(1);
 export const falhando = (item: Item, situacao: Situacao | undefined): boolean => situacao !== undefined && situacao.falhas >= SEGUIDAS[item];
 
+/** O vigia liga junto com o resto. Na primeira volta, o que ainda está subindo não conta como queda: três trocas de configuração seguidas virariam um aviso falso. */
+export const aoLigar = (conferencias: readonly Conferencia[]): Conferencia[] => conferencias.filter(({ item, ok }) => ok || SEGUIDAS[item] === 1);
+
 /** Item que não foi conferido desta vez continua como estava. */
 export function avaliar(anterior: Situacoes, conferencias: readonly Conferencia[], agora: string): Situacoes {
   const situacoes: Situacoes = { ...anterior };

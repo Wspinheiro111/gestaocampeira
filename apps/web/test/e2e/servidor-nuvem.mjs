@@ -70,8 +70,8 @@ export async function montarServidor({ asaas = null } = {}) {
     // Serviço de fora que espera o sinal de vida.
     const sinais = [], ouvinte = createServer((chegou, resposta) => { sinais.push(chegou.url); resposta.end("ok"); }); await new Promise(pronto => ouvinte.listen(0, CASA, pronto)); fechaduras.push(() => new Promise(pronto => ouvinte.close(pronto)));
 
-    // Portas de entrada de cada serviço de fora, com o nome e o certificado que eles teriam.
-    await writeFile(join(internet, "porta.Caddyfile"), `{\n\tadmin off\n\tauto_https off\n}\n${[["sinal.campeira.test", `${CASA}:${ouvinte.address().port}`], ...(asaas ? [["api-sandbox.asaas.com", `${CASA}:${asaas.porta}`]] : [])].map(([nome, destino]) => `https://${nome} {\n\ttls /teste/fora.crt /teste/fora.key\n\treverse_proxy ${destino}\n}\n`).join("")}`);
+    // Portas de entrada de cada serviço de fora, com o nome e o certificado que eles teriam. O Caddy joga fora cabeçalho com "_", e a chave do Asaas vai em `access_token`.
+    await writeFile(join(internet, "porta.Caddyfile"), `{\n\tadmin off\n\tauto_https off\n\tservers {\n\t\texpected_underscore_headers access_token\n\t}\n}\n${[["sinal.campeira.test", `${CASA}:${ouvinte.address().port}`], ...(asaas ? [["api-sandbox.asaas.com", `${CASA}:${asaas.porta}`]] : [])].map(([nome, destino]) => `https://${nome} {\n\ttls /teste/fora.crt /teste/fora.key\n\treverse_proxy ${destino}\n}\n`).join("")}`);
     const caddy = /image: (caddy:\S+)/.exec(await readFile(join(raiz, "infra/docker-compose.cloud.yml"), "utf8"))[1];
     await ligar("porta", caddy, ["--network-alias", "sinal.campeira.test", "--network-alias", "api-sandbox.asaas.com", "-v", `${internet}:/teste:ro`, "-v", `${internet}/porta.Caddyfile:/etc/caddy/Caddyfile:ro`]);
     const balde = await ligar("balde", BALDE, ["--network-alias", "s3.campeira.test", "-v", `${internet}:/teste:ro`, "-v", "/dados", "-e", `ROOT_ACCESS_KEY=${COPIAS.chave}`, "-e", `ROOT_SECRET_KEY=${COPIAS.segredo}`], ["--port", ":443", "--cert", "/teste/fora.crt", "--key", "/teste/fora.key", "posix", "/dados"]);
@@ -108,6 +108,7 @@ export async function montarServidor({ asaas = null } = {}) {
     });
     /** Muda o repositório de origem, como quem envia código novo. Devolve a versão que o servidor vai mostrar. */
     const enviarCodigo = async (mensagem, mudar) => { await mudar(origem, trocar); await git(origem, "add", "-A"); await git(origem, "commit", "-q", "-m", mensagem); return (await git(origem, "rev-parse", "--short=10", "HEAD")).trim(); };
+    const desfazerCodigo = () => git(origem, "revert", "--no-edit", "HEAD");
 
     // Quem chega de fora. O nome aponta para esta máquina, e o certificado é conferido como qualquer navegador conferiria.
     const confia = new Agent({ ca: raizDaNuvem, keepAlive: false, lookup: (_nome, opcoes, pronto) => { if (opcoes.all) pronto(null, [{ address: "127.0.0.1", family: 4 }]); else pronto(null, "127.0.0.1", 4); } });
@@ -128,6 +129,6 @@ export async function montarServidor({ asaas = null } = {}) {
     const servidorNovo = async () => { await sumirComOServidor(); servidor = join(pasta, "servidor-novo"); casa = { CAMPEIRA_CONFIG: join(pasta, "etc-novo"), CAMPEIRA_DADOS: join(pasta, "var-novo") }; await git(origem, "clone", "-q", origem, servidor); };
     const dados = (...partes) => join(casa.CAMPEIRA_DADOS, ...partes), configuracao = async () => Object.fromEntries((await readFile(join(casa.CAMPEIRA_CONFIG, "nuvem.env"), "utf8")).split("\n").filter(linha => /^[A-Z]/.test(linha)).map(linha => [linha.slice(0, linha.indexOf("=")), linha.slice(linha.indexOf("=") + 1)]));
     const servico = async nome => (await docker("ps", "-aq", "--filter", `label=com.docker.compose.project=${PROJETO}`, "--filter", `label=com.docker.compose.service=${nome}`, "--filter", "label=com.docker.compose.oneoff=False")).trim();
-    return { pasta, origem, internet, nuvem, enviarCodigo, pedir, api, abrirNavegador, servidorNovo, dados, configuracao, servico, cartas, correio, sinais, balde, raizDaNuvem, CASA, marca, rodar, get servidor() { return servidor; }, fechar };
+    return { pasta, origem, internet, nuvem, enviarCodigo, desfazerCodigo, pedir, api, abrirNavegador, servidorNovo, dados, configuracao, servico, cartas, correio, sinais, balde, raizDaNuvem, CASA, marca, rodar, get servidor() { return servidor; }, fechar };
   } catch (erro) { await fechar().catch(() => undefined); throw erro; }
 }

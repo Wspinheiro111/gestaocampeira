@@ -45,7 +45,7 @@ try {
   etapa("Ele monta o rodeio e abre as inscrições.");
   await abrirComSenha(celular, "/painel/cadastro", PATRAO, SENHA_PATRAO); await botao("Novo rodeio", celular).click(); await campo("Nome do rodeio", celular).fill(NOME_RODEIO); await campo("Parque", celular).fill("Parque da Porteira"); await campo("Cidade", celular).fill("Vacaria"); await campo("Primeiro dia", celular).fill(daquiA(30)); await campo("Último dia", celular).fill(daquiA(32));
   await botao("Criar o rodeio", celular).click(); await recado(`${NOME_RODEIO} criado.`, celular); await botao("Abrir Canchas", celular).click(); await campo("Nome", celular).fill("Cancha da Figueira"); await campo("Código", celular).fill("C1"); await botao("Incluir a cancha", celular).click(); await recado("Cancha da Figueira incluída.", celular);
-  const aba = nome => celular.getByRole("navigation", { name: "Áreas do cadastro" }).getByRole("button", { name: nome, exact: true }).click(); await aba("Provas"); await botao("Incluir prova", celular).click(); await botao("Usar o modelo Laço Peão", celular).click();
+  const aba = nome => celular.getByRole("navigation", { name: "Áreas do cadastro" }).getByRole("button", { name: nome, exact: true }).click(); await aba("Provas"); await botao("Incluir prova", celular).click(); await botao("Laço individual", celular).click(); await botao("Usar o modelo Laço Peão", celular).click();
   await campo("Pela internet, em reais", celular).fill("120,00"); await campo("Na secretaria, em reais", celular).fill("150,00"); await campo("Cancha", celular).selectOption({ label: "Cancha da Figueira" }); await botao("Incluir a prova", celular).click(); await recado("Laço Peão incluída.", celular);
   await aba("Preparação"); await botao("Abrir as inscrições…", celular).click(); await botao("Abrir agora", celular.getByRole("group", { name: "Confirmar a abertura" })).click(); await recado("Inscrições abertas.", celular); await capturar(celular, "3-inscricoes-abertas");
 
@@ -59,7 +59,7 @@ try {
   parque = await montarParque({ pasta: servidor.pasta, publicada: { dominio: DOMINIO, autoridade: join(servidor.pasta, "raiz-da-nuvem.pem") } }); computador = await parque.ligarMaquina("secretaria-01", NUMERO);
   await abrirComSenha(celular, "/painel/computadores", PATRAO, SENHA_PATRAO); await campo("Nome do computador", celular).fill(COMPUTADOR); await botao("Gerar o código", celular).click(); const quadro = celular.getByRole("region", { name: `Instalar ${COMPUTADOR}`, exact: true }); await quadro.waitFor(); const comando = (await quadro.getByText(/^wget -qO- /).first().innerText()).trim(); await capturar(celular, "6-comando");
   assert.ok(comando.startsWith(`wget -qO- ${ORIGEM}/instalar | sudo bash -s -- `), comando); certo(await computador.digitar(comando), `${COMPUTADOR}, de ${NOME_CTG}.`, `Endereço para os aparelhos: https://${NUMERO}`, "> Instalação pronta", "O painel já mostra esta conferência.");
-  const instalado = celular.getByRole("region", { name: COMPUTADOR, exact: true }); await instalado.getByText(`https://${NUMERO}`, { exact: false }).first().waitFor({ timeout: 25_000 }); await capturar(celular, "7-instalado");
+  const instalado = celular.getByRole("region", { name: COMPUTADOR, exact: true }); await instalado.getByRole("link", { name: `https://${NUMERO}`, exact: true }).waitFor({ timeout: 25_000 }); await capturar(celular, "7-instalado");
   // O rodeio que ele vai carregar é o do CTG novo, e só espera o pré-voo.
   const espera = await computador.digitar("sudo campeira carregar"); assert.notEqual(espera.codigo, 0); assert.ok(espera.saida.includes(`Ainda não começou: ${NOME_RODEIO}`), espera.saida);
 
@@ -69,5 +69,6 @@ try {
   etapa("Do zero ao computador do parque: CTG, conta, rodeio, inscrição paga e instalação, só por telas e comandos. O Asaas é uma imitação local.");
 } catch (erro) {
   if (capturas) for (const contexto of navegador?.navegador.contexts() ?? []) for (const pagina of contexto.pages()) { await mkdir(capturas, { recursive: true }); await pagina.screenshot({ path: join(capturas, `falhou-${Date.now()}.png`), fullPage: true }).catch(() => undefined); }
+  if (servidor) console.error(await servidor.rodar("bash", ["-c", 'for nome in api vigia; do echo "== $nome"; docker logs --tail 40 "campeira-nuvem-$nome-1" 2>&1; done']).catch(() => "Sem registros da nuvem."));
   if (computador) console.error(await parque.diario(computador)); throw erro;
 } finally { await navegador?.navegador.close(); await parque?.fechar(); await servidor?.fechar(); await asaas.fechar(); }

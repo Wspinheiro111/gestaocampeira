@@ -12,6 +12,7 @@ import { BANCO, CONFIGURACAO, conferirBanco, conferirFoto, fecharInteiro, fotogr
 import type { Manifesto } from "./foto.js";
 import { migracaoDoPrograma, migrar } from "./migracoes.js";
 import { adiantarDiario } from "./restauro.js";
+import { umaPorVez } from "./trava.js";
 
 const instante = z.iso.datetime();
 const cofreSchema = z.object({ ultima_em: instante.nullable(), arrumado_em: instante.nullable(), erro: z.string().nullable() });
@@ -44,9 +45,15 @@ async function comPasta<T>(nuvem: Nuvem, nome: string, fazer: (pasta: string) =>
   try { return await fazer(pasta); } finally { await rm(pasta, { recursive: true, force: true }); }
 }
 
+/**
+ * O vigia e quem usa o comando mexem nos mesmos cofres. Dois que abrissem juntos um cofre ainda por criar poriam duas chaves nele, e ele não abriria mais.
+ * Uma cópia que demora, a primeira para fora, pode levar horas numa internet lenta.
+ */
+const naVez = <T>(nuvem: Nuvem, fazer: () => Promise<T>): Promise<T> => umaPorVez(join(nuvem.estado, ".trava"), 3 * 3600, fazer);
+
 /** Fotografa a nuvem uma vez e guarda a mesma foto em cada cofre. Um cofre que falha não impede o outro. */
-export async function copiar(nuvem: Nuvem): Promise<{ cofre: Cofre["nome"]; erro: string | null }[]> {
-  return comPasta(nuvem, "foto", async (pasta) => {
+export const copiar = (nuvem: Nuvem): Promise<{ cofre: Cofre["nome"]; erro: string | null }[]> => naVez(nuvem, () =>
+  comPasta(nuvem, "foto", async (pasta) => {
     const cofres = cofresDa(nuvem);
     let foto: Manifesto;
     try { foto = await fotografar(nuvem, pasta); }
@@ -69,11 +76,10 @@ export async function copiar(nuvem: Nuvem): Promise<{ cofre: Cofre["nome"]; erro
       feitos.push({ cofre: cofre.nome, erro });
     }
     return feitos;
-  });
-}
+  }));
 
 /** Uma cópia só vale depois que alguém a abriu. Todo dia a mais nova é trazida de volta, do cofre de fora quando há um, e conferida inteira. */
-export async function ensaiar(nuvem: Nuvem): Promise<Manifesto> {
+export const ensaiar = (nuvem: Nuvem): Promise<Manifesto> => naVez(nuvem, async () => {
   const cofre = nuvem.externo ?? nuvem.local;
   try {
     return await comPasta(nuvem, "ensaio", async (pasta) => {
@@ -88,7 +94,7 @@ export async function ensaiar(nuvem: Nuvem): Promise<Manifesto> {
     await anotar(nuvem, (estado) => ({ ...estado, ensaio: { ...estado.ensaio, cofre: cofre.nome, erro: contar(erro) } }));
     throw erro;
   }
-}
+});
 
 /** Uma pasta por vez que algo é guardado, com a hora no nome. */
 async function novaGuardada(nuvem: Nuvem, sufixo = ""): Promise<string> {

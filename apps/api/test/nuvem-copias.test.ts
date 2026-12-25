@@ -125,6 +125,16 @@ describe.skipIf(!temRestic && !process.env.CI)("com o restic", () => {
     expect(await readFile(join(pasta, "recuperada.env"), "utf8")).toBe(await readFile(join(pasta, "nuvem.env"), "utf8"));
   }, 120_000);
 
+  it("duas cópias pedidas ao mesmo tempo esperam a vez, mesmo com o cofre ainda por criar", async () => {
+    // É o que acontece quando alguém liga a cópia de fora: o vigia recomeça e copia, e o comando copia também.
+    const daVez = [{ cofre: "LOCAL", erro: null }, { cofre: "EXTERNO", erro: null }];
+    expect(await Promise.all([copiar(nuvem), copiar(nuvem), copiar(nuvem)])).toEqual([daVez, daVez, daVez]);
+    // Uma chave só em cada cofre. Com duas, a que não é a do cofre pode ser tentada primeiro, e ele não abre mais.
+    for (const cofre of ["fora", "copias/cofre"]) expect(await readdir(join(pasta, cofre, "keys"))).toHaveLength(1);
+    expect(await listarCofre(nuvem.externo ?? nuvem.local, nuvem.trabalho)).toHaveLength(3);
+    await ensaiar(nuvem);
+  }, 120_000);
+
   it("um cofre com defeito não impede o outro, e o motivo fica anotado", async () => {
     await copiar(nuvem);
     const outraSenha: Nuvem = { ...nuvem, externo: { ...nuvem.local, nome: "EXTERNO", repositorio: join(pasta, "fora"), senha: "uma-senha-bem-diferente-daquela-que-fechou" } };

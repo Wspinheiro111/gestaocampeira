@@ -50,8 +50,9 @@ function recusar(cofre: Cofre, fazendo: string, { codigo, erro, saida }: Execuca
   const lugar = ONDE[cofre.nome];
   if (codigo === SENHA_ERRADA) throw new ErroNuvem(`A senha não abre as cópias guardadas ${lugar}. COPIA_SENHA tem de ser a mesma de quando elas começaram.`);
   if (codigo === OCUPADO) throw new ErroNuvem(`As cópias guardadas ${lugar} estão ocupadas por outra tarefa.`);
-  // O restic conta a falha de rede e de permissão em inglês, na última linha.
-  throw new ErroNuvem(`Não foi possível ${fazendo} ${lugar}: ${(erro || saida).trim().split("\n").at(-1)?.slice(0, 300) || `código ${codigo}`}`);
+  // O restic conta a falha de rede e de permissão em inglês, na última linha. Quando a resposta foi pedida em JSON, a frase vem dentro dele.
+  const ultima = (erro || saida).trim().split("\n").at(-1) ?? "", frase = /"message":"((?:[^"\\]|\\.)*)"/.exec(ultima)?.[1] ?? ultima;
+  throw new ErroNuvem(`Não foi possível ${fazendo} ${lugar}: ${frase.slice(0, 300) || `código ${codigo}`}`);
 }
 
 /** Abre o cofre. Na primeira vez ele ainda não existe e é criado. */

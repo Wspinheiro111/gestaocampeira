@@ -13,7 +13,7 @@ O Hub é o único que escreve durante o rodeio. Se o notebook queimar, molhar ou
 
 ### Copiar o banco
 
-Com o Hub desligado, copie do disco os três arquivos do banco: o que está em `HUB_DATABASE_URL` e os de mesmo nome terminados em `-wal` e `-shm`. O `-wal` pode ter as últimas armadas; sem ele, elas ficam para trás. No outro computador use a mesma configuração, inclusive o mesmo `HUB_DEVICE_ID`, e não ligue mais o antigo.
+Com o Hub desligado, copie do disco os três arquivos do banco: o que está em `HUB_DATABASE_URL` (`/var/lib/campeira/banco/hub.db` no computador instalado com código) e os de mesmo nome terminados em `-wal` e `-shm`. O `-wal` pode ter as últimas armadas; sem ele, elas ficam para trás. No outro computador use a mesma configuração, inclusive o mesmo `HUB_DEVICE_ID`, e não ligue mais o antigo.
 
 ## O que se perde na troca pelo painel
 
@@ -27,12 +27,7 @@ Com a internet funcionando, o Hub envia a cada 2,5 segundos, e a perda tende a s
 
 ## Deixe um reserva pronto
 
-Trocar no meio da prova só é rápido se o segundo computador já estiver preparado. Antes do rodeio:
-
-1. Instale a mesma versão do sistema, com as telas compiladas para os mesmos endereços.
-2. Guarde em lugar seguro, fora do notebook principal, as chaves `JWT_SECRET` e `HUB_SYNC_TOKEN` e o resto da configuração. Com o mesmo `JWT_SECRET`, ninguém precisa entrar de novo.
-3. Copie a pasta de dados do Caddy. O endereço `https://` da rede do parque usa um certificado criado pelo próprio notebook (`tls internal` em `infra/Caddyfile.lan`), e os tablets só confiam nele. Sem essa cópia, é preciso instalar o certificado novo em cada aparelho. A pasta é `%AppData%\Caddy` no Windows e `~/.local/share/caddy` no Linux. Ela contém chave privada: trate como senha.
-4. Teste a impressora no reserva.
+Trocar no meio da prova só é rápido se o segundo computador já estiver preparado. Antes do rodeio, [instale o reserva](instalacao-do-parque.md) com um código próprio e teste a impressora nele. O certificado é do CTG, então os aparelhos já confiam no reserva.
 
 ## Trocar
 
@@ -41,18 +36,22 @@ Trocar no meio da prova só é rápido se o segundo computador já estiver prepa
 1. Confere até onde a nuvem recebeu.
 2. Marca que o computador antigo está desligado, escreve o motivo e confirma. Se chegar registro novo enquanto a pessoa confere, a troca para: o antigo ainda está vivo.
 
-A tela passa a mostrar a identificação do computador novo e o comando para refazer o rodeio.
+Se houver reserva instalado, a tela pede para escolher qual entra. Se não houver, a troca é registrada do mesmo jeito e a tela gera o código para instalar um computador agora.
 
-**No computador novo**, quem cuida da instalação:
+**No computador que entra**, com internet e na rede dos aparelhos:
 
-1. Cria um banco vazio: `DATABASE_URL=<o mesmo valor de HUB_DATABASE_URL> pnpm db:migrate`.
-2. Configura as mesmas chaves do antigo, `CLOUD_API_URL`, `PUBLIC_PORTAL_URL`, a impressora e o `HUB_DEVICE_ID` que a tela mostrou.
-3. Liga o Hub, as telas e o Caddy, com internet e no mesmo endereço da rede.
-4. Roda o comando da tela: `pnpm --filter @gestao-campeira/hub-lan recuperar <rodeio>`.
+1. Confirme que o antigo está fora da tomada e da rede.
+2. Rode `sudo campeira carregar`. Se ele acabou de ser instalado com o código da troca, o próprio comando de instalação já faz isso.
 
-O rodeio inteiro fica pronto, ou nada é gravado. Se a internet ou a energia cair no meio, é só repetir. O comando não toca em banco que já tenha algum rodeio.
+Ele refaz o rodeio com a cópia da nuvem e passa a atender no endereço do antigo. Ninguém precisa mexer nos tablets.
+
+O rodeio inteiro fica pronto, ou nada é gravado. Se a internet ou a energia cair no meio, é só repetir. O programa não toca em banco que já tenha algum rodeio.
 
 Entre ligar o Hub e o comando terminar, ele responde `503` com o código `HUB_SEM_RODEIO` a tudo que não seja carga, sincronização ou pré-voo. Os tablets e as telas esperam com o aviso "O computador do parque ainda está sem o rodeio", sem perder a sessão nem as armadas guardadas, e voltam sozinhos quando o rodeio chega. Isso vale também no dia da instalação, antes da primeira carga.
+
+### Computador instalado à mão
+
+Quem não usa o código cria um banco vazio com `DATABASE_URL=<o mesmo valor de HUB_DATABASE_URL> pnpm db:migrate`, repete a configuração do antigo com o `HUB_DEVICE_ID` que a tela mostrou, liga o Hub, as telas e o Caddy no mesmo endereço da rede e roda o comando da tela: `pnpm --filter @gestao-campeira/hub-lan recuperar <rodeio>`. O reserva preparado assim precisa também da pasta de dados do Caddy do principal (`~/.local/share/caddy`), que tem chave privada. Sem ela, cada aparelho pede um certificado novo.
 
 **Na cancha:**
 
@@ -87,7 +86,7 @@ A autoridade do rodeio continua imutável no banco, com uma única saída: uma t
 - **Equipe.** O que mudou na nuvem depois do início, como um PIN, não chega ao computador novo. Ele volta com o que o antigo tinha.
 - **Data de cadastro.** A data em que uma pessoa foi cadastrada pode vir com o horário da nuvem, e não o do balcão.
 - **O pré-voo não é refeito.** Impressora, tablets e rede precisam ser conferidos à mão no computador novo.
-- **Não foi ensaiado com notebooks, tablets e rede reais.** A cópia do certificado do Caddy também não foi testada.
+- **Não foi ensaiado com notebooks, tablets e rede reais.** No computador instalado à mão, a cópia do certificado do Caddy também não foi testada.
 
 ## O que foi testado
 
@@ -98,3 +97,4 @@ A autoridade do rodeio continua imutável no banco, com uma única saída: uma t
 | `apps/hub-lan/test/troca-do-computador.test.ts` | Dois processos reais do Hub. O antigo cai sem internet, o novo assume, os aparelhos esperam enquanto ele está vazio e seguem com a mesma sessão, e o antigo, religado, não manda mais. Também a cópia do banco para outro computador, sem perda. |
 | `apps/hub-lan/test/chaos-parity.test.ts` | O rodeio de 1.200 armadas refeito em outro computador, com queda de energia no meio. Levou 6,4 segundos para 1.604 registros na máquina de testes. |
 | `apps/web/test/e2e/troca-do-computador.mjs` | O caminho completo pelas telas, com o tablet do jurado aberto. |
+| `apps/web/test/e2e/instalacao.mjs` | A troca entre duas máquinas instaladas com um comando: o reserva assume o endereço, e o tablet continua aberto na mesma página, com o mesmo certificado. |

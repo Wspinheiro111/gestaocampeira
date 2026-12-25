@@ -138,6 +138,26 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:comissao
       - name: Validar troca do computador do parque no meio do rodeio
         run: pnpm --filter @gestao-campeira/web test:e2e:troca
+  computador-do-parque:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright e o cofre de certificados
+        run: |
+          pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Validar a tela dos computadores do parque
+        run: pnpm --filter @gestao-campeira/web test:e2e:computadores
+      - name: Instalar com um comando em máquinas vazias, com queda de internet, de luz e troca de computador
+        run: pnpm --filter @gestao-campeira/web test:e2e:instalacao
   caos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

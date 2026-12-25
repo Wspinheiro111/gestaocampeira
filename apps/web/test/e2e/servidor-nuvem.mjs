@@ -133,11 +133,14 @@ export async function montarServidor({ asaas = null, vizinho = false } = {}) {
     });
     const api = async (caminho, { token, dados, metodo = dados ? "POST" : "GET", cabecalhos = {} } = {}) => { const resposta = await pedir(`${ORIGEM}/api/v1${caminho}`, { method: metodo, headers: { ...(dados ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...cabecalhos }, ...(dados ? { body: JSON.stringify(dados) } : {}) }); return { status: resposta.status, corpo: resposta.texto ? JSON.parse(resposta.texto) : null }; };
 
-    /** Navegador que só acredita na autoridade que assinou o endereço da nuvem. */
+    /**
+     * Navegador que só acredita na autoridade que assinou o endereço da nuvem.
+     * Ele mora na mesma máquina que o servidor, e cada contêiner que nasce muda a rede dela: em HTTP/2 o Chrome derruba o que estiver no meio (ERR_NETWORK_CHANGED), o que não acontece com quem chega de fora.
+     */
     const confiado = join(pasta, "navegador"), cofre = join(confiado, ".pki/nssdb"); await mkdir(cofre, { recursive: true }); await writeFile(join(pasta, "raiz-da-nuvem.pem"), raizDaNuvem);
     await rodar("certutil", ["-d", `sql:${cofre}`, "-N", "--empty-password"]); await rodar("certutil", ["-d", `sql:${cofre}`, "-A", "-t", "C,,", "-n", "nuvem", "-i", join(pasta, "raiz-da-nuvem.pem")]);
     const abrirNavegador = async (opcoes = {}) => {
-      const navegador = await chromium.launch({ headless: true, env: { ...process.env, HOME: confiado }, args: ["--no-proxy-server", `--host-resolver-rules=MAP ${DOMINIO} 127.0.0.1`], ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) });
+      const navegador = await chromium.launch({ headless: true, env: { ...process.env, HOME: confiado }, args: ["--no-proxy-server", "--disable-http2", `--host-resolver-rules=MAP ${DOMINIO} 127.0.0.1`], ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) });
       const contexto = await navegador.newContext({ locale: "pt-BR", timezoneId: "America/Sao_Paulo", viewport: { width: 1280, height: 900 }, ...opcoes }); contexto.setDefaultTimeout(20_000); return { navegador, contexto };
     };
     /** Um servidor vazio no lugar do que se perdeu: outra pasta, outro clone, nada do anterior. */

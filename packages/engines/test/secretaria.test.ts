@@ -65,6 +65,8 @@ it("não conta equipe pulada nem W.O. assinado como descanso ao encaixar", () =>
   expect(posicao([na("a", "CONCLUIDO", "2026-12-05T10:00:00.000Z", "H"), na("w", "CONCLUIDO", null), na("b", "NA_BRETE", "2026-12-05T10:05:00.000Z"), ...espera(3)], 5)).toBeNull();
   // Rechamada corre fora da posição do sorteio: A foi a última a laçar, embora seja a primeira da lista.
   expect(posicao([na("a", "CONCLUIDO", "2026-12-05T10:10:00.000Z", "H"), na("c", "CONCLUIDO", "2026-12-05T10:00:00.000Z"), na("d", "CONCLUIDO", "2026-12-05T10:05:00.000Z"), na("b", "NA_BRETE", "2026-12-05T10:15:00.000Z"), ...espera(3)], 5)).toBeNull();
+  // Quem está na brete conta sempre, ainda que o horário da chamada não tenha sido gravado.
+  expect(posicao([na("c", "CONCLUIDO", "2026-12-05T10:00:00.000Z"), na("b", "NA_BRETE", null, "H"), ...espera(3)], 4)).toBeNull();
   // Quem ainda aguarda depois da vaga também respeita o intervalo, sem contar o pulado no meio.
   expect(posicao([na("b", "NA_BRETE"), ...espera(4), na("h", "AGUARDANDO", undefined, "H"), ...["x", "y"].map((id) => na(id, "AGUARDANDO"))], 2)).toBe(9);
 });

@@ -7,7 +7,7 @@ export interface PosicaoOrdem<T extends EntradaOrdem> {
   entrada: T;
   status: "AGUARDANDO" | "NA_BRETE" | "CONCLUIDO" | "PULADO";
   locked?: boolean;
-  /** Horário da chamada. Quando informado, vale a ordem em que as equipes foram chamadas; nulo é quem nunca foi à brete, como no W.O. assinado. */
+  /** Horário da chamada. Quando informado, vale a ordem em que as equipes foram chamadas; nulo em equipe concluída é quem nunca foi à brete, como no W.O. assinado. */
   chamado_em?: string | null;
 }
 
@@ -113,8 +113,10 @@ export function insertIntoLiveQueue<T extends EntradaOrdem>(
   const chaves = chavesDescanso(newEntry);
   const conflita = ({ entrada }: PosicaoOrdem<T>) => [...chavesDescanso(entrada)].some((chave) => chaves.has(chave));
   // O descanso se mede em chamadas reais: equipe pulada ocupa posição, mas não corre.
-  const chamadas = currentQueue.filter(({ status, chamado_em }) => (status === "CONCLUIDO" || status === "NA_BRETE") && chamado_em !== null)
-    .sort((a, b) => (a.chamado_em ?? "").localeCompare(b.chamado_em ?? "")).map(conflita);
+  // Quem está na brete conta sempre, mesmo sem horário gravado, e é a chamada mais recente.
+  const instante = ({ status, chamado_em }: PosicaoOrdem<T>) => chamado_em ?? (status === "NA_BRETE" ? "~" : "");
+  const chamadas = currentQueue.filter(({ status, chamado_em }) => status === "NA_BRETE" || (status === "CONCLUIDO" && chamado_em !== null))
+    .sort((a, b) => (instante(a) < instante(b) ? -1 : instante(a) > instante(b) ? 1 : 0)).map(conflita);
   for (let indice = ultimaTravada + 1; indice <= currentQueue.length; indice++) {
     const aguardando = (itens: readonly PosicaoOrdem<T>[]) => itens.filter(({ status }) => status === "AGUARDANDO").map(conflita);
     const antes = [...chamadas, ...aguardando(currentQueue.slice(0, indice))], depois = aguardando(currentQueue.slice(indice));

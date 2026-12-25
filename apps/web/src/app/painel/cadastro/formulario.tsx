@@ -43,7 +43,7 @@ export function usarFormulario<G, F extends object, D>({ gravado, montar, ler, e
 
   function mudar(parte: Partial<F>) { setValores((anterior) => ({ ...anterior, ...parte })); setServico(SEM_RECUSA); }
   /** Confere aqui antes de enviar. O serviço confere tudo de novo e o que ele recusar aparece no mesmo campo. */
-  function salvar<T>(pedido: (dados: D, base: G) => { caminho: string; descricao: string; corpo: object; resposta: z.ZodType<T>; prefixo?: string }, aoSalvar: (resposta: T) => void) {
+  function salvar<T>(pedido: (dados: D, base: G) => { caminho: string; descricao: string; corpo: object; resposta: z.ZodType<T>; prefixo?: string; limiteMs?: number }, aoSalvar: (resposta: T) => void) {
     setTentativa((anterior) => anterior + 1);
     if (conferida.dados === null || curto) return;
     const { corpo, prefixo, ...resto } = pedido(conferida.dados, base);

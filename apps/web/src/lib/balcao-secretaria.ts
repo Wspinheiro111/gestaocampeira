@@ -162,13 +162,13 @@ export type CampoRecusado = { caminho: string; mensagem: string };
 const camposSchema = z.object({ campos: z.array(z.strictObject({ caminho: z.string(), mensagem: z.string() })) });
 const recusaSchema = z.object({ conferir: z.array(z.strictObject({ cpf: cpfSchema, nome: z.string(), campos: z.array(campoCadastroSchema) })) });
 /** `comPin`: o pedido leva o PIN de quem assina. O serviço procura o recibo antes de conferir o PIN, então a recusa dele encerra a dúvida. */
-export type PedidoBalcao<T> = { caminho: string; descricao: string; corpo: { client_mutation_id: string; [campo: string]: unknown }; resposta: z.ZodType<T>; comPin?: boolean };
+export type PedidoBalcao<T> = { caminho: string; descricao: string; corpo: { client_mutation_id: string; [campo: string]: unknown }; resposta: z.ZodType<T>; comPin?: boolean; /** Para o pedido que depende de outro sistema responder. */ limiteMs?: number };
 export type RespostaBalcao<T> = { tipo: "CONFIRMADO"; dados: T } | { tipo: "RECUSADO"; status: number; mensagem: string; conferir: Conferir[]; campos: CampoRecusado[] } | { tipo: "INCERTO"; mensagem: string };
 
 /** O identificador nasce com o pedido e se repete em toda nova tentativa: o Hub nunca recebe a mesma inscrição duas vezes. */
 export const identificar = (dispositivo: string) => ({ client_mutation_id: v7(), device_id: dispositivo });
 
-export async function enviarAoHub<T>(pedido: PedidoBalcao<T>, token: string, base: string, limiteMs = 10_000, servico: Servico = "HUB"): Promise<RespostaBalcao<T>> {
+export async function enviarAoHub<T>(pedido: PedidoBalcao<T>, token: string, base: string, limiteMs = pedido.limiteMs ?? 10_000, servico: Servico = "HUB"): Promise<RespostaBalcao<T>> {
   try {
     const dados = pedido.resposta.safeParse(await requisitar(pedido.caminho, token, pedido.corpo, base, AbortSignal.timeout(limiteMs)));
     // O Hub aceitou, mas a resposta chegou pela metade. Repetir o mesmo pedido devolve o recibo completo.

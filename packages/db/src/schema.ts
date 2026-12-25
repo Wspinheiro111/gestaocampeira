@@ -658,12 +658,78 @@ export const webhooks_gateway = sqliteTable("webhooks_gateway", {
   situacao: text("situacao").notNull(),
   detalhe: text("detalhe").notNull(),
   recebido_em: text("recebido_em").notNull(),
+  // Preenchida quando o aviso fala da conta de recebimento ou da cobrança de teste dela, e não de uma inscrição.
+  conta_id: text("conta_id").references((): AnySQLiteColumn => contas_recebimento.id),
 }, (t) => [
   check("ck_webhooks_gateway_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
   check("ck_webhooks_gateway_situacao", sql`situacao IN ('APLICADO', 'AGUARDANDO_HUB', 'IGNORADO', 'CONFERIR', 'DESCONHECIDO')`),
   unique("uq_webhooks_gateway_provider_evento").on(t.provider, t.evento_id),
   index("idx_webhooks_gateway_rodeio").on(t.rodeio_id, t.situacao),
   index("idx_webhooks_gateway_transacao").on(t.transacao_id),
+]);
+
+// Conta da entidade no provedor de pagamento, para onde vai a parte dela de cada inscrição. Trocar de conta aposenta a linha antiga e abre outra.
+// A chave de acesso à conta nunca é guardada, nem o endereço, o telefone e o faturamento que o provedor pede para abrir.
+export const contas_recebimento = sqliteTable("contas_recebimento", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  provider: text("provider").notNull(),
+  origem: text("origem").notNull(),
+  pedido: text("pedido").notNull(),
+  tentativas: integer("tentativas").notNull().default(0),
+  reservada_ate: text("reservada_ate"),
+  conta_externa_id: text("conta_externa_id"),
+  carteira: text("carteira"),
+  email: text("email"),
+  situacao: text("situacao").notNull().default("PENDENTE"),
+  dados_comerciais: text("dados_comerciais"),
+  conta_bancaria: text("conta_bancaria"),
+  documentos: text("documentos"),
+  confirmacao_anual: text("confirmacao_anual"),
+  encerra_em: text("encerra_em"),
+  // Horário do provedor no último aviso aplicado: aviso mais antigo não desfaz um mais novo.
+  avisada_em: text("avisada_em"),
+  vigente: integer("vigente").notNull().default(1),
+  criada_por: text("criada_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_contas_recebimento_provider", sql`provider IN ('ASAAS')`),
+  check("ck_contas_recebimento_origem", sql`origem IN ('ABERTA', 'ENCONTRADA', 'INFORMADA')`),
+  check("ck_contas_recebimento_pedido", sql`pedido IN ('CRIANDO', 'FALHOU', 'PRONTA') AND (pedido = 'PRONTA') = (carteira IS NOT NULL) AND (pedido = 'CRIANDO' OR reservada_ate IS NULL)`),
+  check("ck_contas_recebimento_externa", sql`conta_externa_id IS NULL OR (origem <> 'INFORMADA' AND pedido = 'PRONTA')`),
+  check("ck_contas_recebimento_situacao", sql`situacao IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA', 'ENCERRADA')`),
+  check("ck_contas_recebimento_partes", sql`(dados_comerciais IS NULL OR dados_comerciais IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA')) AND (conta_bancaria IS NULL OR conta_bancaria IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA')) AND (documentos IS NULL OR documentos IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA'))`),
+  check("ck_contas_recebimento_confirmacao", sql`confirmacao_anual IS NULL OR confirmacao_anual IN ('VENCENDO', 'VENCIDA')`),
+  check("ck_contas_recebimento_vigente", sql`vigente IN (0, 1)`),
+  uniqueIndex("uq_contas_recebimento_vigente").on(t.tenant_id).where(sql`vigente = 1`),
+  uniqueIndex("uq_contas_recebimento_carteira").on(t.provider, t.carteira).where(sql`vigente = 1 AND carteira IS NOT NULL`),
+]);
+
+// Pix de valor baixo, pago pelo próprio CTG, para provar que o dinheiro chega na conta dele. Não é inscrição e não entra no fechamento de rodeio nenhum.
+export const cobrancas_teste = sqliteTable("cobrancas_teste", {
+  id: text("id").primaryKey().notNull(),
+  conta_id: text("conta_id").notNull().references((): AnySQLiteColumn => contas_recebimento.id),
+  status: text("status").notNull().default("CRIANDO"),
+  tentativas: integer("tentativas").notNull().default(0),
+  reservada_ate: text("reservada_ate"),
+  valor_centavos: integer("valor_centavos").notNull(),
+  repasse_centavos: integer("repasse_centavos").notNull(),
+  liquido_centavos: integer("liquido_centavos"),
+  gateway_payment_id: text("gateway_payment_id"),
+  pix_copia_e_cola: text("pix_copia_e_cola"),
+  vence_em: text("vence_em").notNull(),
+  paga_em: text("paga_em"),
+  repasse: text("repasse"),
+  criada_por: text("criada_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_cobrancas_teste_status", sql`status IN ('CRIANDO', 'FALHOU', 'ABERTA', 'PAGA', 'CANCELADA') AND (status = 'PAGA') = (paga_em IS NOT NULL)`),
+  check("ck_cobrancas_teste_valores", sql`typeof(valor_centavos) = 'integer' AND typeof(repasse_centavos) = 'integer' AND repasse_centavos > 0 AND repasse_centavos <= valor_centavos`),
+  check("ck_cobrancas_teste_repasse", sql`repasse IS NULL OR repasse IN ('FEITO', 'RECUSADO')`),
+  uniqueIndex("uq_cobrancas_teste_pagamento").on(t.gateway_payment_id),
+  index("idx_cobrancas_teste_conta").on(t.conta_id, t.created_at),
 ]);
 
 // Dois Hubs podem cadastrar a mesma pessoa sem se enxergar. A nuvem mantém um único cadastro por CPF e guarda de qual identificador do Hub ele veio.

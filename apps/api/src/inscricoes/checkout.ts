@@ -10,6 +10,7 @@ import { categorias, cobrancas_online, entidades_tradicionalistas, inscricao_mem
 import type { Pagamentos } from "../adapters/index.js";
 import { FalhaProvedor } from "../adapters/pagamento.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import { podeReceber, RESERVA_MS } from "../financeiro/recebimento.js";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { conferirEquipe, ErroInscricao, exigirModalidadeAberta, gravarCadastro, localizarPorCpf, proximoCodigo, reconciliarCadastro } from "./equipe.js";
 import type { Categoria, Modalidade, Transacao } from "./equipe.js";
@@ -20,7 +21,6 @@ type Entidade = typeof tenants.$inferSelect;
 const reciboSchema = z.strictObject({ inscricao_id: uuidV7Schema, transacao_id: uuidV7Schema });
 const slugSchema = z.string().trim().min(1).max(120);
 const DIAS_PARA_PAGAR = 2;
-const RESERVA_MS = 45_000;
 /** Cobrança paga cuja inscrição ainda não entrou na prova, ou que a secretaria decidiu devolver. */
 const SITUACAO_PAGA: Readonly<Record<string, z.infer<typeof situacaoCobrancaSchema>>> = { PENDENTE: "PAGA_AGUARDANDO_SECRETARIA", CANCELADO: "PAGA_A_DEVOLVER" };
 
@@ -42,12 +42,6 @@ function calcularPreco(taxas: Pagamentos["taxas"], entidade: Entidade, rodeio: R
 
 const valorOnline = (modalidade: Modalidade, categoria: Categoria | null) => categoria?.valor_override_centavos ?? modalidade.valor_online_centavos;
 const valorBalcao = (modalidade: Modalidade, categoria: Categoria | null) => categoria?.valor_override_centavos ?? modalidade.valor_balcao_centavos;
-
-/** A entidade só recebe online com o provedor contratado e, no provedor real, com a conta própria já aprovada. */
-function podeReceber(pagamentos: Pagamentos | undefined, entidade: Entidade): pagamentos is Pagamentos {
-  if (!pagamentos || entidade.gateway_provider !== pagamentos.adapter.provider) return false;
-  return !pagamentos.adapter.exigeSubconta || (entidade.kyc_subconta_aprovado === 1 && Boolean(entidade.gateway_subaccount_id));
-}
 
 async function localizarRodeio(tx: Transacao, slug: string): Promise<{ rodeio: Rodeio; entidade: Entidade } | null> {
   const [linha] = await tx.select({ rodeio: rodeios, entidade: tenants }).from(rodeios).innerJoin(tenants, eq(tenants.id, rodeios.tenant_id))
@@ -75,23 +69,26 @@ async function lerCobranca(tx: Transacao, inscricaoId: string, slug: string): Pr
  * Pede a cobrança ao provedor uma única vez. A reserva impede dois pedidos simultâneos; se o processo cair no meio,
  * ela vence e a próxima tentativa procura no provedor antes de criar outra.
  */
-async function garantirCobranca(banco: Banco, { adapter }: Pagamentos, transacaoId: string, pagador: z.infer<typeof checkoutSchema>["pagador"]): Promise<"PRONTA" | "EM_CURSO"> {
+async function garantirCobranca(banco: Banco, pagamentos: Pagamentos, transacaoId: string, { nome, cpf }: z.infer<typeof checkoutSchema>["pagador"]): Promise<"PRONTA" | "EM_CURSO"> {
+  const { adapter } = pagamentos;
   const pendente = and(eq(cobrancas_online.transacao_id, transacaoId), inArray(cobrancas_online.status, ["CRIANDO", "FALHOU"]));
   const pedido = await repetirTransacao(() => banco.transaction(async (tx) => {
-    const [linha] = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, codigo: inscricoes.codigo_formacao, rodeio: rodeios, carteira: tenants.gateway_subaccount_id })
+    const [linha] = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, codigo: inscricoes.codigo_formacao, rodeio: rodeios, entidade: tenants })
       .from(cobrancas_online).innerJoin(transacoes_financeiras, eq(transacoes_financeiras.id, cobrancas_online.transacao_id)).innerJoin(inscricoes, eq(inscricoes.id, cobrancas_online.inscricao_id))
       .innerJoin(rodeios, eq(rodeios.id, cobrancas_online.rodeio_id)).innerJoin(tenants, eq(tenants.id, cobrancas_online.tenant_id)).where(eq(cobrancas_online.transacao_id, transacaoId));
     if (!linha) throw new Error("Cobrança ausente.");
     if (!["CRIANDO", "FALHOU"].includes(linha.cobranca.status) || linha.transacao.status !== "PENDENTE") return "PRONTA" as const;
     if (linha.cobranca.provider !== adapter.provider) throw new ErroInscricao(409, "O provedor de pagamento mudou. Faça uma nova inscrição.");
     if (linha.rodeio.status !== "INSCRICOES_ABERTAS") throw new ErroInscricao(409, "As inscrições online deste rodeio estão encerradas.");
-    const agora = new Date();
+    // A conta pode ter sido trocada ou suspensa depois da inscrição. Sem repasse, a parte do CTG ficaria com a plataforma.
+    if (!podeReceber(pagamentos, linha.entidade)) throw new ErroInscricao(409, "Sua inscrição está guardada, mas este rodeio não está recebendo pagamento online agora. Procure a secretaria.");
+    const agora = new Date(), carteira = adapter.exigeSubconta ? linha.entidade.gateway_subaccount_id : null;
     const reserva = await tx.update(cobrancas_online).set({ reservada_ate: new Date(agora.getTime() + RESERVA_MS).toISOString(), tentativas: sql`${cobrancas_online.tentativas} + 1`, updated_at: agora.toISOString() })
       .where(and(pendente, or(isNull(cobrancas_online.reservada_ate), lt(cobrancas_online.reservada_ate, agora.toISOString())))).returning({ id: cobrancas_online.transacao_id });
     if (!reserva.length) return "EM_CURSO" as const;
     return { referencia: transacaoId, metodo: metodoOnlineSchema.parse(linha.transacao.metodo), valor_centavos: linha.transacao.valor_bruto_centavos, vence_em: linha.cobranca.vence_em,
-      descricao: `Inscrição ${linha.codigo} — ${linha.rodeio.nome}`.slice(0, 200), pagador,
-      repasse: linha.carteira ? { carteira: linha.carteira, valor_centavos: linha.transacao.valor_liquido_ctg_centavos } : null };
+      descricao: `Inscrição ${linha.codigo} — ${linha.rodeio.nome}`.slice(0, 200), pagador: { nome, documento: cpf },
+      repasse: carteira ? { carteira, valor_centavos: linha.transacao.valor_liquido_ctg_centavos } : null };
   }));
   if (typeof pedido === "string") return pedido;
   let criada: Awaited<ReturnType<typeof adapter.obterOuCriar>>;

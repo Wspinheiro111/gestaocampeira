@@ -4,7 +4,9 @@ import type { z } from "zod";
 import { gestaoctgSalvoSchema, minhaEntidadeSchema, pararLacadoresSchema, trazerLacadoresSchema } from "@gestao-campeira/contracts";
 import { ligacoes_gestaoctg, tenants, usuarios } from "@gestao-campeira/db";
 import type { GestaoCtgAdapter } from "../adapters/gestaoctg.js";
+import type { Pagamentos } from "../adapters/index.js";
 import { exigirSessao } from "../auth/sessao.js";
+import { apresentarRecebimento } from "../financeiro/recebimento.js";
 import { auditarEntidade } from "../plataforma/auditoria.js";
 import { camposInvalidos, comRecibo, ErroCadastro, responderErro, semDetalhe, versaoSeguinte } from "../rodeios/mutacao.js";
 import type { Banco, Transacao } from "../rodeios/mutacao.js";
@@ -14,7 +16,7 @@ import { apresentarGestaoCtg, lerLigacao, retirarLacadores } from "./ligacao.js"
 type Contexto = { tx: Transacao; tenantId: string; actorId: string; agora: string };
 
 /** O que o patrão vê e decide sobre o próprio CTG, fora de um rodeio. */
-export function registrarMinhaEntidade(api: FastifyInstance, banco: Banco, gestaoctg: GestaoCtgAdapter | undefined): void {
+export function registrarMinhaEntidade(api: FastifyInstance, banco: Banco, gestaoctg: GestaoCtgAdapter | undefined, pagamentos: Pagamentos | undefined): void {
   const atualizacao = gestaoctg && criarAtualizacaoLacadores(banco, gestaoctg, () => { api.log.error("Falha ao atualizar os laçadores do GestãoCTG"); });
   if (atualizacao) {
     api.addHook("onReady", () => { atualizacao.pedir(); });
@@ -26,7 +28,7 @@ export function registrarMinhaEntidade(api: FastifyInstance, banco: Banco, gesta
     const { tenantId } = await exigirSessao(banco, request, ["PATRAO"]);
     const dados = await banco.transaction(async (tx) => {
       const [entidade] = await tx.select({ nome_entidade: tenants.nome_entidade, cidade: tenants.cidade, uf: tenants.uf }).from(tenants).where(eq(tenants.id, tenantId));
-      return { ...entidade, gestaoctg: await apresentarGestaoCtg(tx, tenantId, disponivel) };
+      return { ...entidade, gestaoctg: await apresentarGestaoCtg(tx, tenantId, disponivel), recebimento: await apresentarRecebimento(tx, tenantId, pagamentos) };
     });
     return reply.header("cache-control", "no-store").send(minhaEntidadeSchema.parse(dados));
   });

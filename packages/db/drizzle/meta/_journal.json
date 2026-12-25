@@ -85,6 +85,13 @@
       "when": 1798166588122,
       "tag": "0011_ligacao_gestaoctg",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798168967758,
+      "tag": "0012_conta_de_recebimento",
+      "breakpoints": true
     }
   ]
 }

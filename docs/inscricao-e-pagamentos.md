@@ -69,7 +69,7 @@ As variáveis estão em `.env.example`. Sem `PAYMENT_PROVIDER`, o portal mostra 
 
 `TRUSTED_PROXIES` precisa listar o proxy HTTPS da nuvem. Sem isso, o IP do aceite e o limite de tentativas usam o endereço do proxy. O Hub confia só na própria máquina, onde o Caddy atende.
 
-No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `https://<api>/api/v1/financeiro/webhooks/asaas`. A entidade só recebe online com subconta aprovada (`kyc_subconta_aprovado`) e carteira informada.
+No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `https://<api>/api/v1/financeiro/webhooks/asaas`. A entidade só recebe online com a conta dela aprovada ou provada, o que o patrão faz pela tela: veja [conta de recebimento](conta-de-recebimento.md).
 
 ## Limites conhecidos
 

@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { cobrancaPublicaSchema } from "@gestao-campeira/contracts";
 import { requisitar } from "../../../../lib/api";
 import { dataBrasileira, reais } from "../../../../lib/balcao-secretaria";
 import { SITUACOES, aindaMuda, caminhoPublico } from "../../../../lib/portal";
-import { Qr } from "../../../qr";
+import { MarcaAsaas, Pix } from "../../../pix";
 import { usarPublico } from "../../usar-publico";
 
 /** Situação do pagamento, sempre lida do serviço: a página nunca se dá por paga sozinha. */
@@ -28,17 +28,7 @@ export function Cobranca({ slug, base, inscricaoId, aoVoltar }: { slug: string; 
     {pagar && cobranca.pix_copia_e_cola && <Pix codigo={cobranca.pix_copia_e_cola} />}
     {pagar && cobranca.url_pagamento && <p><a className="principal enviar" href={cobranca.url_pagamento} target="_blank" rel="noopener noreferrer">Abrir a página de pagamento</a></p>}
     {pagar && <p className="nota">Pode fechar esta página: a inscrição fica guardada neste aparelho e abre de novo pelo mesmo endereço.</p>}
+    {!cobranca.demonstracao && <MarcaAsaas />}
     {voltar}
   </section>;
-}
-
-function Pix({ codigo }: { codigo: string }) {
-  const campo = useRef<HTMLTextAreaElement>(null), [recado, setRecado] = useState("");
-  async function copiar() {
-    try { await navigator.clipboard.writeText(codigo); setRecado("Código copiado. Abra o aplicativo do banco e escolha Pix copia e cola."); }
-    catch { campo.current?.focus(); campo.current?.select(); setRecado("Selecione o código e copie pelo menu do aparelho."); }
-  }
-  return <div className="pix"><label>Pix copia e cola<textarea ref={campo} readOnly rows={3} value={codigo} onFocus={(evento) => evento.target.select()} /></label>
-    <button type="button" className="principal enviar" onClick={() => void copiar()}>Copiar código Pix</button><p role="status">{recado}</p>
-    <figure><Qr conteudo={codigo} rotulo="QR Code do Pix" /><figcaption>Em outro aparelho, aponte a câmera do aplicativo do banco.</figcaption></figure></div>;
 }

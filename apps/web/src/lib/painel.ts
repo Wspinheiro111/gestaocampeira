@@ -144,8 +144,9 @@ const CAMPOS: Record<string, string> = {
   resultado_binario: "resultado", valor_inscricao_centavos: "inscrição", valor_recompra_centavos: "recompra", valor_pote_centavos: "pote", valor_centavos: "valor", numero_voltas: "voltas", armadas_por_volta: "armadas por volta", cancha_padrao: "cancha padrão", nome_empresa: "empresa", porteira_aberta: "porteira aberta",
   data_inicio: "início", data_fim: "fim", decisao_comissao: "decisão da comissão", posicao: "posição", colocacao: "colocação", premiacoes: "prêmios", situacao: "situação", confirmar_sem_forca: "equipes sem força confirmadas", encerrado_em: "encerrado em", homologada_em: "homologada em", ativo: "ativo", papel: "função", forca: "força", acao: "ação", inscricao_online_ate: "inscrição online até",
   nome_entidade: "nome", slug: "identificador", cnpj: "CNPJ", regiao_tradicionalista: "região tradicionalista", uf: "estado", modelo_cobranca_padrao: "forma de cobrança", piso_minimo_rodeio_centavos: "mínimo por evento", taxa_split_padrao_bps: "taxa por inscrição", repassar_taxa_competidor: "competidor paga a taxa", tem_senha: "tem senha", expira_em: "vale até", email: "e-mail", ctg_no_gestaoctg: "CTG no GestãoCTG", codigo_no_gestaoctg: "código no GestãoCTG", lacadores: "laçadores",
+  carteira: "Wallet ID", origem_conta: "origem da conta", dados_comerciais: "dados do CTG", conta_bancaria: "conta bancária", documentos: "documentos", confirmacao_anual: "confirmação anual", encerra_em: "encerramento marcado", repasse_centavos: "parte do CTG",
 };
-const SIM_OU_NAO = new Set(["ativo", "repassar_taxa_competidor"]);
+const SIM_OU_NAO = new Set(["ativo", "repassar_taxa_competidor"]), DA_CONTA = new Set(["origem_conta", "situacao", "dados_comerciais", "conta_bancaria", "documentos", "confirmacao_anual"]);
 /** Nome legível de um campo da auditoria. Item de lista vem numerado a partir de 1. */
 export const nomeCampo = (campo: string) => campo.split(".").map((parte) => /^\d+$/.test(parte) ? String(Number(parte) + 1) : CAMPOS[parte] ?? parte.replace(/_centavos$/, "").replace(/_json$/, "").replaceAll("_", " ")).join(" › ");
 export function valorCampo(campo: string, valor: string | null): string {
@@ -154,6 +155,7 @@ export function valorCampo(campo: string, valor: string | null): string {
   if (/_bps$/.test(campo) && /^\d+$/.test(valor)) return `${String(Number(valor) / 100).replace(".", ",")}%`;
   if (SIM_OU_NAO.has(campo) && (valor === "1" || valor === "0")) return valor === "1" ? "sim" : "não";
   if (valor === "true" || valor === "false") return valor === "true" ? "sim" : "não";
+  if (DA_CONTA.has(campo)) return valor === "EM_ANALISE" ? "em análise" : valor.toLowerCase().replaceAll("_", " ");
   if (/^\d{4}-\d{2}-\d{2}T/.test(valor) && !Number.isNaN(Date.parse(valor))) return quando(valor);
   return /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(valor) ? valor.toLowerCase().replaceAll("_", " ") : valor;
 }

@@ -19,7 +19,7 @@
 .portal .cartao h2 { margin: 0 0 8px; font-size: 23px; color: var(--verde); }
 .portal .cartao h3 { margin: 22px 0 8px; font-size: 18px; }
 .portal .cartao > p:last-child, .portal .cartao > p:first-child { margin-bottom: 0; }
-.portal .nota { margin: 8px 0; font-size: 15px; color: #465348; }
+.portal :is(.nota, .marca-asaas) { margin: 8px 0; font-size: 15px; color: #465348; }
 .portal .aviso { margin: 12px 0; padding: 12px 14px; border-radius: 8px; background: #e5eee2; }.portal .aviso p { margin: 6px 0 0; }.portal .aviso ul { margin: 6px 0 0; padding-left: 20px; }
 .portal .aviso-atencao { background: #fbe9c4; color: #4a3405; }
 .portal .link { display: inline-block; min-height: 44px; padding: 8px 4px; border: 0; background: none; color: #164c2b; font-weight: 700; text-decoration: underline; }

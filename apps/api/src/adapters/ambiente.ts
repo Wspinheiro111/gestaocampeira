@@ -28,7 +28,8 @@ export function lerPagamentos(env: Ambiente): z.input<typeof pagamentosSchema> |
     if (env.NODE_ENV === "production") throw new Error("O provedor SANDBOX não cobra de verdade e não pode ser usado em produção.");
     return { provedor, segredoWebhook: exigir("SANDBOX_WEBHOOK_SECRET"), taxas };
   }
-  if (provedor === "ASAAS") return { provedor, apiUrl: exigir("ASAAS_API_URL"), chaveApi: exigir("ASAAS_API_KEY"), tokenWebhook: exigir("ASAAS_WEBHOOK_TOKEN"), taxas };
+  if (provedor === "ASAAS") return { provedor, apiUrl: exigir("ASAAS_API_URL"), chaveApi: exigir("ASAAS_API_KEY"), tokenWebhook: exigir("ASAAS_WEBHOOK_TOKEN"),
+    apiPublica: exigir("PUBLIC_API_URL"), emailAvisos: exigir("ASAAS_ALERT_EMAIL"), taxas };
   throw new Error("PAYMENT_PROVIDER deve ser SANDBOX ou ASAAS.");
 }
 

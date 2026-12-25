@@ -19,6 +19,7 @@ import { usarConsulta } from "../usar-consulta";
 import { DadosCtg, NovoCtg, Situacao } from "./cadastro";
 import { LigacaoGestaoCtg } from "./gestaoctg";
 import { Patroes } from "./patroes";
+import { RecebimentoCtg } from "./recebimento";
 
 const ACESSO: AcessoNuvem = { papeis: ["SUPER_ADMIN"], recusa: "Este acesso não é da administração do sistema. Quem é do CTG entra pelo painel." };
 /** CTG novo ainda não tem identificador. */
@@ -41,13 +42,14 @@ function Registro({ registro }: { registro: RegistroEntidade }) {
     {mudancas.length > 0 && <details><summary>O que mudou</summary><ul>{mudancas.map(({ campo, de, para }) => <li key={campo}>{nomeCampo(campo)}: {de !== null && <><s>{valorCampo(campo, de)}</s> → </>}{valorCampo(campo, para)}</li>)}{omitidas > 0 && <li>e mais {contar(omitidas, "campo", "campos")}</li>}</ul></details>}</li>;
 }
 
-function Detalhe({ dados: { entidade, patroes, rodeios, historico, gestaoctg }, aoMudar, aoAvisar }: { dados: EntidadeDetalhe; aoMudar: () => void; aoAvisar: (texto: string) => void }) {
+function Detalhe({ dados: { entidade, patroes, rodeios, historico, gestaoctg, recebimento }, aoMudar, aoAvisar }: { dados: EntidadeDetalhe; aoMudar: () => void; aoAvisar: (texto: string) => void }) {
   const base = `${ENTIDADES}/${entidade.id}`, ativo = entidade.ativo === 1, salvar = (texto: string) => { aoMudar(); aoAvisar(texto); };
   return <div className="ficha-ctg">
     {!ativo && <p className="aviso-comissao">CTG suspenso: ninguém entra e a página dos rodeios está fora do ar.</p>}
     <Patroes base={base} pessoas={patroes} ativo={ativo} aoMudar={aoMudar} aoAvisar={aoAvisar} />
     <h3>Cadastro e acordo</h3><DadosCtg entidade={entidade} aoSalvar={salvar} />
     <section aria-label="Rodeios"><h3>Rodeios</h3>{rodeios.length === 0 ? <p>Nenhum rodeio ainda. Quem cria é o patrão, no painel do CTG.</p> : <ul>{rodeios.map((rodeio) => <li key={rodeio.id} className="ficha"><div className="ficha-texto"><h4>{rodeio.nome}</h4><p>Começa {diaPorExtenso(rodeio.data_inicio)} <span className="etiqueta">{SITUACAO_RODEIO[rodeio.status]}</span></p></div></li>)}</ul>}</section>
+    <RecebimentoCtg base={base} recebimento={recebimento} aoSalvar={salvar} />
     <LigacaoGestaoCtg base={base} cnpj={entidade.cnpj} gestaoctg={gestaoctg} aoSalvar={salvar} />
     <Situacao entidade={entidade} aoSalvar={salvar} />
     <section aria-label="Histórico"><h3>Histórico</h3><p className="dica">O que foi feito no cadastro e nos acessos deste CTG. Só leitura: nada daqui pode ser apagado.</p><ul>{historico.map((registro) => <Registro key={registro.id} registro={registro} />)}</ul></section></div>;

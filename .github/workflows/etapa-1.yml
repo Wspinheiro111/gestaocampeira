@@ -116,6 +116,8 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:plataforma
       - name: Validar a ligação com o GestãoCTG, do cadastro ao balcão
         run: pnpm --filter @gestao-campeira/web test:e2e:gestaoctg
+      - name: Validar a conta de recebimento do CTG, da abertura ao Pix da inscrição
+        run: pnpm --filter @gestao-campeira/web test:e2e:recebimento
   fluxos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -912,6 +912,48 @@ export const esqueciSenhaSchema = z.strictObject({ client_mutation_id: uuidV7Sch
 /** A resposta é a mesma para qualquer e-mail: dizer se a conta existe ajudaria quem está adivinhando. `envio` só conta se o serviço consegue mandar e-mail. */
 export const esqueciSenhaRespostaSchema = z.strictObject({ envio: z.boolean() });
 
+/* Conta de recebimento: a conta do CTG no provedor de pagamento, para onde vai a parte dele em cada inscrição paga online. */
+export const parteContaSchema = z.enum(["PENDENTE", "EM_ANALISE", "APROVADA", "RECUSADA"]);
+export type ParteConta = z.infer<typeof parteContaSchema>;
+export const situacaoContaSchema = z.enum([...parteContaSchema.options, "ENCERRADA"]);
+/** ABERTA por este sistema; ENCONTRADA já aberta aqui para o mesmo CNPJ; INFORMADA pelo patrão, que já tinha conta. */
+export const origemContaSchema = z.enum(["ABERTA", "ENCONTRADA", "INFORMADA"]);
+/** Como a Receita registra o CNPJ do CTG. */
+export const TIPOS_EMPRESA = ["ASSOCIACAO", "LIMITADA", "INDIVIDUAL", "MEI"] as const;
+const soDigitos = (texto: string) => texto.replace(/\D/g, "");
+/** Dados que só o provedor precisa: passam pelo serviço e não ficam gravados. */
+export const dadosContaSchema = z.strictObject({
+  tipo_empresa: z.enum(TIPOS_EMPRESA, "Escolha o tipo da entidade."), email: emailSchema,
+  celular: z.string().max(30, "Celular inválido.").transform(soDigitos).refine((numero) => /^[1-9]{2}9\d{8}$/.test(numero), "Digite o celular com DDD."),
+  faturamento_mensal_centavos: centavosSchema.min(1, "Informe quanto o CTG arrecada por mês, em média.").max(10_000_000_000, "Confira o valor."),
+  cep: z.string().max(12, "CEP inválido.").transform(soDigitos).refine((cep) => /^\d{8}$/.test(cep), "O CEP tem 8 números."),
+  endereco: textoCadastro(120), numero: textoCadastro(20), complemento: textoCadastro(80).nullable(), bairro: textoCadastro(80),
+});
+export type DadosConta = z.infer<typeof dadosContaSchema>;
+/** Escolher para onde vai o dinheiro do CTG pede a senha de novo: um aparelho esquecido aberto não basta. */
+const senhaAtualSchema = z.string("Digite a sua senha.").min(1, "Digite a sua senha.").max(128, "Senha inválida.");
+/** `aceite`: o patrão concorda em mandar os dados do CTG ao provedor e em abrir a conta em nome dele. */
+export const abrirContaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, conta: dadosContaSchema, aceite: z.literal(true, "Marque que você autoriza a abertura da conta."), senha: senhaAtualSchema, motivo: motivoCadastroSchema.optional() });
+export const informarCarteiraSchema = z.strictObject({ client_mutation_id: uuidV7Schema, senha: senhaAtualSchema, carteira: z.string().trim().toLowerCase().pipe(z.guid("Confira o Wallet ID: é um código com letras, números e traços.")), motivo: motivoCadastroSchema.optional() });
+export const testarRecebimentoSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+export const confirmarContaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, conta_id: uuidV7Schema, motivo: motivoCadastroSchema });
+export const COBRANCA_TESTE_CENTAVOS = 500, COBRANCAS_TESTE_POR_DIA = 5;
+export const contaRecebimentoSchema = z.strictObject({
+  id: uuidV7Schema, origem: origemContaSchema, /** CRIANDO e FALHOU falam do pedido de abertura; a aprovação só começa em PRONTA. */ pedido: z.enum(["CRIANDO", "FALHOU", "PRONTA"]), carteira: z.string().nullable(), email: z.string().nullable(),
+  situacao: situacaoContaSchema, dados_comerciais: parteContaSchema.nullable(), conta_bancaria: parteContaSchema.nullable(), documentos: parteContaSchema.nullable(),
+  confirmacao_anual: z.enum(["VENCENDO", "VENCIDA"]).nullable(), encerra_em: z.string().nullable(), criada_em: utcTimestampSchema,
+});
+export type ContaRecebimento = z.infer<typeof contaRecebimentoSchema>;
+export const cobrancaTesteSchema = z.strictObject({
+  id: uuidV7Schema, status: z.enum(["CRIANDO", "FALHOU", "ABERTA", "VENCIDA", "PAGA", "CANCELADA"]), valor_centavos: centavosSchema, /** Parte que vai para a conta do CTG. */ repasse_centavos: centavosSchema,
+  /** O que sobrou depois da taxa que o provedor cobrou de verdade. */ liquido_centavos: centavosSchema.nullable(), pix_copia_e_cola: z.string().nullable(), vence_em: z.string(), criada_em: utcTimestampSchema, paga_em: utcTimestampSchema.nullable(), repasse: z.enum(["FEITO", "RECUSADO"]).nullable(),
+});
+export type CobrancaTeste = z.infer<typeof cobrancaTesteSchema>;
+/** DESLIGADO: instalação sem pagamento online. DEMONSTRACAO: cobra sem mover dinheiro, e não precisa de conta. `recebe`: a inscrição online deste CTG já pode ser cobrada. */
+export const recebimentoSchema = z.strictObject({ modo: z.enum(["DESLIGADO", "DEMONSTRACAO", "CONTA"]), recebe: z.boolean(), tem_cnpj: z.boolean(), conta: contaRecebimentoSchema.nullable(), teste: cobrancaTesteSchema.nullable() });
+export type Recebimento = z.infer<typeof recebimentoSchema>;
+export const recebimentoSalvoSchema = z.strictObject({ recebimento: recebimentoSchema });
+
 /* Ligação com o GestãoCTG, o sistema em que o CTG cuida do quadro social o ano inteiro. */
 /** Lá o CNPJ é opcional, então o e-mail do patrão também acha o CTG. */
 export const buscarCtgSchema = z.union([z.strictObject({ cnpj: cnpjSchema }), z.strictObject({ email: emailSchema })], "Digite o CNPJ do CTG ou o e-mail do patrão.");
@@ -932,7 +974,7 @@ export type LigacaoCtg = z.infer<typeof ligacaoCtgSchema>;
 /** `disponivel`: esta instalação sabe falar com o GestãoCTG. */
 export const gestaoctgSchema = z.strictObject({ disponivel: z.boolean(), ligacao: ligacaoCtgSchema.nullable() });
 export type GestaoCtg = z.infer<typeof gestaoctgSchema>;
-export const minhaEntidadeSchema = z.strictObject({ nome_entidade: z.string(), cidade: z.string(), uf: z.string(), gestaoctg: gestaoctgSchema });
+export const minhaEntidadeSchema = z.strictObject({ nome_entidade: z.string(), cidade: z.string(), uf: z.string(), gestaoctg: gestaoctgSchema, recebimento: recebimentoSchema });
 export type MinhaEntidade = z.infer<typeof minhaEntidadeSchema>;
 export const trazerLacadoresSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
 export const pararLacadoresSchema = z.strictObject({ client_mutation_id: uuidV7Schema, motivo: motivoCadastroSchema });
@@ -957,11 +999,13 @@ export const ACOES_ENTIDADE = {
   INCLUIR_PATRAO: "Patrão incluído", PROMOVER_PATRAO: "Pessoa da equipe passou a patrão", EDITAR_PATRAO: "Patrão alterado", CRIAR_ADMINISTRADOR: "Conta da administração criada",
   GERAR_LINK_ACESSO: "Link de acesso gerado", PEDIR_LINK_ACESSO: "Pedido de senha nova", USAR_LINK_ACESSO: "Senha definida pela própria pessoa",
   LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados",
+  ABRIR_CONTA_RECEBIMENTO: "Conta de recebimento aberta", INFORMAR_CONTA_RECEBIMENTO: "Conta de recebimento informada", TROCAR_CONTA_RECEBIMENTO: "Conta de recebimento anterior fora de uso",
+  SITUACAO_CONTA_RECEBIMENTO: "Situação da conta de recebimento", TESTAR_RECEBIMENTO: "Cobrança de teste criada", RECEBIMENTO_COMPROVADO: "Cobrança de teste paga e repassada", CONFIRMAR_CONTA_RECEBIMENTO: "Conta de recebimento confirmada pela administração",
 } as const satisfies Record<string, string>;
 const registroEntidadeSchema = z.strictObject({ id: uuidV7Schema, em: utcTimestampSchema, acao: z.string(), titulo: z.string(), origem: origemAuditoriaSchema, por: z.string().nullable(), motivo: z.string(), alvo: z.string().nullable(), mudancas: z.array(mudancaSchema), mudancas_omitidas: count });
 export type RegistroEntidade = z.infer<typeof registroEntidadeSchema>;
 export const entidadeDetalheSchema = z.strictObject({
-  entidade: entidadeGravadaSchema, patroes: z.array(pessoaEntidadeSchema), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, data_inicio: z.string() })), historico: z.array(registroEntidadeSchema), gestaoctg: gestaoctgSchema,
+  entidade: entidadeGravadaSchema, patroes: z.array(pessoaEntidadeSchema), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, data_inicio: z.string() })), historico: z.array(registroEntidadeSchema), gestaoctg: gestaoctgSchema, recebimento: recebimentoSchema,
 });
 export type EntidadeDetalhe = z.infer<typeof entidadeDetalheSchema>;
 export const entidadeCriadaSchema = z.strictObject({ entidade: entidadeGravadaSchema, link: linkAcessoSchema });

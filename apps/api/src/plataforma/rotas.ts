@@ -4,15 +4,17 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import {
-  ACOES_ENTIDADE, ACORDO_ENTIDADE, buscarCtgSchema, cadastrarEntidadeSchema, ctgsEncontradosSchema, desligarCtgSchema, editarEntidadeSchema, editarPatraoSchema, entidadeCriadaSchema, entidadeDetalheSchema, entidadeGravadaSchema, entidadesPlataformaSchema, gerarLinkSchema, gestaoctgSalvoSchema, incluirPatraoSchema,
-  ligarCtgSchema, linkGeradoSchema, papelEquipeSchema, patraoIncluidoSchema, patraoSalvoSchema, situacaoEntidadeSchema, SLUG_PLATAFORMA, uuidV7Schema,
+  ACOES_ENTIDADE, ACORDO_ENTIDADE, buscarCtgSchema, cadastrarEntidadeSchema, confirmarContaSchema, ctgsEncontradosSchema, desligarCtgSchema, editarEntidadeSchema, editarPatraoSchema, entidadeCriadaSchema, entidadeDetalheSchema, entidadeGravadaSchema, entidadesPlataformaSchema, gerarLinkSchema, gestaoctgSalvoSchema, incluirPatraoSchema,
+  ligarCtgSchema, linkGeradoSchema, papelEquipeSchema, patraoIncluidoSchema, patraoSalvoSchema, recebimentoSalvoSchema, situacaoEntidadeSchema, SLUG_PLATAFORMA, uuidV7Schema,
 } from "@gestao-campeira/contracts";
 import type { EntidadeCadastro, EntidadeGravada, PessoaEntidade } from "@gestao-campeira/contracts";
 import { auditoria_entidades, ligacoes_gestaoctg, links_acesso, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { apresentarLink, cancelarLinks, criarLink, linkGravadoSchema } from "../acesso/links.js";
 import { FalhaGestaoCtg } from "../adapters/gestaoctg.js";
 import type { CtgExterno, GestaoCtgAdapter } from "../adapters/gestaoctg.js";
+import type { Pagamentos } from "../adapters/index.js";
 import { ErroDeSessao, exigirSessao } from "../auth/sessao.js";
+import { apresentarRecebimento, confirmarConta } from "../financeiro/recebimento.js";
 import { apresentarGestaoCtg, desligar, ligar } from "../gestaoctg/ligacao.js";
 import { compararRegistros } from "../rodeios/auditoria.js";
 import { campo, camposInvalidos, comRecibo, ErroCadastro, responderErro, semDetalhe, versaoDaLinha, versaoSeguinte } from "../rodeios/mutacao.js";
@@ -69,7 +71,7 @@ async function donoDoEmail(tx: Transacao, email: string, exceto: string): Promis
 }
 const emailOcupado = () => campo("patrao.email", "Este e-mail já é de outra conta do sistema. Informe outro.");
 
-export function registrarPlataforma(api: FastifyInstance, banco: Banco, segredo: string, gestaoctg: GestaoCtgAdapter | undefined): void {
+export function registrarPlataforma(api: FastifyInstance, banco: Banco, segredo: string, gestaoctg: GestaoCtgAdapter | undefined, pagamentos: Pagamentos | undefined): void {
   type Mutacao<E, R, P> = { caminho: string; acao: string; codigo: 200 | 201; corpo: z.ZodType<E>; resultado: z.ZodType<R>; aplicar: (contexto: Contexto, entrada: E, preparado: P | undefined) => Promise<R>; apresentar?: (dados: R) => unknown;
     /** Conversa com outro sistema, feita antes de segurar o banco. */ preparar?: (entrada: E) => Promise<P> };
   function mutacao<E extends { client_mutation_id: string }, R, P = undefined>({ caminho, acao, codigo, corpo: formato, resultado, aplicar, apresentar, preparar }: Mutacao<E, R, P>): void {
@@ -146,7 +148,7 @@ export function registrarPlataforma(api: FastifyInstance, banco: Banco, segredo:
           rodeios: await tx.select({ id: rodeios.id, nome: rodeios.nome, status: rodeios.status, data_inicio: rodeios.data_inicio }).from(rodeios).where(eq(rodeios.tenant_id, id)).orderBy(desc(rodeios.data_inicio), asc(rodeios.nome)),
           historico: linhas.map(({ registro, por, alvo }) => ({ id: registro.id, em: registro.created_at, acao: registro.acao, titulo: ACOES.get(registro.acao) ?? registro.acao, origem: registro.origem, por, motivo: registro.motivo, alvo,
             ...compararRegistros(registro.valor_anterior_json, registro.valor_novo_json) })),
-          gestaoctg: await apresentarGestaoCtg(tx, id, gestaoctg !== undefined),
+          gestaoctg: await apresentarGestaoCtg(tx, id, gestaoctg !== undefined), recebimento: await apresentarRecebimento(tx, id, pagamentos),
         };
       });
       return reply.header("cache-control", "no-store").send(entidadeDetalheSchema.parse(dados));
@@ -223,6 +225,16 @@ export function registrarPlataforma(api: FastifyInstance, banco: Banco, segredo:
       await lerEntidade(tx, entidadeId);
       await desligar(contexto, motivo);
       return { gestaoctg: await apresentarGestaoCtg(tx, entidadeId, gestaoctg !== undefined) };
+    } });
+
+  // Para a conta que o Asaas aprovou e cujo aviso não chegou: quem confirma olhou no painel do provedor, e isso fica registrado.
+  mutacao({ caminho: "/:id/recebimento/confirmar", acao: "confirmar-recebimento", codigo: 200, corpo: confirmarContaSchema, resultado: recebimentoSalvoSchema,
+    aplicar: async (contexto, { conta_id, motivo }) => {
+      const { tx, entidadeId, agora } = contexto;
+      if (!pagamentos?.contas) throw new ErroCadastro(409, "Esta instalação não usa conta de recebimento.");
+      await lerEntidade(tx, entidadeId);
+      await confirmarConta(tx, { tenantId: entidadeId, actorId: autor(contexto).actorId, contaId: conta_id, motivo, agora });
+      return { recebimento: await apresentarRecebimento(tx, entidadeId, pagamentos) };
     } });
 
   mutacao({ caminho: "/:id/patroes", acao: "incluir-patrao", codigo: 201, corpo: incluirPatraoSchema, resultado: patraoIncluidoSchema.extend({ link: linkGravadoSchema.nullable() }),

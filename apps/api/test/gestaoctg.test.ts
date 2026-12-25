@@ -20,12 +20,14 @@ const PORTEIRA = { id: 41, nome: "  CTG  Porteira do Pago ", cnpj: "11.222.333/0
 const SEM_CNPJ = { id: 42, nome: "CTG Sem CNPJ", cnpj: null, cidade: null, uf: null, autorizado: true, patroes: [{ nome: "Dona Iara", email: "iara@semcnpj.com.br" }] };
 const ANA = { cpf: "52998224725", nome: "Ana Laçadora", data_nascimento: "1990-05-10", genero: "F" as const }, BENTO = { cpf: "11144477735", nome: "Bento Vaqueano", data_nascimento: null, genero: null };
 const deLa = [{ id: 1, ...ANA, cpf: "529.982.247-25" }, { id: 2, ...BENTO }, { id: 3, nome: "Sem CPF", cpf: null, data_nascimento: null, genero: null }];
+/** Nascimento de um jeito no cadastro de laçador e de outro no de sócio: o GestãoCTG só conta. */
+const DIVERGENTE = { id: 4, nome: "Dirceu das Duas Datas", cpf: "39053344705", data_nascimento: "1990-01-15", genero: null };
 const segredo = "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin = "http://localhost:3000", motivo = "O CTG já usa o GestãoCTG";
 
 let ctg: GestaoCtgLocal;
 beforeAll(async () => { ctg = await subirGestaoCtg(); });
 afterAll(() => ctg.fechar());
-beforeEach(() => { Object.assign(ctg.estado, { ctgs: [PORTEIRA, SEM_CNPJ], lacadores: new Map([["41", deLa]]), menores: 0, pedidos: [], responder: null, esperar: null }); });
+beforeEach(() => { Object.assign(ctg.estado, { ctgs: [PORTEIRA, SEM_CNPJ], lacadores: new Map([["41", deLa]]), senhas: [SEGREDO_CTG], pedidos: [], responder: null, esperar: null }); });
 
 describe("consulta ao outro sistema", () => {
   it("só liga com endereço e senha juntos, e nunca por HTTP fora desta máquina", () => {
@@ -45,7 +47,7 @@ describe("consulta ao outro sistema", () => {
     expect(await adaptador.procurar({ id: "x-1" })).toEqual([{ id: "x-1", nome: "CTG Bagunçado", cnpj: null, cidade: null, uf: null, autorizado: true, patroes: [{ nome: "Patrão", email: null }] }]);
     ctg.estado.lacadores.set("41", [...deLa, { id: 4, nome: "Ana Repetida", cpf: ANA.cpf, data_nascimento: null, genero: null }, { id: 5, nome: "CPF Errado", cpf: "11111111111", data_nascimento: null, genero: null }, { id: 6, nome: "Data Errada", cpf: "39053344705", data_nascimento: "31/12/1990", genero: "X" }]);
     ctg.estado.ctgs = [PORTEIRA];
-    expect(await adaptador.lacadores("41")).toEqual({ lacadores: [ANA, BENTO, { cpf: "39053344705", nome: "Data Errada", data_nascimento: null, genero: null }], sem_cpf: 2, menores: 0 });
+    expect(await adaptador.lacadores("41")).toEqual({ lacadores: [ANA, BENTO, { cpf: "39053344705", nome: "Data Errada", data_nascimento: null, genero: null }], sem_cpf: 2, sem_maioridade: 0 });
     expect(ctg.estado.pedidos.filter(({ caminho }) => caminho !== ROTA_CTGS).map(({ corpo }) => corpo)).toEqual([null, "2", "4"].map((depois) => ({ ctg_id: "41", depois })));
   });
 
@@ -65,25 +67,31 @@ describe("consulta ao outro sistema", () => {
     await expect(adaptador.lacadores("41")).rejects.toMatchObject({ semAutorizacao: false });
   });
 
-  it("segue até a última página, também quando vem página vazia, e soma os menores que ficaram de fora", async () => {
-    const paginas = [{ lacadores: [], proximo: "500", menores_omitidos: 3 }, { lacadores: [{ id: 1, ...ANA }], proximo: "900", menores_omitidos: 1 }, { lacadores: [], proximo: "1400", menores_omitidos: 0 }, { lacadores: [{ id: 2, ...BENTO }], proximo: null, menores_omitidos: 2 }];
+  it("segue até a última página, também quando vem página vazia, e soma quem ficou para preencher à mão", async () => {
+    const paginas = [{ lacadores: [], proximo: "500", omitidos_sem_maioridade: 3 }, { lacadores: [{ id: 1, ...ANA }], proximo: "900", omitidos_sem_maioridade: 1 }, { lacadores: [], proximo: "1400", omitidos_sem_maioridade: 0 }, { lacadores: [{ id: 2, ...BENTO }], proximo: null, omitidos_sem_maioridade: 2 }];
     let vez = 0; ctg.estado.responder = () => ({ status: 200, corpo: JSON.stringify(paginas[vez++]) });
-    expect(await criarGestaoCtg(ctg.config).lacadores("41")).toEqual({ lacadores: [ANA, BENTO], sem_cpf: 0, menores: 6 });
+    expect(await criarGestaoCtg(ctg.config).lacadores("41")).toEqual({ lacadores: [ANA, BENTO], sem_cpf: 0, sem_maioridade: 6 });
     expect(ctg.estado.pedidos.map(({ corpo }) => corpo)).toEqual([null, "500", "900", "1400"].map((depois) => ({ ctg_id: "41", depois })));
     // Mais de dez mil cadastros não param no meio.
-    vez = 0; ctg.estado.responder = () => ({ status: 200, corpo: JSON.stringify({ lacadores: [], proximo: ++vez < 60 ? String(vez) : null, menores_omitidos: 1 }) });
-    expect(await criarGestaoCtg(ctg.config).lacadores("41")).toMatchObject({ menores: 60 });
+    vez = 0; ctg.estado.responder = () => ({ status: 200, corpo: JSON.stringify({ lacadores: [], proximo: ++vez < 60 ? String(vez) : null, omitidos_sem_maioridade: 1 }) });
+    expect(await criarGestaoCtg(ctg.config).lacadores("41")).toMatchObject({ sem_maioridade: 60 });
   });
 
-  it("com a senha recusada, para de perguntar: um minuto na recusa e quinze no bloqueio", async () => {
+  it("com a senha recusada, para de perguntar: um minuto na recusa e, no bloqueio, o tempo que o GestãoCTG pedir", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-25T12:00:00.000Z") });
     try {
-      for (const [status, texto, minutos] of [[401, "recusou a consulta", 1], [429, "Espere 15 minutos", 15]] as const) {
-        const adaptador = criarGestaoCtg(ctg.config); ctg.estado.pedidos = []; ctg.estado.responder = () => ({ status });
+      for (const [status, pedida, texto, segundos] of [
+        [401, undefined, "recusou a consulta", 60], [401, "5", "recusou a consulta", 60],
+        [429, "754", "Espere 13 minutos", 754], [429, "30", "Espere um minuto", 30], [429, new Date(Date.parse("2026-12-25T18:00:00.000Z")).toUTCString(), "Espere 60 minutos", 3_600], [429, "86400", "Espere 60 minutos", 3_600],
+        // Sem dizer quanto, ou dizendo o que não se entende, valem os 15 minutos da regra de lá.
+        [429, undefined, "Espere 15 minutos", 900], [429, "0", "Espere 15 minutos", 900], [429, "logo mais", "Espere 15 minutos", 900],
+      ] as const) {
+        const adaptador = criarGestaoCtg(ctg.config); ctg.estado.pedidos = []; ctg.estado.responder = () => ({ status, ...(pedida && { cabecalhos: { "retry-after": pedida } }) });
         for (let vez = 0; vez < 30; vez++) await expect(vez % 2 ? adaptador.lacadores("41") : adaptador.procurar({ id: "41" })).rejects.toThrow(texto);
         expect(ctg.estado.pedidos).toHaveLength(1);
-        ctg.estado.responder = null; vi.setSystemTime(Date.now() + minutos * 60_000 - 1);
-        await expect(adaptador.procurar({ id: "41" })).rejects.toThrow(texto);
+        ctg.estado.responder = null; vi.setSystemTime(Date.now() + segundos * 1000 - 1);
+        // O recado diz quanto ainda falta, não quanto faltava no começo.
+        await expect(adaptador.procurar({ id: "41" })).rejects.toThrow(status === 401 ? texto : "Espere um minuto");
         vi.setSystemTime(Date.now() + 1);
         expect(await adaptador.procurar({ id: "41" })).toHaveLength(1);
         expect(ctg.estado.pedidos).toHaveLength(2);
@@ -92,10 +100,10 @@ describe("consulta ao outro sistema", () => {
   });
 
   it("explica a falha sem repassar endereço nem resposta do outro sistema", async () => {
-    const semFim = JSON.stringify({ lacadores: [], proximo: "igual", menores_omitidos: 0 });
+    const semFim = JSON.stringify({ lacadores: [], proximo: "igual", omitidos_sem_maioridade: 0 });
     for (const [resposta, esperado] of [
       ["DERRUBA", "Não foi possível falar com o GestãoCTG"], [{ status: 302, cabecalhos: { location: "/outro" } }, "Não foi possível falar com o GestãoCTG"], [{ status: 200, corpo: "<html>" }, "Não foi possível falar com o GestãoCTG"],
-      [{ status: 400, corpo: "segredo interno" }, "formato do pedido"], [{ status: 401, corpo: "segredo interno" }, "a senha da ligação está errada ou a integração está desligada lá"], [{ status: 403, corpo: "segredo interno" }, "ainda não autorizou"], [{ status: 429, corpo: "segredo interno" }, "Espere 15 minutos"], [{ status: 404 }, "não está na versão"], [{ status: 410 }, "não está mais ativo"], [{ status: 500, corpo: "segredo interno" }, "HTTP 500"], [{ status: 200, corpo: "{}" }, "não entende"], [{ status: 200, corpo: semFim }, "não terminou de chegar"],
+      [{ status: 400, corpo: "segredo interno" }, "formato do pedido"], [{ status: 401, corpo: "segredo interno" }, "a senha da ligação está errada ou ainda não foi configurada lá"], [{ status: 403, corpo: "segredo interno" }, "ainda não autorizou"], [{ status: 429, corpo: "segredo interno" }, "Espere 15 minutos"], [{ status: 404 }, "não está na versão"], [{ status: 410 }, "não está mais ativo"], [{ status: 500, corpo: "segredo interno" }, "HTTP 500"], [{ status: 200, corpo: "{}" }, "não entende"], [{ status: 200, corpo: semFim }, "não terminou de chegar"],
     ] as const) {
       ctg.estado.responder = () => resposta;
       const erro: unknown = await criarGestaoCtg(ctg.config).lacadores("41").catch((falha: unknown) => falha);
@@ -217,7 +225,7 @@ describe("na nuvem", () => {
     for (const conta of await banco.db.select().from(usuarios).where(eq(usuarios.tenant_id, TENANT))) if (conta.role !== "PATRAO") expect((await mutar("entidade/lacadores/trazer", {}, api.jwt.sign({ sub: conta.id, tenant_id: TENANT }))).statusCode, conta.role).toBe(403);
     expect(ctg.estado.pedidos.every(({ caminho }) => caminho === ROTA_CTGS)).toBe(true);
 
-    expect((await trazer()).json().gestaoctg.ligacao.lacadores).toEqual({ buscando: true, atualizado_em: null, total: 0, sem_cpf: 0, menores: 0, sem_autorizacao_desde: null, falha: null });
+    expect((await trazer()).json().gestaoctg.ligacao.lacadores).toEqual({ buscando: true, atualizado_em: null, total: 0, sem_cpf: 0, sem_maioridade: 0, sem_autorizacao_desde: null, falha: null });
     expect(await terminar()).toMatchObject({ total: 2, sem_cpf: 1, falha: null });
     expect(await copiados()).toEqual([ANA, BENTO].map((pessoa) => ({ tenant_id: TENANT, ...pessoa })));
 
@@ -242,12 +250,12 @@ describe("na nuvem", () => {
   });
 
   it("espera a autorização do patrão no GestãoCTG, não insiste sozinha e apaga a cópia quando ele a retira", async () => {
-    ctg.estado.ctgs = [{ ...PORTEIRA, autorizado: false }]; ctg.estado.menores = 2;
+    ctg.estado.ctgs = [{ ...PORTEIRA, autorizado: false }]; ctg.estado.lacadores.set("41", [...deLa, { ...DIVERGENTE, so_na_conta: true }]);
     // Sem a autorização de lá, o CTG se liga do mesmo jeito: a busca só avisa.
     expect((await post("plataforma/gestaoctg/busca", { cnpj: CNPJ })).json().ctgs).toMatchObject([{ id: "41", autorizado: false, patroes: [] }]);
     await ligarDemo(); await trazer();
     const esperando = await terminar();
-    expect(esperando).toMatchObject({ buscando: false, atualizado_em: null, total: 0, sem_cpf: 0, menores: 0, falha: null });
+    expect(esperando).toMatchObject({ buscando: false, atualizado_em: null, total: 0, sem_cpf: 0, sem_maioridade: 0, falha: null });
     expect(esperando?.sem_autorizacao_desde).toEqual(expect.any(String));
     const lacadores = () => ctg.estado.pedidos.filter(({ caminho }) => caminho !== ROTA_CTGS).length, depoisDaRecusa = lacadores();
     expect(depoisDaRecusa).toBe(1);
@@ -261,11 +269,11 @@ describe("na nuvem", () => {
     ctg.estado.responder = null;
 
     ctg.estado.ctgs = [PORTEIRA]; await trazer();
-    expect(await terminar()).toMatchObject({ total: 2, sem_cpf: 1, menores: 4, sem_autorizacao_desde: null, falha: null });
+    expect(await terminar()).toMatchObject({ total: 2, sem_cpf: 1, sem_maioridade: 1, sem_autorizacao_desde: null, falha: null });
     expect(await copiados()).toHaveLength(2);
 
     ctg.estado.ctgs = [{ ...PORTEIRA, autorizado: false }]; await trazer();
-    expect(await terminar()).toMatchObject({ atualizado_em: null, total: 0, sem_cpf: 0, menores: 0, sem_autorizacao_desde: expect.any(String) });
+    expect(await terminar()).toMatchObject({ atualizado_em: null, total: 0, sem_cpf: 0, sem_maioridade: 0, sem_autorizacao_desde: expect.any(String) });
     expect(await copiados()).toEqual([]);
     // Só a retirada que apagou alguma coisa vira registro, sem nome nem CPF.
     const { historico } = await detalhe(TENANT);
@@ -273,7 +281,61 @@ describe("na nuvem", () => {
     // O banco não aceita cópia enquanto durar a recusa, e o patrão ainda pode parar de vez.
     await expect(banco.db.insert(lacadores_entidade).values({ tenant_id: TENANT, ...ANA })).rejects.toThrow();
     expect((await mutar("entidade/lacadores/parar", { motivo }, patraoDemo)).json().gestaoctg.ligacao.lacadores).toBeNull();
-    expect(await banco.db.select().from(ligacoes_gestaoctg)).toMatchObject([{ lacadores_autorizado_em: null, lacadores_recusado_em: null, lacadores_menores: 0 }]);
+    expect(await banco.db.select().from(ligacoes_gestaoctg)).toMatchObject([{ lacadores_autorizado_em: null, lacadores_recusado_em: null, lacadores_sem_maioridade: 0 }]);
+  });
+
+  it("apaga a cópia quando a autorização é retirada entre uma página e outra, sem guardar a parte que já tinha vindo", async () => {
+    await ligarDemo(); await trazer(); await terminar();
+    expect(await copiados()).toHaveLength(2);
+    ctg.estado.lacadores.set("41", [{ ...ANA, id: 1, nome: "Ana Nome Novo" }, { id: 2, ...BENTO }, { id: 3, nome: "Clarice da Página Dois", cpf: "39053344705", data_nascimento: "1980-01-01", genero: "F" }]);
+    let paginas = 0; ctg.estado.responder = (caminho) => caminho !== ROTA_CTGS && ++paginas === 2 ? { status: 403 } : null;
+    await trazer();
+    expect(await terminar()).toMatchObject({ atualizado_em: null, total: 0, sem_autorizacao_desde: expect.any(String), falha: null });
+    expect(paginas).toBe(2);
+    expect(await copiados()).toEqual([]);
+  });
+
+  it("CTG que não existe mais lá: a busca não acha, e a lista que já veio continua com o aviso", async () => {
+    await ligarDemo(); await trazer(); await terminar();
+    ctg.estado.ctgs = [{ ...PORTEIRA, ativo: false }];
+    expect((await post("plataforma/gestaoctg/busca", { cnpj: CNPJ })).json()).toEqual({ ctgs: [] });
+    await trazer();
+    expect(await terminar()).toMatchObject({ total: 2, sem_autorizacao_desde: null, falha: "Este CTG não está mais ativo no GestãoCTG." });
+    expect(await copiados()).toHaveLength(2);
+  });
+
+  it("laçador com datas diferentes entre os dois cadastros de lá fica para preencher à mão, e não é erro", async () => {
+    await ligarDemo(); ctg.estado.lacadores.set("41", [...deLa, { ...DIVERGENTE, so_na_conta: true }]); await trazer();
+    expect(await terminar()).toMatchObject({ total: 2, sem_cpf: 1, sem_maioridade: 1, sem_autorizacao_desde: null, falha: null });
+    expect((await copiados()).map(({ nome }) => nome)).not.toContain(DIVERGENTE.nome);
+    // Corrigida a data lá, ele vem na atualização seguinte e sai da conta.
+    ctg.estado.lacadores.set("41", [...deLa, DIVERGENTE]); await trazer();
+    expect(await terminar()).toMatchObject({ total: 3, sem_maioridade: 0, falha: null });
+    expect((await copiados()).map(({ nome }) => nome)).toContain(DIVERGENTE.nome);
+  });
+
+  it("troca a senha sem parar: enquanto as duas valem, a nuvem lê com a antiga e depois com a nova", async () => {
+    const nova = "outra-senha-da-ligacao-feita-so-para-este-teste", com = (senha: string) => criarGestaoCtg({ ...ctg.config, segredo: senha }).lacadores("41"), aceita = expect.objectContaining({ sem_cpf: 1 });
+    ctg.estado.senhas = [nova, SEGREDO_CTG];
+    await expect(com(SEGREDO_CTG)).resolves.toEqual(aceita);
+    await expect(com(nova)).resolves.toEqual(aceita);
+    ctg.estado.senhas = [nova];
+    await expect(com(nova)).resolves.toEqual(aceita);
+    await expect(com(SEGREDO_CTG)).rejects.toThrow("a senha da ligação está errada");
+    // Sem a senha principal lá, ninguém entra, nem com a certa.
+    ctg.estado.senhas = [];
+    await expect(com(nova)).rejects.toThrow("ainda não foi configurada lá");
+  });
+
+  it("bloqueada por senha errada, a nuvem diz quanto falta e mantém a lista", async () => {
+    await ligarDemo(); await trazer(); await terminar();
+    ctg.estado.responder = () => ({ status: 429, cabecalhos: { "retry-after": "600" } }); await trazer();
+    expect(await terminar()).toMatchObject({ total: 2, falha: "O GestãoCTG bloqueou as consultas por causa de senha errada repetida. Espere 10 minutos e tente de novo." });
+    const pedidos = ctg.estado.pedidos.length;
+    ctg.estado.responder = null; await trazer(); await terminar();
+    expect((await post("plataforma/gestaoctg/busca", { cnpj: CNPJ })).json().erro).toContain("Espere 10 minutos");
+    expect(ctg.estado.pedidos).toHaveLength(pedidos);
+    expect(await copiados()).toHaveLength(2);
   });
 
   it("descarta a resposta que chega depois de o patrão retirar a autorização", async () => {

@@ -20,7 +20,7 @@ function Parar({ aoVoltar, aoParar }: { aoVoltar: () => void; aoParar: () => voi
     <p>Do computador do parque que já carregou um rodeio, a lista sai assim que ele falar com a internet, ou no encerramento, se ficar sem ela.</p></Formulario>;
 }
 
-function Situacao({ buscando, atualizado_em, total, sem_cpf, menores, sem_autorizacao_desde, falha }: NonNullable<LigacaoCtg["lacadores"]>) {
+function Situacao({ buscando, atualizado_em, total, sem_cpf, sem_maioridade, sem_autorizacao_desde, falha }: NonNullable<LigacaoCtg["lacadores"]>) {
   if (sem_autorizacao_desde) return <div role="status"><p className="alerta">Falta a autorização do patrão no GestãoCTG.</p>
     <p>Entre no GestãoCTG como patrão, abra <strong>Configurações</strong>, depois <strong>Segurança</strong>, e aperte <strong>Autorizar o Gestão Campeira</strong>. Depois volte aqui e aperte <strong>{REPETIR}</strong>.</p>
     <p>Até lá, nenhum laçador do GestãoCTG fica guardado neste sistema.</p>
@@ -29,7 +29,7 @@ function Situacao({ buscando, atualizado_em, total, sem_cpf, menores, sem_autori
     {atualizado_em && <p><strong>{contar(total)}</strong> no balcão da secretaria, atualizados em {quando(atualizado_em)}.</p>}
     {buscando ? <p>Buscando no GestãoCTG…</p> : falha && <p className="alerta">{falha}{atualizado_em ? " Continua valendo a lista anterior." : ""}</p>}
     {sem_cpf > 0 && <p>{sem_cpf === 1 ? "Uma pessoa ficou de fora" : `${numero(sem_cpf)} pessoas ficaram de fora`} por não ter CPF válido no GestãoCTG. Complete o cadastro lá e {sem_cpf === 1 ? "ela vem" : "elas vêm"} na próxima atualização.</p>}
-    {menores > 0 && <p>{menores === 1 ? "Um menor de 18 anos não veio" : `${numero(menores)} menores de 18 anos não vieram`}: o GestãoCTG nunca envia dados de menor. A secretaria cadastra no balcão, com o responsável.</p>}</div>;
+    {sem_maioridade > 0 && <p><strong>{contar(sem_maioridade)} para preencher à mão</strong> no balcão. O GestãoCTG só envia quem tem 18 anos confirmados: fica de fora o menor, o juvenil, quem está sem data de nascimento e quem tem uma data no cadastro de laçador e outra no de sócio. Corrigindo a data lá, quem é maior vem na próxima atualização.</p>}</div>;
 }
 
 /** Os laçadores são dados pessoais do quadro social: quem decide se eles vêm para cá é o patrão. */
@@ -44,7 +44,7 @@ export function Lacadores({ gestaoctg: { disponivel, ligacao }, aoMudar, aoAvisa
     {!ligacao ? <p>{disponivel ? "Se o CTG já usa o GestãoCTG, os laçadores de lá podem aparecer no balcão da secretaria, sem digitar tudo de novo. Peça à administração do sistema para ligar os dois." : "A ligação com o GestãoCTG ainda não está ativada neste sistema."}</p>
       : <><p>Este CTG está ligado a <strong>{ligacao.ctg}</strong>.</p>
         {lacadores ? <Situacao {...lacadores} /> : <><p>Você pode trazer os laçadores de lá. Na hora da inscrição, a secretaria acha a pessoa pelo nome ou CPF e os dados já vêm preenchidos.</p>
-          <ul className="marcadores"><li>Antes, o patrão autoriza no GestãoCTG: <strong>Configurações</strong>, <strong>Segurança</strong>, <strong>Autorizar o Gestão Campeira</strong>.</li><li>Vêm só nome, CPF, data de nascimento e se é homem ou mulher. Menor de 18 anos não vem: a secretaria cadastra no balcão.</li><li>Só a equipe do balcão deste CTG enxerga, durante o rodeio. Nada aparece na internet.</li><li>A lista se atualiza uma vez por dia. Você pode parar quando quiser, e ela é apagada daqui.</li></ul></>}
+          <ul className="marcadores"><li>Antes, o patrão autoriza no GestãoCTG: <strong>Configurações</strong>, <strong>Segurança</strong>, <strong>Autorizar o Gestão Campeira</strong>.</li><li>Vêm só nome, CPF, data de nascimento e se é homem ou mulher. Só vem quem tem 18 anos confirmados pela data de nascimento. Os outros a secretaria preenche à mão no balcão.</li><li>Só a equipe do balcão deste CTG enxerga, durante o rodeio. Nada aparece na internet.</li><li>A lista se atualiza uma vez por dia. Você pode parar quando quiser, e ela é apagada daqui.</li></ul></>}
         {recusa && <p className="alerta" role="alert">{recusa}</p>}
         {parando && lacadores ? <Parar aoVoltar={() => setParando(false)} aoParar={() => { setParando(false); aoMudar(); aoAvisar("Laçadores do GestãoCTG apagados deste sistema."); }} />
           : <div className="botoes">{disponivel && <button type="button" className={lacadores && !lacadores.sem_autorizacao_desde ? undefined : "principal"} disabled={ocupado || !conectado || lacadores?.buscando === true} onClick={trazer}>{!lacadores ? "Trazer os laçadores" : lacadores.sem_autorizacao_desde ? REPETIR : "Atualizar agora"}</button>}

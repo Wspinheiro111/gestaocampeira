@@ -3,7 +3,8 @@ import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // Roda um por vez, porque cada um sobe nuvem, Hub, web e navegador. Arquivo novo nesta pasta entra sozinho.
-const APOIO = ["ambiente.mjs", "asaas-local.mjs", "gestaoctg-local.mjs", "servicos.mjs", "todos.mjs"], pasta = fileURLToPath(new URL(".", import.meta.url));
+// `instalacao.mjs` fica de fora: precisa de Docker para fazer a máquina limpa e leva mais tempo que todos os outros. Roda com `test:e2e:instalacao`.
+const APOIO = ["ambiente.mjs", "asaas-local.mjs", "gestaoctg-local.mjs", "instalacao.mjs", "maquina-limpa.mjs", "servicos.mjs", "todos.mjs"], pasta = fileURLToPath(new URL(".", import.meta.url));
 const testes = readdirSync(pasta).filter(nome => nome.endsWith(".mjs") && !APOIO.includes(nome)).sort(), resultados = [];
 for (const teste of testes) {
   console.log(`\n=== ${teste}`);

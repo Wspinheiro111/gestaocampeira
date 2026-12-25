@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { montarAmbiente, PINS, RODEIO, TENANT } from "./ambiente.mjs";
-import { LACADORES, ligarGestaoCtg, MENOR, NOVATO, NOVO, PARCEIRO } from "./gestaoctg-local.mjs";
+import { LACADORES, ligarGestaoCtg, NA_CONTA, NOVATO, NOVO, PARCEIRO } from "./gestaoctg-local.mjs";
 
 // Quem já tem cadastro no GestãoCTG não digita de novo: o CTG nasce preenchido, o patrão libera os laçadores dos dois lados e o balcão do parque inscreve um deles. Quando ele retira a autorização, a cópia some da nuvem e do parque. Nuvem, Hub e web reais.
 const gestaoctg = await ligarGestaoCtg(), { local } = gestaoctg;
@@ -53,12 +53,12 @@ try {
   await botao("Trazer os laçadores", lacadores).click(); await falta.waitFor(); await capturar(celular, "8-celular-falta-autorizar"); await semRolagemLateral(celular, "falta autorizar"); assert.deepEqual(quadro("nuvem"), []);
   await parte.getByText("falta autorizar o Gestão Campeira no GestãoCTG", { exact: false }).waitFor({ timeout: 25_000 });
   await repetir.click(); await repetir.and(celular.locator(":enabled")).waitFor(); await falta.waitFor(); gestaoctg.autorizar(PARCEIRO, true);
-  await repetir.click(); await lacadores.getByText("2 laçadores", { exact: true }).waitFor(); await falta.waitFor({ state: "detached" }); await lacadores.getByText("Uma pessoa ficou de fora", { exact: false }).waitFor(); await lacadores.getByText("Um menor de 18 anos não veio", { exact: false }).waitFor(); await capturar(celular, "8-celular-trazidos"); await semRolagemLateral(celular, "laçadores trazidos");
+  await repetir.click(); await lacadores.getByText("2 laçadores", { exact: true }).waitFor(); await falta.waitFor({ state: "detached" }); await lacadores.getByText("Uma pessoa ficou de fora", { exact: false }).waitFor(); await lacadores.getByText("3 laçadores para preencher à mão", { exact: true }).waitFor(); assert.equal(await lacadores.locator(".alerta").count(), 0, "preencher à mão não é erro"); await capturar(celular, "8-celular-trazidos"); await semRolagemLateral(celular, "laçadores trazidos");
   assert.deepEqual(quadro("nuvem"), emOrdem(LACADORES));
   if (local) {
     // Cair do lado de lá não apaga o que já veio. Quando volta, entra quem é novo.
     local.fora = true; await botao("Atualizar agora", lacadores).click(); await lacadores.getByText("Continua valendo a lista anterior.", { exact: false }).waitFor(); await capturar(celular, "9-celular-falha"); assert.equal(quadro("nuvem").length, 2);
-    local.fora = false; local.lacadores = [...LACADORES, MENOR, NOVATO]; await botao("Atualizar agora", lacadores).click(); await lacadores.getByText("3 laçadores", { exact: true }).waitFor(); await lacadores.locator(".alerta").waitFor({ state: "detached" });
+    local.fora = false; local.lacadores = [...LACADORES, ...NA_CONTA, NOVATO]; await botao("Atualizar agora", lacadores).click(); await lacadores.getByText("3 laçadores", { exact: true }).waitFor(); await lacadores.locator(".alerta").waitFor({ state: "detached" });
   }
   const trazidos = emOrdem(local ? [...LACADORES, NOVATO] : LACADORES); assert.deepEqual(quadro("nuvem"), trazidos);
 
@@ -94,9 +94,9 @@ try {
   await parte.getByText("O patrão ainda não pediu os laçadores de lá.", { exact: false }).waitFor({ timeout: 25_000 }); await botao("Desligar do GestãoCTG…", parte).click(); await campo("Motivo do desligamento", parte).fill("Teste encerrado"); await botao("Desligar", parte).click(); await recado("Desligado do GestãoCTG.", adm); await botao("Ligar ao GestãoCTG…", parte).waitFor();
   const historico = adm.getByRole("region", { name: "Histórico" }); await historico.getByText("A patronagem decidiu digitar no balcão", { exact: false }).waitFor(); await capturar(adm, "15-historico");
   const auditoria = JSON.stringify(consultar("nuvem", "select * from auditoria_entidades")), naTela = (await Promise.all(recebido)).join("\n"); assert.ok(naTela.length > 3_000);
-  for (const { nome, cpf } of [...trazidos, MENOR]) for (const dado of [nome, cpf]) { assert.equal(auditoria.includes(dado), false, "laçador na auditoria"); assert.equal(naTela.includes(dado), false, "a nuvem mostrou laçador a um navegador"); }
+  for (const { nome, cpf } of [...trazidos, ...NA_CONTA]) for (const dado of [nome, cpf]) { assert.equal(auditoria.includes(dado), false, "laçador na auditoria"); assert.equal(naTela.includes(dado), false, "a nuvem mostrou laçador a um navegador"); }
   assert.equal(naTela.includes(gestaoctg.segredo), false, "a senha da ligação chegou ao navegador");
-  for (const qual of ["nuvem", "hub"]) for (const tabela of ["lacadores_entidade", "competidores"]) assert.equal(consultar(qual, `select 1 from ${tabela} where cpf = ? or nome = ?`, MENOR.cpf, MENOR.nome).length, 0, `menor de idade em ${tabela} (${qual})`);
+  for (const { nome, cpf } of NA_CONTA) for (const qual of ["nuvem", "hub"]) for (const tabela of ["lacadores_entidade", "competidores"]) assert.equal(consultar(qual, `select 1 from ${tabela} where cpf = ? or nome = ?`, cpf, nome).length, 0, `${nome} em ${tabela} (${qual})`);
   assert.deepEqual(ambiente.errosPagina, []);
   console.log(`Ligação com o GestãoCTG validada do cadastro ao balcão, com ${local ? "servidor local que segue o protocolo" : "o GestãoCTG de verdade"}.`);
 } catch (erro) { await ambiente?.falhou(); throw erro; } finally { await ambiente?.fechar(); await gestaoctg.fechar(); }

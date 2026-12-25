@@ -35,7 +35,7 @@ export function criarAtualizacaoLacadores(banco: Banco, gestaoctg: GestaoCtgAdap
       if (resposta instanceof FalhaGestaoCtg) { await tx.update(ligacoes_gestaoctg).set({ lacadores_tentado_em, lacadores_falha: resposta.message }).where(daLigacao); return; }
       const linhas = resposta.lacadores.map((pessoa) => ({ tenant_id, ...pessoa }));
       // Primeiro sai a recusa: com ela o banco não aceita cópia.
-      await tx.update(ligacoes_gestaoctg).set({ lacadores_tentado_em, lacadores_em: inicio, lacadores_total: linhas.length, lacadores_sem_cpf: resposta.sem_cpf, lacadores_menores: resposta.menores, lacadores_recusado_em: null, lacadores_falha: null }).where(daLigacao);
+      await tx.update(ligacoes_gestaoctg).set({ lacadores_tentado_em, lacadores_em: inicio, lacadores_total: linhas.length, lacadores_sem_cpf: resposta.sem_cpf, lacadores_sem_maioridade: resposta.sem_maioridade, lacadores_recusado_em: null, lacadores_falha: null }).where(daLigacao);
       await tx.delete(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenant_id));
       for (let de = 0; de < linhas.length; de += POR_VEZ) await tx.insert(lacadores_entidade).values(linhas.slice(de, de + POR_VEZ));
     }));

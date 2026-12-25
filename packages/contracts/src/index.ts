@@ -1039,7 +1039,7 @@ export const desligarCtgSchema = z.strictObject({ client_mutation_id: uuidV7Sche
 /** `lacadores` é nulo enquanto o patrão não pede: são dados pessoais, e quem responde por eles é o CTG. */
 export const ligacaoCtgSchema = z.strictObject({
   ctg: z.string(), ligado_em: utcTimestampSchema,
-  lacadores: z.strictObject({ buscando: z.boolean(), atualizado_em: utcTimestampSchema.nullable(), total: count, /** Ficaram de fora por não terem CPF válido lá. */ sem_cpf: count, /** Menores de 18 anos, que o GestãoCTG nunca envia. */ menores: count,
+  lacadores: z.strictObject({ buscando: z.boolean(), atualizado_em: utcTimestampSchema.nullable(), total: count, /** Ficaram de fora por não terem CPF válido lá. */ sem_cpf: count, /** O GestãoCTG só envia quem tem 18 anos confirmados. Estes a secretaria preenche à mão: menor, juvenil, sem data de nascimento, data inválida ou diferente entre laçador e sócio. */ sem_maioridade: count,
     /** Desde quando o GestãoCTG recusa por falta da autorização do patrão, dada do lado de lá. Enquanto durar, nada fica guardado aqui. */ sem_autorizacao_desde: utcTimestampSchema.nullable(), falha: z.string().nullable() }).nullable(),
 });
 export type LigacaoCtg = z.infer<typeof ligacaoCtgSchema>;

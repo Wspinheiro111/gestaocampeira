@@ -4,15 +4,15 @@ import { z } from "zod";
 type Ctg = { id: string | number; nome: string; cnpj: string | null; cidade: string | null; uf: string | null; patroes: { nome: string; email: string | null }[]; ativo?: boolean; /** O patrão autorizou o Gestão Campeira do lado de lá. */ autorizado: boolean };
 type Resposta = { status: number; corpo?: string; cabecalhos?: Record<string, string> } | "DERRUBA";
 type Estado = {
-  ctgs: Ctg[]; lacadores: Map<string, object[]>; /** Quantos menores cada página deixa de fora. */ menores: number; pedidos: { caminho: string; corpo: unknown }[];
-  /** Quando definida, responde no lugar do protocolo. */ responder: ((caminho: string) => Resposta) | null;
+  ctgs: Ctg[]; /** Quem tem `so_na_conta` está lá sem maioridade confirmada: não é enviado, só contado. */ lacadores: Map<string, Record<string, unknown>[]>; /** Senhas aceitas: durante a troca valem duas. */ senhas: string[]; pedidos: { caminho: string; corpo: unknown }[];
+  /** Quando definida, responde no lugar do protocolo. */ responder: ((caminho: string) => Resposta | null) | null;
   /** Segura cada resposta até o teste liberar. */ esperar: Promise<void> | null;
 };
 export const SEGREDO_CTG = "senha-da-ligacao-exclusiva-para-teste-automatizado";
 
 /** O outro lado da ligação: servidor HTTP local que segue o protocolo do GestãoCTG e que o teste manda falhar, demorar ou responder outra coisa. */
 export async function subirGestaoCtg(porPagina = 2) {
-  const estado: Estado = { ctgs: [], lacadores: new Map(), menores: 0, pedidos: [], responder: null, esperar: null };
+  const estado: Estado = { ctgs: [], lacadores: new Map(), senhas: [SEGREDO_CTG], pedidos: [], responder: null, esperar: null };
   const servidor = createServer((pedido, resposta) => {
     const partes: Buffer[] = [], enviar = (status: number, corpo: unknown) => { resposta.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(corpo)); };
     pedido.on("data", (parte: Buffer) => partes.push(parte));
@@ -23,7 +23,7 @@ export async function subirGestaoCtg(porPagina = 2) {
       const desvio = estado.responder?.(caminho);
       if (desvio === "DERRUBA") return void pedido.socket.destroy();
       if (desvio) return void resposta.writeHead(desvio.status, { "content-type": "application/json", ...desvio.cabecalhos }).end(desvio.corpo ?? "{}");
-      if (pedido.method !== "POST" || pedido.headers.authorization !== `Bearer ${SEGREDO_CTG}`) return enviar(401, { erro: "detalhe interno do outro sistema" });
+      if (pedido.method !== "POST" || !estado.senhas.some((senha) => pedido.headers.authorization === `Bearer ${senha}`)) return enviar(401, { erro: "detalhe interno do outro sistema" });
       const ativos = estado.ctgs.filter(({ ativo }) => ativo !== false);
       if (caminho === "/api/integracoes/campeira/ctgs") {
         const so = (texto: string | null) => (texto ?? "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
@@ -34,7 +34,8 @@ export async function subirGestaoCtg(porPagina = 2) {
         if (!ctg) return enviar(410, {});
         if (!ctg.autorizado) return enviar(403, { error: "O CTG não autorizou esta consulta" });
         const lista = estado.lacadores.get(String(corpo.ctg_id)) ?? [], de = Number(corpo.depois ?? 0), ate = de + porPagina;
-        return enviar(200, { lacadores: lista.slice(de, ate), proximo: ate < lista.length ? String(ate) : null, menores_omitidos: estado.menores });
+        const pagina = lista.slice(de, ate), enviados = pagina.filter(({ so_na_conta }) => !so_na_conta);
+        return enviar(200, { lacadores: enviados, proximo: ate < lista.length ? String(ate) : null, omitidos_sem_maioridade: pagina.length - enviados.length });
       }
       return enviar(404, {});
     })(); });

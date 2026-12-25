@@ -820,8 +820,8 @@ export const ligacoes_gestaoctg = sqliteTable("ligacoes_gestaoctg", {
   lacadores_total: integer("lacadores_total").notNull().default(0),
   lacadores_sem_cpf: integer("lacadores_sem_cpf").notNull().default(0),
   lacadores_falha: text("lacadores_falha"),
-  // Menores de 18 anos que o GestãoCTG contou e não enviou.
-  lacadores_menores: integer("lacadores_menores").notNull().default(0),
+  // Quantos o GestãoCTG contou e não enviou por falta de maioridade confirmada. Quem preenche é a secretaria.
+  lacadores_sem_maioridade: integer("lacadores_sem_maioridade").notNull().default(0),
   // Desde quando o GestãoCTG recusa a consulta por falta da autorização do patrão do lado de lá. Com ela preenchida não há cópia nenhuma, e quem garante é o gatilho.
   lacadores_recusado_em: text("lacadores_recusado_em"),
 }, () => [

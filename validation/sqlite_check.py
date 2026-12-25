@@ -377,9 +377,9 @@ def run():
             if 'lacadores_recusado_em' in {linha[1] for linha in db.execute('PRAGMA table_info(ligacoes_gestaoctg)')}:
                 recusar_sql = 'UPDATE ligacoes_gestaoctg SET lacadores_recusado_em=? WHERE tenant_id=?'
                 fail('recusa do GestaoCTG nao convive com a copia dos lacadores', recusar_sql, (NOW,uid(1)))
-                fail('contagem negativa de menores rejeitada', 'UPDATE ligacoes_gestaoctg SET lacadores_menores=-1 WHERE tenant_id=?', (uid(1),))
+                fail('contagem negativa de quem ficou para preencher a mao rejeitada', 'UPDATE ligacoes_gestaoctg SET lacadores_sem_maioridade=-1 WHERE tenant_id=?', (uid(1),))
                 db.execute('DELETE FROM lacadores_entidade WHERE tenant_id=?', (uid(1),))
-                fail('recusa do GestaoCTG nao convive com contagem', 'UPDATE ligacoes_gestaoctg SET lacadores_recusado_em=?, lacadores_menores=1 WHERE tenant_id=?', (NOW,uid(1)))
+                fail('recusa do GestaoCTG nao convive com contagem', 'UPDATE ligacoes_gestaoctg SET lacadores_recusado_em=?, lacadores_sem_maioridade=1 WHERE tenant_id=?', (NOW,uid(1)))
                 db.execute(recusar_sql, (NOW,uid(1)))
                 fail('sem autorizacao no GestaoCTG nao entra copia', lacador_sql, (uid(1),'52998224725','Teste','M'))
                 fail('recusa sai junto com a autorizacao do patrao', liberar_sql, (None,None,None,uid(1)))

@@ -8,9 +8,9 @@ O GestãoCTG é o sistema em que o CTG cuida do quadro social. Quem já está ca
 | :--- | :--- | :--- |
 | Nome, CNPJ e cidade do CTG | Ao cadastrar um CTG, pela busca por CNPJ ou e-mail do patrão. Vem preenchido e ainda pode ser corrigido. | Administração |
 | Patrões do CTG | Na mesma busca, se o patrão já autorizou no GestãoCTG. | Patrão, lá |
-| Nome, CPF, nascimento e gênero dos laçadores ativos, maiores de 18 anos | Depois que o patrão autorizou no GestãoCTG e apertou **Trazer os laçadores** em `/painel/ctg`. | Patrão, nos dois lados |
+| Nome, CPF, nascimento e gênero dos laçadores ativos com 18 anos confirmados | Depois que o patrão autorizou no GestãoCTG e apertou **Trazer os laçadores** em `/painel/ctg`. | Patrão, nos dois lados |
 
-**Menor de 18 anos nunca vem**, nem nome nem CPF. O GestãoCTG só informa quantos ficaram de fora, e a tela do patrão mostra esse número. A secretaria cadastra o menor no balcão, com o responsável.
+**Só vem quem tem 18 anos confirmados.** Ficam de fora, sem nome nem CPF: o menor, o juvenil, quem está sem data de nascimento, com data inválida ou com uma data no cadastro de laçador e outra no de sócio. O GestãoCTG informa só quantos são (`omitidos_sem_maioridade`). Não é erro: a tela do patrão mostra o número como **para preencher à mão**, e a secretaria cadastra no balcão, com o responsável quando for menor. Corrigida a data lá, quem é maior vem na atualização seguinte.
 
 Um CTG que já estava aqui é ligado na ficha dele, em `/plataforma`, com motivo. Um CTG do GestãoCTG só pode estar ligado a um CTG daqui.
 
@@ -60,10 +60,10 @@ A consulta sempre usa `POST`, para CNPJ, e-mail e CPF não ficarem em endereço 
 | Resposta | O que quer dizer | O que o sistema faz |
 | :--- | :--- | :--- |
 | 400 | Pedido fora do formato | Mantém a cópia, avisa na tela e tenta de novo em uma hora. |
-| 401 | Senha errada ou integração desligada lá | Mantém a cópia e fica um minuto sem chamar. Assim, insistir não gasta as 20 tentativas que o outro lado aceita em 15 minutos. |
+| 401 | Senha errada, ou senha principal ainda não configurada lá. A anterior só vale junto com a principal | Mantém a cópia e fica um minuto sem chamar. Assim, insistir não gasta as 20 tentativas que o outro lado aceita em 15 minutos. |
 | 403 | O CTG não autorizou | Apaga a cópia e espera o patrão. |
 | 410 | CTG inexistente ou desativado lá | Mantém a cópia e avisa na tela. |
-| 429 | Senhas erradas demais pelo mesmo endereço | Mantém a cópia e fica 15 minutos sem chamar. |
+| 429 | Mais de 20 senhas erradas em 15 minutos pelo mesmo endereço | Mantém a cópia, diz na tela quantos minutos faltam e não chama até passar o tempo que o GestãoCTG pediu em `Retry-After` (15 minutos se ele não disser, no máximo uma hora). |
 
 A lista vem em páginas. Uma página pode vir curta, ou vazia, e ainda ter a próxima: a leitura só termina quando o GestãoCTG diz que acabou, e só então a cópia é trocada.
 

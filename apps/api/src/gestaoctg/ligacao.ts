@@ -17,11 +17,11 @@ export async function lerLigacao(leitor: Leitor, tenantId: string): Promise<Liga
 export const buscaPendente = ({ lacadores_pedido_em: pedido, lacadores_tentado_em: tentado }: Pick<Ligacao, "lacadores_pedido_em" | "lacadores_tentado_em">) => pedido !== null && (tentado === null || tentado < pedido);
 export async function apresentarGestaoCtg(leitor: Leitor, tenantId: string, disponivel: boolean): Promise<GestaoCtg> {
   const linha = await lerLigacao(leitor, tenantId);
-  const lacadores: LigacaoCtg["lacadores"] = linha?.lacadores_autorizado_em ? { buscando: buscaPendente(linha), atualizado_em: linha.lacadores_em, total: linha.lacadores_total, sem_cpf: linha.lacadores_sem_cpf, menores: linha.lacadores_menores, sem_autorizacao_desde: linha.lacadores_recusado_em, falha: linha.lacadores_falha } : null;
+  const lacadores: LigacaoCtg["lacadores"] = linha?.lacadores_autorizado_em ? { buscando: buscaPendente(linha), atualizado_em: linha.lacadores_em, total: linha.lacadores_total, sem_cpf: linha.lacadores_sem_cpf, sem_maioridade: linha.lacadores_sem_maioridade, sem_autorizacao_desde: linha.lacadores_recusado_em, falha: linha.lacadores_falha } : null;
   return { disponivel, ligacao: linha && { ctg: linha.ctg_nome, ligado_em: linha.ligado_em, lacadores } };
 }
 
-const SEM_COPIA = { lacadores_em: null, lacadores_total: 0, lacadores_sem_cpf: 0, lacadores_menores: 0, lacadores_falha: null } as const;
+const SEM_COPIA = { lacadores_em: null, lacadores_total: 0, lacadores_sem_cpf: 0, lacadores_sem_maioridade: 0, lacadores_falha: null } as const;
 const SEM_LACADORES = { ...SEM_COPIA, lacadores_autorizado_por: null, lacadores_autorizado_em: null, lacadores_pedido_em: null, lacadores_tentado_em: null, lacadores_recusado_em: null } as const;
 /** Apaga da nuvem a cópia do quadro social e a autorização. Quem já virou cadastro em uma inscrição continua: aquele registro é do rodeio. */
 export async function retirarLacadores(tx: Transacao, tenantId: string): Promise<void> {

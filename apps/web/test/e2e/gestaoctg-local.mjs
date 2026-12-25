@@ -13,10 +13,14 @@ export const PARCEIRO = { nome: "CTG Sentinela das Missões", cnpj: null, cidade
 export const LACADORES = [
   { nome: "Percival Antunes Teste", cpf: cpf(700100201), data_nascimento: "1988-03-12", genero: "M" },
   { nome: "Dorvalina Prestes Teste", cpf: cpf(700100202), data_nascimento: "1995-11-30", genero: "F" },
-  { nome: "Laçador Sem Documento", cpf: null, data_nascimento: null, genero: null },
+  { nome: "Laçador Sem Documento", cpf: null, data_nascimento: "1971-08-20", genero: null },
 ];
-/** Existe lá e nunca pode chegar aqui: nem o nome nem o CPF. */
-export const MENOR = { nome: "Guri Menor Teste", cpf: cpf(700100204), data_nascimento: "2013-04-02", genero: null };
+/** Existem lá sem maioridade confirmada e nunca podem chegar aqui, nem o nome nem o CPF: a secretaria preenche à mão. */
+export const NA_CONTA = [
+  { nome: "Guri Menor Teste", cpf: cpf(700100204), data_nascimento: "2013-04-02", genero: null },
+  { nome: "Datas Diferentes Teste", cpf: cpf(700100205), data_nascimento: "1990-01-15", data_do_socio: "1991-01-15", genero: null },
+  { nome: "Sem Nascimento Teste", cpf: cpf(700100206), data_nascimento: null, genero: null },
+];
 export const NOVATO = { nome: "Valdomiro Chaves Teste", cpf: cpf(700100203), data_nascimento: "1979-06-05", genero: "M" };
 
 /**
@@ -26,8 +30,8 @@ export const NOVATO = { nome: "Valdomiro Chaves Teste", cpf: cpf(700100203), dat
 export async function ligarGestaoCtg() {
   if (process.env.E2E_GESTAOCTG_URL) return { url: process.env.E2E_GESTAOCTG_URL, segredo: process.env.E2E_GESTAOCTG_SECRET ?? "", local: null, fechar: async () => undefined,
     autorizar: ({ patroes: [patrao] }, sim) => { execFileSync(process.env.E2E_GESTAOCTG_COMANDO ?? "", [sim ? "autorizar" : "retirar", patrao.email], { stdio: "inherit" }); } };
-  const local = { fora: false, lacadores: [...LACADORES, MENOR] }, ctgs = [{ id: 41, autorizado: false, ...NOVO }, { id: 42, autorizado: false, ...PARCEIRO }];
-  const menor = ({ data_nascimento }) => data_nascimento !== null && Number(data_nascimento.slice(0, 4)) + MAIORIDADE >= new Date().getFullYear();
+  const local = { fora: false, lacadores: [...LACADORES, ...NA_CONTA] }, ctgs = [{ id: 41, autorizado: false, ...NOVO }, { id: 42, autorizado: false, ...PARCEIRO }];
+  const confirmado = ({ data_nascimento, data_do_socio = data_nascimento }) => data_nascimento !== null && data_nascimento === data_do_socio && Number(data_nascimento.slice(0, 4)) + MAIORIDADE < new Date().getFullYear();
   const servidor = createServer((pedido, resposta) => {
     const partes = [], enviar = (status, corpo) => resposta.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(corpo));
     pedido.on("data", parte => partes.push(parte)).on("end", () => {
@@ -40,8 +44,8 @@ export async function ligarGestaoCtg() {
         if (!ctg) return enviar(410, {});
         if (!ctg.autorizado) return enviar(403, { error: "O CTG não autorizou esta consulta" });
         const de = Number(corpo.depois ?? 0), ate = de + 2;
-        const pagina = local.lacadores.slice(de, ate).map((pessoa, i) => ({ id: de + i + 1, ...pessoa }));
-        return enviar(200, { lacadores: pagina.filter(pessoa => !menor(pessoa)), menores_omitidos: pagina.filter(menor).length, proximo: ate < local.lacadores.length ? String(ate) : null });
+        const pagina = local.lacadores.slice(de, ate).map((pessoa, i) => ({ id: de + i + 1, ...pessoa })), enviados = pagina.filter(confirmado);
+        return enviar(200, { lacadores: enviados, omitidos_sem_maioridade: pagina.length - enviados.length, proximo: ate < local.lacadores.length ? String(ate) : null });
       }
       return enviar(404, {});
     });

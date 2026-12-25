@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 import type { z } from "zod";
 import type { AreaCadastro } from "../../../lib/cadastro";
@@ -8,7 +8,7 @@ import { usarTerminal } from "../../terminal";
 import { usarConsulta } from "../../usar-consulta";
 import type { Consulta } from "../../usar-consulta";
 
-/** Onde a pessoa está. Fica todo no endereço, para o botão voltar do navegador funcionar e um link levar direto ao ponto. */
+/** Onde a pessoa está no cadastro. */
 export type Lugar = { rodeio: string; area: AreaCadastro; item: string; modelo: string };
 export type Destino = { area: AreaCadastro; rodeio?: string; item?: string; modelo?: string };
 type Cadastro = {
@@ -18,7 +18,6 @@ type Cadastro = {
   /** Depois de gravar: segue sem perguntar pelas mudanças, que já estão salvas. */
   concluir: (destino: Destino) => void;
   avisar: (texto: string) => void;
-  marcarAlterado: (alterado: boolean) => void;
 };
 const Contexto = createContext<Cadastro | null>(null);
 export const CadastroProvider = Contexto.Provider;
@@ -26,12 +25,6 @@ export function usarCadastro(): Cadastro {
   const cadastro = useContext(Contexto);
   if (!cadastro) throw new Error("Cadastro indisponível.");
   return cadastro;
-}
-
-/** Enquanto houver mudança não salva, sair daqui pede confirmação. */
-export function usarRascunho(alterado: boolean): void {
-  const { marcarAlterado } = usarCadastro();
-  useEffect(() => { marcarAlterado(alterado); return () => marcarAlterado(false); }, [alterado, marcarAlterado]);
 }
 
 export function usarLeitura<T>(caminho: string, contrato: z.ZodType<T>, intervaloMs = 15_000): Consulta<T> {

@@ -6,9 +6,9 @@ import { v7 } from "uuid";
 import type { z } from "zod";
 import { errosDosCampos, iguais } from "../../../lib/cadastro";
 import type { Conferida, Erros } from "../../../lib/cadastro";
+import { usarRascunho } from "../../rascunho";
 import { usarTerminal } from "../../terminal";
 import { MOTIVO_MINIMO } from "../assinatura";
-import { usarRascunho } from "./contexto";
 
 type Recusa = { erros: Erros; recusa: string };
 const SEM_RECUSA: Recusa = { erros: {}, recusa: "" };

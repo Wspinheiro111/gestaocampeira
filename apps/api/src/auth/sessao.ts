@@ -12,7 +12,10 @@ const sessaoSchema = z.object({
   sub: uuidV7Schema,
   tenant_id: uuidV7Schema,
   rodeio_id: uuidV7Schema.optional(),
+  iat: z.number().int(),
 });
+/** Segundo em que a pessoa criou a senha pelo link, ou zero. Quem redefine a senha pode ter perdido o aparelho: a sessão aberta antes disso não vale mais. */
+export const senhaTrocadaEm = sql<number>`coalesce((select max(cast(strftime('%s', links_acesso.usado_em) as integer)) from links_acesso where links_acesso.usuario_id = ${usuarios.id}), 0)`;
 
 const loginSchema = z.strictObject({
   email: z.email().max(254).transform((email) => email.toLowerCase()),
@@ -38,10 +41,10 @@ export async function exigirSessao(
     throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
   }
 
-  const [usuario] = await banco.select({ id: usuarios.id, role: usuarios.role })
+  const [usuario] = await banco.select({ id: usuarios.id, role: usuarios.role, senhaTrocadaEm })
     .from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
     .where(and(eq(usuarios.id, sessao.sub), eq(usuarios.tenant_id, sessao.tenant_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
-  if (!usuario) throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
+  if (!usuario || sessao.iat < Number(usuario.senhaTrocadaEm)) throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
   const papel = roleSchema.parse(usuario.role);
   if (!papeis.includes(papel)) throw new ErroDeSessao(403, "Seu perfil não tem acesso a esta operação.");
 

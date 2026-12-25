@@ -6,9 +6,10 @@ import { computadorParqueSchema } from "@gestao-campeira/contracts";
 import type { ComputadorParque, RodeioConfigurado } from "@gestao-campeira/contracts";
 import { cadastroAberto, comandoDoHub, esperaComputadorNovo, listar } from "../../../lib/cadastro";
 import { quando } from "../../../lib/painel";
+import { usarRascunho } from "../../rascunho";
 import { usarTerminal } from "../../terminal";
 import { Assinatura } from "../assinatura";
-import { EstadoLeitura, usarCadastro, usarLeitura, usarRascunho } from "./contexto";
+import { EstadoLeitura, usarCadastro, usarLeitura } from "./contexto";
 
 type EmUso = NonNullable<ComputadorParque["atual"]>;
 type Situacao = RodeioConfigurado["status"];

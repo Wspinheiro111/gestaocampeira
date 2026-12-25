@@ -4,9 +4,10 @@ import { useState } from "react";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { configuracaoRodeioSchema } from "@gestao-campeira/contracts";
+import { usarRascunho } from "../../rascunho";
 import { usarTerminal } from "../../terminal";
 import { Assinatura } from "../assinatura";
-import { EstadoLeitura, usarCadastro, usarLeitura, usarRascunho } from "./contexto";
+import { EstadoLeitura, usarCadastro, usarLeitura } from "./contexto";
 
 const servidorSchema = z.object({ servidor: z.string().nullable() });
 

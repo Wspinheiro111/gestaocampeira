@@ -17,6 +17,7 @@
     "drizzle-zod": "0.8.3",
     "fastify": "5.12.8",
     "fflate": "0.8.4",
+    "nodemailer": "11.1.0",
     "pdf-lib": "1.17.1",
     "socket.io": "4.8.4",
     "tsx": "4.19.4",
@@ -25,12 +26,14 @@
   },
   "devDependencies": {
     "@types/node": "22.15.30",
+    "smtp-server": "3.23.1",
     "socket.io-client": "4.8.4",
     "typescript": "5.8.3",
     "vitest": "4.1.12"
   },
   "scripts": {
     "start": "tsx src/server.ts",
+    "acesso-plataforma": "tsx src/comandos/acesso-plataforma.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

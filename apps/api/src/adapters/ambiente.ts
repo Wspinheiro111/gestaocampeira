@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { emailConfigSchema } from "./email.js";
 import type { erpSchema } from "./erp.js";
 import type { pagamentosSchema } from "./index.js";
 
@@ -35,6 +36,14 @@ export function lerErp(env: Ambiente): z.input<typeof erpSchema> | undefined {
   const urlPadrao = env.EXTERNAL_ERP_WEBHOOK_URL?.trim() || undefined, segredo = env.EXTERNAL_ERP_WEBHOOK_SECRET?.trim();
   if (segredo) return { urlPadrao, segredo };
   if (urlPadrao) throw new Error("Defina EXTERNAL_ERP_WEBHOOK_SECRET para enviar o fechamento ao ERP.");
+  return undefined;
+}
+
+/** Sem servidor de e-mail, quem esquece a senha pede o link à patronagem. Servidor sem remetente impede a API de subir. */
+export function lerEmail(env: Ambiente): z.input<typeof emailConfigSchema> | undefined {
+  const smtpUrl = env.SMTP_URL?.trim(), remetente = env.EMAIL_FROM?.trim();
+  if (smtpUrl && remetente) return { smtpUrl, remetente };
+  if (smtpUrl) throw new Error("Defina EMAIL_FROM com o remetente das mensagens.");
   return undefined;
 }
 

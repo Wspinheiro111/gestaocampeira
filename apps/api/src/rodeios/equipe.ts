@@ -3,9 +3,10 @@ import { compare, hash } from "bcryptjs";
 import { and, asc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { criarMembroEquipeSchema, definirPinSchema, definirSenhaSchema, editarMembroEquipeSchema, enderecoErpSchema, equipeRodeioSchema, membroEquipeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { criarMembroEquipeSchema, definirPinSchema, definirSenhaSchema, editarMembroEquipeSchema, enderecoErpSchema, equipeRodeioSchema, gerarLinkSchema, membroEquipeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { MembroEquipe } from "@gestao-campeira/contracts";
 import { tenants, usuarios } from "@gestao-campeira/db";
+import { apresentarLink, cancelarLinks, criarLink, linkGravadoSchema } from "../acesso/links.js";
 import { enderecoErpValido, servidorErp } from "../adapters/erp.js";
 import { resumoDoPin } from "../auth/pin.js";
 import { exigirSessao } from "../auth/sessao.js";
@@ -76,6 +77,7 @@ export function registrarEquipe(api: FastifyInstance, banco: Banco, segredo: str
       if (!email && atual.password_hash) throw campo("membro.email", "Esta pessoa entra com e-mail e senha. Retire a senha antes de apagar o e-mail.");
       await exigirEmailLivre(contexto, email);
       await tx.update(usuarios).set({ nome, email, role: papel, ativo }).where(and(eq(usuarios.id, alvoId), eq(usuarios.tenant_id, tenantId)));
+      if (email !== atual.email || ativo !== 1) await cancelarLinks(tx, alvoId, contexto.agora);
       const gravado = await relerMembro(contexto);
       await auditar(contexto, { entidade: "usuarios", id: alvoId, acao: "EDITAR_USUARIO", motivo: motivo ?? "Edição da equipe pela patronagem.", anterior: paraAuditoria(atual), novo: paraAuditoria(gravado) });
       return { membro: apresentar(gravado) };
@@ -112,6 +114,19 @@ export function registrarEquipe(api: FastifyInstance, banco: Banco, segredo: str
       const gravado = await relerMembro(contexto);
       await auditar(contexto, { entidade: "usuarios", id: alvoId, acao: preparado.nova ? "DEFINIR_SENHA" : "RETIRAR_SENHA", motivo: preparado.nova ? "Senha definida pela patronagem." : "Senha retirada pela patronagem.", anterior: paraAuditoria(atual), novo: paraAuditoria(gravado) });
       return { membro: apresentar(gravado) };
+    } });
+
+  registrarMutacao(api, banco, { ...base, caminho: "equipe/:alvoId/link", acao: "gerar-link-equipe", codigo: 201, corpo: gerarLinkSchema, resultado: z.strictObject({ link: linkGravadoSchema }), tentativas: TENTATIVAS,
+    apresentar: ({ link }) => ({ link: apresentarLink(segredo, link) }),
+    aplicar: async (contexto) => {
+      await exigirPatrao(contexto);
+      const atual = await relerMembro(contexto), { tx, alvoId, actorId, agora } = contexto;
+      if (!atual.email) throw new ErroCadastro(409, "Cadastre o e-mail desta pessoa antes de gerar o link.");
+      if (atual.ativo !== 1) throw new ErroCadastro(409, "Esta pessoa está sem acesso. Reative antes de gerar o link.");
+      await cancelarLinks(tx, alvoId, agora);
+      const link = await criarLink(tx, atual, { criadoPor: actorId, agora });
+      await auditar(contexto, { entidade: "usuarios", id: alvoId, acao: "GERAR_LINK_ACESSO", motivo: "Link de acesso gerado pela patronagem.", anterior: null, novo: { tipo: link.tipo, expira_em: link.expira_em } });
+      return { link };
     } });
 
   registrarMutacao(api, banco, { caminho: "erp", acao: "definir-erp", codigo: 200, papeis: SO_PATRAO, situacoes: null, corpo: enderecoErpSchema, resultado: z.strictObject({ servidor: z.string().nullable() }),

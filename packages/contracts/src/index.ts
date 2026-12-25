@@ -843,7 +843,7 @@ export const ACOES_AUDITORIA = {
   CONVERTER_CREDITOS: ["DINHEIRO", "Inscrições convertidas em crédito"], CONFERIR_AVISO_PAGAMENTO: ["DINHEIRO", "Aviso do provedor conferido"], ENVIAR_FECHAMENTO_ERP: ["DINHEIRO", "Fechamento enviado à contabilidade"],
   CRIAR_RODEIO: ["CADASTRO", "Rodeio criado"], EDITAR_RODEIO: ["CADASTRO", "Rodeio alterado"], CRIAR_CANCHA: ["CADASTRO", "Cancha criada"], EDITAR_CANCHA: ["CADASTRO", "Cancha alterada"], CRIAR_MODALIDADE: ["CADASTRO", "Prova criada"], EDITAR_MODALIDADE: ["CADASTRO", "Prova alterada"], EXCLUIR_MODALIDADE: ["CADASTRO", "Prova excluída"],
   CRIAR_PATROCINADOR: ["CADASTRO", "Patrocinador criado"], EDITAR_PATROCINADOR: ["CADASTRO", "Patrocinador alterado"], CRIAR_USUARIO: ["CADASTRO", "Pessoa incluída na equipe"], EDITAR_USUARIO: ["CADASTRO", "Pessoa da equipe alterada"],
-  DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"], CRIAR_ENTIDADE: ["CADASTRO", "Entidade tradicionalista incluída"],
+  GERAR_LINK_ACESSO: ["CADASTRO", "Link de acesso gerado"], DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"], CRIAR_ENTIDADE: ["CADASTRO", "Entidade tradicionalista incluída"],
   CONFERIR_CADASTRO: ["CADASTRO", "Cadastro conferido no balcão"], CADASTRO_DIVERGENTE: ["CADASTRO", "Cadastro diferente entre nuvem e Hub"],
   ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"], TROCAR_HUB: ["OPERACAO", "Computador do parque trocado"],
   LIBERAR_PREFLIGHT: ["OPERACAO", "Pré-voo liberado"], REABRIR_PREFLIGHT: ["OPERACAO", "Pré-voo reaberto"], CONFIRMAR_IMPRESSORA_PREFLIGHT: ["OPERACAO", "Impressora conferida no pré-voo"], CONFIRMAR_CONTINGENCIA_PREFLIGHT: ["OPERACAO", "Contingência conferida no pré-voo"], CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: ["OPERACAO", "Aparelho do jurado conferido no pré-voo"],
@@ -859,3 +859,81 @@ export type RegistroAuditoria = z.infer<typeof registroAuditoriaSchema>;
 /** `proximo`: passe em `antes` para ver os registros mais antigos. Nulo no fim da lista. */
 export const auditoriaRodeioSchema = z.strictObject({ registros: z.array(registroAuditoriaSchema), proximo: uuidV7Schema.nullable() });
 export type AuditoriaRodeio = z.infer<typeof auditoriaRodeioSchema>;
+
+/* Administração do sistema: quem cadastra os CTGs e convida o patrão. */
+/** Entidade reservada, onde ficam as contas da administração. Nunca tem rodeio e não aparece entre os CTGs. */
+export const SLUG_PLATAFORMA = "plataforma";
+const PESOS_CNPJ = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+/** Desde julho de 2026 as doze primeiras posições também podem ter letras. Cada caractere vale o código ASCII menos 48; os dois dígitos finais continuam numéricos. */
+export function cnpjValido(cnpj: string): boolean {
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(cnpj) || /^(.)\1{13}$/.test(cnpj)) return false;
+  const digito = (tamanho: 12 | 13) => {
+    const pesos = PESOS_CNPJ.slice(13 - tamanho), resto = pesos.reduce((soma, peso, i) => soma + peso * (cnpj.charCodeAt(i) - 48), 0) % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+  return digito(12) === cnpj.charCodeAt(12) - 48 && digito(13) === cnpj.charCodeAt(13) - 48;
+}
+export const cnpjSchema = z.string().max(30, "CNPJ inválido.").transform((texto) => texto.toUpperCase().replace(/[\s./-]/g, "")).refine(cnpjValido, "CNPJ inválido.");
+export const slugEntidadeSchema = slugRodeioSchema.refine((slug) => slug !== SLUG_PLATAFORMA, "Este identificador é reservado. Escolha outro.");
+const LIMITE_TAXA_BPS = 3000, LIMITE_PISO_CENTAVOS = 10_000_000;
+export const entidadeCadastroSchema = z.strictObject({
+  nome_entidade: textoCadastro(120), slug: slugEntidadeSchema, cnpj: cnpjSchema.nullable(), regiao_tradicionalista: textoCadastro(60).nullable(), cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
+  modelo_cobranca_padrao: modeloCobrancaSchema, piso_minimo_rodeio_centavos: centavosSchema.max(LIMITE_PISO_CENTAVOS, "Use até R$ 100.000,00."),
+  taxa_split_padrao_bps: z.number().int().min(0, "Use de 0 a 30%.").max(LIMITE_TAXA_BPS, "Use de 0 a 30%."), repassar_taxa_competidor: flagSchema,
+});
+export type EntidadeCadastro = z.infer<typeof entidadeCadastroSchema>;
+/** O que faz parte do acordo com o CTG ou do endereço que ele divulgou: mudar pede motivo. */
+export const ACORDO_ENTIDADE = ["slug", "cnpj", "modelo_cobranca_padrao", "piso_minimo_rodeio_centavos", "taxa_split_padrao_bps", "repassar_taxa_competidor"] as const satisfies readonly (keyof EntidadeCadastro)[];
+export const patraoCadastroSchema = z.strictObject({ nome: textoCadastro(120), email: emailSchema });
+export const cadastrarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, patrao: patraoCadastroSchema });
+export const editarEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, entidade: entidadeCadastroSchema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema.optional() });
+export const situacaoEntidadeSchema = z.strictObject({ client_mutation_id: uuidV7Schema, ativo: flagSchema, versao_esperada: utcTimestampSchema, motivo: motivoCadastroSchema });
+export const incluirPatraoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrao: patraoCadastroSchema, motivo: motivoCadastroSchema });
+export const editarPatraoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, patrao: patraoCadastroSchema.extend({ ativo: flagSchema }), versao_esperada: versaoLinhaSchema, motivo: motivoCadastroSchema });
+
+/** CONVITE vale para quem ainda não tem senha; REDEFINIR_SENHA, para quem esqueceu. O link serve uma vez só. */
+export const tipoLinkAcessoSchema = z.enum(["CONVITE", "REDEFINIR_SENHA"]);
+export const VALIDADE_CONVITE_DIAS = 7, VALIDADE_REDEFINICAO_HORAS = 24, VALIDADE_PEDIDO_MINUTOS = 60;
+/** `caminho` leva o código depois do `#`, que o navegador não envia a servidor nenhum e por isso não fica em registro de acesso. */
+export const linkAcessoSchema = z.strictObject({ tipo: tipoLinkAcessoSchema, caminho: z.string().regex(/^\/acesso#[0-9A-Za-z._-]+$/), expira_em: utcTimestampSchema });
+export type LinkAcesso = z.infer<typeof linkAcessoSchema>;
+export const gerarLinkSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+const codigoLinkSchema = z.string().trim().min(1).max(200);
+export const consultarLinkSchema = z.strictObject({ codigo: codigoLinkSchema });
+export const linkConsultadoSchema = z.strictObject({ tipo: tipoLinkAcessoSchema, nome: z.string(), email: z.string(), entidade: z.string(), papel: roleSchema, expira_em: utcTimestampSchema });
+export type LinkConsultado = z.infer<typeof linkConsultadoSchema>;
+export const usarLinkSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo: codigoLinkSchema, senha: senhaNovaSchema });
+export const linkUsadoSchema = z.strictObject({ email: z.string(), papel: roleSchema });
+export const esqueciSenhaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, email: emailSchema });
+/** A resposta é a mesma para qualquer e-mail: dizer se a conta existe ajudaria quem está adivinhando. `envio` só conta se o serviço consegue mandar e-mail. */
+export const esqueciSenhaRespostaSchema = z.strictObject({ envio: z.boolean() });
+
+const pessoaEntidadeSchema = z.strictObject({ id: uuidV7Schema, nome: z.string(), email: z.string().nullable(), ativo: flagSchema, tem_senha: z.boolean(), /** Até quando vale o último link que ainda não foi usado. */ link_ate: utcTimestampSchema.nullable(), versao: versaoLinhaSchema });
+export type PessoaEntidade = z.infer<typeof pessoaEntidadeSchema>;
+export const entidadeResumoSchema = z.strictObject({ id: uuidV7Schema, nome_entidade: z.string(), slug: z.string(), cidade: z.string(), uf: z.string(), ativo: flagSchema, patrao_entrou: z.boolean(), rodeios: count, em_andamento: count });
+export type EntidadeResumo = z.infer<typeof entidadeResumoSchema>;
+export const entidadesPlataformaSchema = z.strictObject({ entidades: z.array(entidadeResumoSchema) });
+/** Leitura do cadastro. Não reaplica as travas: um registro antigo precisa abrir para ser corrigido. */
+export const entidadeGravadaSchema = z.strictObject({
+  id: uuidV7Schema, nome_entidade: z.string(), slug: z.string(), cnpj: z.string().nullable(), regiao_tradicionalista: z.string().nullable(), cidade: z.string(), uf: z.string(),
+  modelo_cobranca_padrao: modeloCobrancaSchema, piso_minimo_rodeio_centavos: centavosSchema, taxa_split_padrao_bps: count, repassar_taxa_competidor: flagSchema, ativo: flagSchema, created_at: utcTimestampSchema, updated_at: utcTimestampSchema,
+});
+export type EntidadeGravada = z.infer<typeof entidadeGravadaSchema>;
+export const origemAuditoriaSchema = z.enum(["ADMINISTRACAO", "ENTIDADE", "PROPRIA_PESSOA", "COMANDO", "PROVEDOR"]);
+/** O que o sistema grava na vida da entidade fora de um rodeio, com o nome que se lê na tela. */
+export const ACOES_ENTIDADE = {
+  CRIAR_ENTIDADE: "CTG cadastrado", EDITAR_ENTIDADE: "Cadastro do CTG alterado", SUSPENDER_ENTIDADE: "CTG suspenso", REATIVAR_ENTIDADE: "CTG reativado",
+  INCLUIR_PATRAO: "Patrão incluído", PROMOVER_PATRAO: "Pessoa da equipe passou a patrão", EDITAR_PATRAO: "Patrão alterado", CRIAR_ADMINISTRADOR: "Conta da administração criada",
+  GERAR_LINK_ACESSO: "Link de acesso gerado", PEDIR_LINK_ACESSO: "Pedido de senha nova", USAR_LINK_ACESSO: "Senha definida pela própria pessoa",
+} as const satisfies Record<string, string>;
+const registroEntidadeSchema = z.strictObject({ id: uuidV7Schema, em: utcTimestampSchema, acao: z.string(), titulo: z.string(), origem: origemAuditoriaSchema, por: z.string().nullable(), motivo: z.string(), alvo: z.string().nullable(), mudancas: z.array(mudancaSchema), mudancas_omitidas: count });
+export type RegistroEntidade = z.infer<typeof registroEntidadeSchema>;
+export const entidadeDetalheSchema = z.strictObject({
+  entidade: entidadeGravadaSchema, patroes: z.array(pessoaEntidadeSchema), rodeios: z.array(z.strictObject({ id: uuidV7Schema, nome: z.string(), status: statusRodeioSchema, data_inicio: z.string() })), historico: z.array(registroEntidadeSchema),
+});
+export type EntidadeDetalhe = z.infer<typeof entidadeDetalheSchema>;
+export const entidadeCriadaSchema = z.strictObject({ entidade: entidadeGravadaSchema, link: linkAcessoSchema });
+/** `era_da_equipe`: a função que a pessoa tinha no CTG antes de virar patrão. */
+export const patraoIncluidoSchema = z.strictObject({ pessoa: pessoaEntidadeSchema, era_da_equipe: papelEquipeSchema.nullable(), link: linkAcessoSchema.nullable() });
+export const patraoSalvoSchema = z.strictObject({ pessoa: pessoaEntidadeSchema });
+export const linkGeradoSchema = z.strictObject({ link: linkAcessoSchema });

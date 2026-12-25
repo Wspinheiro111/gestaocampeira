@@ -6,7 +6,10 @@ import Fastify, { LogController } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { bancoOcupado, canchas, databaseUrl, openDatabase, preflight_checklists, rodeios } from "@gestao-campeira/db";
+import { registrarAcesso } from "./acesso/rotas.js";
+import { criarEmail, emailConfigSchema } from "./adapters/email.js";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { registrarPlataforma } from "./plataforma/rotas.js";
 import { criarSalas } from "./realtime/salas.js";
 import { criarSincronizacao } from "./realtime/sincronizacao.js";
 import { criarPlacar } from "./realtime/placar.js";
@@ -111,6 +114,8 @@ const configSchema = z.object({
   pagamentos: pagamentosSchema.optional(),
   /** Só a nuvem envia: é ela que recebe tudo o que entra online depois do encerramento. */
   erp: erpSchema.optional(),
+  /** Só a nuvem envia: link para quem esqueceu a senha. Sem isso, o link sai pela patronagem ou pela administração. */
+  email: emailConfigSchema.optional(),
   // Endereços do proxy HTTPS. Sem isso, todos os aparelhos chegam com o IP do proxy e dividem o mesmo limite de tentativas.
   proxiesConfiaveis: z.array(z.string().trim().min(1)).default([]),
   perfilTermico: z.object({ larguraMm: z.union([z.literal(58), z.literal(80)]), codificacao: z.enum(["cp850", "cp860"]) }).default({ larguraMm: 80, codificacao: "cp860" }),
@@ -242,6 +247,8 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarOrganizacao(api, db);
       registrarPatrocinadores(api, db);
       registrarEquipe(api, db, configuracao.jwtSecret);
+      registrarPlataforma(api, db, configuracao.jwtSecret);
+      registrarAcesso(api, db, { segredo: configuracao.jwtSecret, webOrigin: configuracao.webOrigin, email: configuracao.email ? criarEmail(configuracao.email) : undefined });
       registrarCheckout(api, db, pagamentos);
       registrarBuscaEntidades(api, db);
       registrarCadastroEntidades(api, db);

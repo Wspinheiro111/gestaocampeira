@@ -49,6 +49,11 @@ export async function montarAmbiente(nome, { preparar } = {}) {
     const ligarOutroHub = async identificacao => { arquivos.hub = join(pasta, `hub-${identificacao}.db`); device = identificacao; await comBanco("db:migrate", "hub"); await subirHub(); };
     /** Os mesmos comandos que o painel manda rodar no computador do parque: `carregar` no início, `recuperar` depois de uma troca. */
     const rodarNoHub = async acao => (await exec("pnpm", ["--filter", "@gestao-campeira/hub-lan", acao, RODEIO], { cwd: raiz, env: { ...process.env, HUB_PORT: String(portaHub), HUB_SYNC_TOKEN: credencial }, timeout: 60_000 })).stdout;
+    /** O comando que abre a primeira conta da administração, no servidor da nuvem. Devolve o endereço para criar a senha. */
+    const liberarAdministracao = async (nomePessoa, email) => {
+      const { stdout } = await exec("pnpm", ["--filter", "@gestao-campeira/api", "acesso-plataforma", nomePessoa, email], { cwd: raiz, env: { ...process.env, ...comum, NODE_ENV: "test", DATABASE_URL: url("nuvem") }, timeout: 60_000 });
+      const achado = /^https?:\/\/\S+\/acesso#\S+$/m.exec(stdout); assert.ok(achado, `o comando não mostrou o endereço: ${stdout}`); return achado[0];
+    };
     const derrubar = async qual => { const servico = servicos[qual]; delete servicos[qual]; await encerrar(servico); };
     servicos.web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
     await Promise.all([subirNuvem(), aguardar(`${origemWeb}/`, servicos.web.processo)]);
@@ -90,6 +95,6 @@ export async function montarAmbiente(nome, { preparar } = {}) {
       for (const [qual, servico] of Object.entries(servicos)) console.error(`--- ${qual} ---\n${servico.saida()}`);
       if (capturas) { await mkdir(capturas, { recursive: true }); for (const [i, contexto] of browser.contexts().entries()) for (const [j, pagina] of contexto.pages().entries()) await pagina.screenshot({ path: join(capturas, `falha-${i}-${j}.png`), fullPage: true }).catch(() => undefined); }
     };
-    return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarOperacao, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, ligarOutroHub, rodarNoHub, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };
+    return { pasta, origemNuvem, origemHub, origemWeb, segredo, alterar, consultar, naNuvem, noHub, entrarNoHub, iniciarOperacao, iniciarRodeio, avisarPagamento, subirNuvem, subirHub, ligarOutroHub, rodarNoHub, liberarAdministracao, derrubar, novoAparelho, capturar, semRolagemLateral, esperar, errosPagina, falhou, fechar };
   } catch (erro) { await fechar(); throw erro; }
 }

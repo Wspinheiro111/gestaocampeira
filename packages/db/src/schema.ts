@@ -698,5 +698,44 @@ export const entradas_hub_cursores = sqliteTable("entradas_hub_cursores", {
   atualizado_em: text("atualizado_em").notNull(),
 });
 
+// Link de uso único para a pessoa criar a própria senha. O código do link não fica no banco: é calculado a partir do identificador com o segredo do servidor.
+export const links_acesso = sqliteTable("links_acesso", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  usuario_id: text("usuario_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  tipo: text("tipo").notNull(),
+  // Nulo quando a própria pessoa pediu ou quando o link saiu da linha de comando.
+  criado_por: text("criado_por").references((): AnySQLiteColumn => usuarios.id),
+  expira_em: text("expira_em").notNull(),
+  usado_em: text("usado_em"),
+  cancelado_em: text("cancelado_em"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_links_acesso_tipo", sql`tipo IN ('CONVITE', 'REDEFINIR_SENHA')`),
+  check("ck_links_acesso_validade", sql`expira_em > created_at`),
+  check("ck_links_acesso_desfecho", sql`usado_em IS NULL OR cancelado_em IS NULL`),
+  index("idx_links_acesso_usuario").on(t.usuario_id, t.usado_em),
+]);
+
+// Auditoria do que acontece com a entidade fora de um rodeio: cadastro, acesso das pessoas e conta de recebimento.
+export const auditoria_entidades = sqliteTable("auditoria_entidades", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  origem: text("origem").notNull(),
+  // Nulo quando ninguém com sessão aberta fez a mudança: linha de comando, aviso do provedor ou a própria pessoa pelo link.
+  usuario_id: text("usuario_id").references((): AnySQLiteColumn => usuarios.id),
+  entidade_alvo: text("entidade_alvo").notNull(),
+  registro_id: text("registro_id").notNull(),
+  acao: text("acao").notNull(),
+  valor_anterior_json: text("valor_anterior_json"),
+  valor_novo_json: text("valor_novo_json"),
+  motivo: text("motivo").notNull(),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_auditoria_entidades_origem", sql`origem IN ('ADMINISTRACAO', 'ENTIDADE', 'PROPRIA_PESSOA', 'COMANDO', 'PROVEDOR')`),
+  check("ck_auditoria_entidades_autor", sql`(origem IN ('ADMINISTRACAO', 'ENTIDADE')) = (usuario_id IS NOT NULL)`),
+  index("idx_auditoria_entidades_tenant").on(t.tenant_id, t.created_at),
+]);
+
 export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));
 export const sync_outbox = sqliteView("sync_outbox").as((qb) => qb.select().from(local_event_store));

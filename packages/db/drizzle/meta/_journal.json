@@ -71,6 +71,13 @@
       "when": 1797983068570,
       "tag": "0009_recuperacao_do_hub",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798164125790,
+      "tag": "0010_entidades_e_acesso",
+      "breakpoints": true
     }
   ]
 }

@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { equipeRodeioSchema, membroEquipeSchema, pinNovoSchema, senhaNovaSchema } from "@gestao-campeira/contracts";
-import type { MembroEquipe } from "@gestao-campeira/contracts";
+import { equipeRodeioSchema, linkGeradoSchema, membroEquipeSchema, pinNovoSchema, senhaNovaSchema } from "@gestao-campeira/contracts";
+import type { LinkAcesso, MembroEquipe } from "@gestao-campeira/contracts";
 import { conferir, faltasDaEquipe, formularioDoMembro, FUNCOES, lerMembro, membroExigeMotivo, sortearPin } from "../../../lib/cadastro";
 import { quemFaz } from "../../../lib/painel";
+import { LinkDeAcesso } from "../../link-acesso";
 import { usarTerminal } from "../../terminal";
 import { canchasSchema } from "./canchas";
 import { EstadoLeitura, usarCadastro, usarLeitura } from "./contexto";
@@ -43,11 +44,15 @@ function DefinirPin({ pessoa, aoGravar, aoTerminar, aoVoltar }: Partes & { aoGra
     {falha && <p className="alerta" role="alert">{falha}</p>}</Formulario>;
 }
 
-function DefinirSenha({ pessoa, eu, aoTerminar, aoVoltar }: Partes & { eu: boolean }) {
-  const { rodeio, ocupado, enviar } = usarTerminal(), [visivel, setVisivel] = useState(false), [falha, setFalha] = useState("");
+/** Melhor que o patrão inventar a senha é a própria pessoa criar a dela, pelo link. Definir aqui serve a quem está do lado. */
+function DefinirSenha({ pessoa, eu, aoGerar, aoTerminar, aoVoltar }: Partes & { eu: boolean; aoGerar: () => void }) {
+  const { rodeio, ocupado, enviar } = usarTerminal(), [visivel, setVisivel] = useState(false), [falha, setFalha] = useState(""), [link, setLink] = useState<LinkAcesso | null>(null);
   const { estado, valores, mudar, salvar } = usarFormulario({ gravado: "", montar: (senha: string) => ({ senha }), ler: (digitada) => conferir(senhaDigitadaSchema, digitada) });
   const caminho = `/api/v1/rodeios/${rodeio}/equipe/${pessoa.id}/senha`;
+  if (link) return <LinkDeAcesso link={link} nome={pessoa.nome} aoEntregar={() => aoTerminar(`Falta ${pessoa.nome} abrir o link e criar a senha.`)} />;
   return <Formulario rotulo={`Senha de ${pessoa.nome}`} estado={estado} botao="Gravar a senha" aoVoltar={aoVoltar} aoSalvar={() => salvar(({ senha }) => ({ caminho, descricao: "definição da senha", corpo: { senha }, resposta: membroSalvoSchema }), () => aoTerminar(`Senha de ${pessoa.nome} gravada. A entrada é com ${pessoa.email ?? "o e-mail"}.`))}>
+    {pessoa.ativo === 1 && !eu && <><p>O melhor é a própria pessoa criar a senha. Gere um link e mande para ela, ou defina a senha aqui embaixo.</p>
+      <div className="botoes"><button type="button" disabled={ocupado} onClick={() => { setFalha(""); enviar({ caminho: `/api/v1/rodeios/${rodeio}/equipe/${pessoa.id}/link`, descricao: "criação do link", corpo: { client_mutation_id: v7() }, resposta: linkGeradoSchema }, (resposta) => { if (resposta.tipo === "RECUSADO") setFalha(resposta.mensagem); else { setLink(resposta.dados.link); aoGerar(); } }); }}>Gerar um link para {pessoa.nome}</button></div></>}
     <p>Serve para entrar pela internet, com o e-mail {pessoa.email}. Pelo menos 10 caracteres.</p>
     <div className="grade"><Texto rotulo="Senha nova" caminho="senha" tipo={visivel ? "text" : "password"} valor={valores.senha} autoFocus autoComplete="new-password" aoMudar={(senha) => mudar({ senha })} /><Marcar rotulo="Mostrar a senha" marcado={visivel} aoMudar={setVisivel} /></div>
     {pessoa.tem_senha && !eu && <button type="button" className="link" disabled={ocupado} onClick={() => { setFalha(""); enviar({ caminho, descricao: "retirada da senha", corpo: { client_mutation_id: v7(), senha: null }, resposta: membroSalvoSchema }, (resposta) => { if (resposta.tipo === "RECUSADO") setFalha(resposta.mensagem); else aoTerminar(`${pessoa.nome} não entra mais pela internet.`); }); }}>Retirar a senha atual</button>}
@@ -72,5 +77,5 @@ export function Equipe() {
           {edita && aberta === null && <div className="botoes"><button type="button" disabled={parado} aria-label={`Alterar ${pessoa.nome}`} onClick={() => abrir("DADOS")}>Alterar</button><button type="button" disabled={parado} aria-label={`PIN de ${pessoa.nome}`} onClick={() => abrir("PIN")}>{pessoa.tem_pin ? "Trocar PIN" : "Definir PIN"}</button>
             {pessoa.email && (funcao?.entrada === "AMBOS" || pessoa.tem_senha) && <button type="button" disabled={parado} aria-label={`Senha de ${pessoa.nome}`} onClick={() => abrir("SENHA")}>{pessoa.tem_senha ? "Trocar senha" : "Definir senha"}</button>}</div>}
           {tela === "DADOS" && <Dados pessoa={pessoa} eu={eu} aoVoltar={voltar} aoSalvar={(membro) => terminar(`${membro.nome}: cadastro salvo.`)} />}
-          {tela === "PIN" && <DefinirPin pessoa={pessoa} aoGravar={() => { atualizar(); avisar(`PIN de ${pessoa.nome} gravado.`); }} aoTerminar={terminar} aoVoltar={voltar} />}{tela === "SENHA" && <DefinirSenha pessoa={pessoa} eu={eu} aoTerminar={terminar} aoVoltar={voltar} />}</li>; })}</ul></>}</EstadoLeitura></section>;
+          {tela === "PIN" && <DefinirPin pessoa={pessoa} aoGravar={() => { atualizar(); avisar(`PIN de ${pessoa.nome} gravado.`); }} aoTerminar={terminar} aoVoltar={voltar} />}{tela === "SENHA" && <DefinirSenha pessoa={pessoa} eu={eu} aoGerar={atualizar} aoTerminar={terminar} aoVoltar={voltar} />}</li>; })}</ul></>}</EstadoLeitura></section>;
 }

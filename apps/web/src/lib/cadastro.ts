@@ -38,13 +38,13 @@ export function conferir<T>(contrato: z.ZodType<T>, candidato: unknown): Conferi
 // Um campo vazio ou mal digitado vira NaN, e o contrato o recusa no lugar certo. Zero nunca nasce de um campo em branco.
 const inteiro = (texto: string) => /^\d{1,9}$/.test(texto.trim()) ? Number(texto) : Number.NaN;
 const inteiroOuNulo = (texto: string) => texto.trim() ? inteiro(texto) : null;
-const decimal = (texto: string) => /^\d{1,6}(?:[.,]\d{1,4})?$/.test(texto.trim()) ? Number(texto.trim().replace(",", ".")) : Number.NaN;
-const dinheiro = (texto: string) => centavosDe(texto) ?? Number.NaN;
-const textoDecimal = (valor: number) => String(valor).replace(".", ",");
+export const decimal = (texto: string) => /^\d{1,6}(?:[.,]\d{1,4})?$/.test(texto.trim()) ? Number(texto.trim().replace(",", ".")) : Number.NaN;
+export const dinheiro = (texto: string) => centavosDe(texto) ?? Number.NaN;
+export const textoDecimal = (valor: number) => String(valor).replace(".", ",");
 /** Valor em reais do jeito que se digita, sem o símbolo da moeda. */
 export const textoDeCentavos = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const listar = (itens: readonly string[]) => itens.length > 1 ? `${itens.slice(0, -1).join(", ")} e ${itens.at(-1) ?? ""}` : itens[0] ?? "";
-const flag = (valor: boolean) => valor ? 1 as const : 0 as const;
+export const flag = (valor: boolean) => valor ? 1 as const : 0 as const;
 
 function canonico(valor: unknown): string {
   return JSON.stringify(valor, (_chave, item: unknown) => typeof item === "object" && item !== null && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);

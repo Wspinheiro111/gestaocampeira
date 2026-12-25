@@ -1,6 +1,6 @@
 # Painel
 
-O endereço `/painel` leva a três portas:
+O CTG e o patrão chegam pela [administração do sistema](cadastro-de-ctg.md). Daí em diante, o endereço `/painel` leva a três portas:
 
 | Porta | Serviço | Entrada | Quem |
 | :--- | :--- | :--- | :--- |
@@ -18,7 +18,7 @@ A tela só oferece o que a função da pessoa pode fazer. O serviço confere de 
 | Dados | Nome, endereço na internet, lugar, datas, cartão, telão e transmissão. | Patrão, diretor |
 | Canchas, Provas | [Cadastro de canchas e modalidades](cadastro-modalidades.md). | Patrão, diretor |
 | Patrocinadores | Logo, banner, cota, peso e onde aparece. | Patrão, diretor |
-| Equipe | Pessoas, funções, PIN e senha. | Patrão |
+| Equipe | Pessoas, funções, PIN, senha e [link para a pessoa criar a própria senha](cadastro-de-ctg.md#o-link-de-acesso). | Patrão |
 | Links e cartaz | Cartaz A4 com QR Code e um endereço para cada aparelho do parque. | Patrão, diretor |
 | CTGs | Inclui a entidade que falta na lista. | Patrão, diretor |
 | Computador do parque | Dá o comando que carrega o rodeio no computador do parque, depois de iniciada a operação. Mostra quem comanda o rodeio e até onde a nuvem recebeu. Passa o rodeio para outro computador quando o do parque se perde. Ver [Troca do computador](troca-do-computador.md). | Patrão, diretor |

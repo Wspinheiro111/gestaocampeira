@@ -20,7 +20,7 @@ export const PAPEIS_CADASTRO = ["PATRAO", "DIRETOR_CAMPEIRO"] as const;
 export const SITUACOES_CADASTRO: readonly string[] = ["RASCUNHO", "INSCRICOES_ABERTAS"];
 
 export class ErroCadastro extends Error {
-  constructor(readonly status: 403 | 404 | 409 | 422, mensagem: string, readonly campos: Campo[] = []) { super(mensagem); }
+  constructor(readonly status: 403 | 404 | 409 | 410 | 422, mensagem: string, readonly campos: Campo[] = []) { super(mensagem); }
 }
 export const campo = (caminho: string, mensagem: string) => new ErroCadastro(422, "Confira os dados do cadastro.", [{ caminho, mensagem }]);
 
@@ -82,6 +82,8 @@ type Rota<E, R, P> = {
   /** Trabalho lento, feito antes de segurar o banco. */
   preparar?: (entrada: E, sessao: Sessao, alvoId: string | null) => Promise<P>;
   aplicar: (contexto: Contexto, entrada: E, preparado: P | undefined) => Promise<R>;
+  /** Monta a resposta a partir do que ficou no recibo, para o que não pode ser gravado (o código de um link, por exemplo). */
+  apresentar?: (dados: R) => unknown;
 };
 export function registrarMutacao<E extends { client_mutation_id: string }, R, P = undefined>(api: FastifyInstance, banco: Banco, rota: Rota<E, R, P>): void {
   const opcoes = { ...(rota.limite ? { bodyLimit: rota.limite } : {}), ...(rota.tentativas ? { config: { rateLimit: { max: rota.tentativas, timeWindow: "1 minute" } } } : {}) };
@@ -104,7 +106,7 @@ export function registrarMutacao<E extends { client_mutation_id: string }, R, P 
         }
         return rota.aplicar({ tx, tenantId: sessao.tenantId, rodeioId, actorId: sessao.actorId, alvoId: params.data.alvoId ?? v7(), agora }, corpo.data, preparado);
       });
-      return reply.header("cache-control", "no-store").code(rota.codigo).send(dados);
+      return reply.header("cache-control", "no-store").code(rota.codigo).send(rota.apresentar ? rota.apresentar(dados) : dados);
     } catch (erro) { return responderErro(reply, erro); }
   });
 }

@@ -19,6 +19,8 @@ const TABELAS: Readonly<Record<string, "COMPARADA" | "SO_HUB" | "SO_NUVEM" | "PR
   hub_sync_receipts: "SO_NUVEM", hub_authorities: "SO_NUVEM", cobrancas_online: "SO_NUVEM", webhooks_gateway: "SO_NUVEM", competidores_vinculos_hub: "SO_NUVEM", entradas_hub: "SO_NUVEM",
   // Material para refazer o banco de um Hub perdido: fica só na nuvem, e sai quando o rodeio termina.
   hub_cargas: "SO_NUVEM", hub_eventos: "SO_NUVEM",
+  // Vida da entidade fora do rodeio: quem a administração cadastrou e os links para criar senha. Nada disso é usado no parque.
+  auditoria_entidades: "SO_NUVEM", links_acesso: "SO_NUVEM",
   // Cada lado guarda o recibo do pedido que atendeu; e o controle de migração é de cada banco.
   mutation_receipts: "PROPRIA", __drizzle_migrations: "PROPRIA",
 };

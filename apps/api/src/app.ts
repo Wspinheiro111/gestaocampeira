@@ -18,6 +18,7 @@ import { criarPlacar } from "./realtime/placar.js";
 import { registrarSnapshotPlacar } from "./realtime/snapshot-placar.js";
 import { criarCredenciais, ErroDeComputador } from "./sync/credenciais.js";
 import { registrarEventos } from "./sync/eventos.js";
+import { registrarReenvio } from "./sync/reenvio.js";
 import { registrarBootstrap } from "./sync/bootstrap.js";
 import { conferirHubVazio, registrarGuardaDoHubVazio } from "./sync/hub-vazio.js";
 import { registrarInicioDoParque } from "./sync/inicio.js";
@@ -279,6 +280,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarRecompraPublica(api, db);
       registrarSnapshot(api, db, credenciais);
       registrarEventos(api, db, credenciais);
+      registrarReenvio(api, db, credenciais);
       registrarEntradas(api, db, credenciais);
       registrarTrocaDeHub(api, db, instalacao !== null);
       registrarComputadores(api, db, instalacao);

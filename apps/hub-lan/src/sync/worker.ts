@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ErroEntradas, ErroHubTrocado, receberEntradas, recusaDefinitiva } from "@gestao-campeira/api/entradas";
+import { devolverPerdidos } from "@gestao-campeira/api/reenvio";
 import { foiTrocado, lembrarTroca, trocaNaRecusa } from "@gestao-campeira/api/troca";
 import type { ContatoNuvem } from "@gestao-campeira/api";
 import { canchaEventEnvelopeSchema, uuidV7Schema } from "@gestao-campeira/contracts";
@@ -21,6 +22,8 @@ const configuracaoSchema = z.object({
   intervaloMs: z.number().int().min(100).max(300_000).default(2500),
 });
 export type ConfiguracaoSync = z.input<typeof configuracaoSchema>;
+/** Com o intervalo padrão, uma pergunta por minuto. Entre elas, uma nuvem que perdeu registros só faz o envio esperar. */
+const CICLOS_ENTRE_CONFERENCIAS = 24;
 
 /** Falha que repetir não resolve: a nuvem não aceitou, ou o próprio evento não pode ser enviado. */
 class EnvioRecusado extends Error {}
@@ -37,6 +40,8 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
   let envio: ContatoNuvem["modo"] | undefined;
   let leitura: ContatoNuvem["modo"] | undefined;
   let trocado = false;
+  let ciclosAteConferir = 0;
+  let falhaDeConferencia: string | undefined;
 
   async function processar(): Promise<number> {
     envio = undefined;
@@ -117,6 +122,23 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
     }
   }
 
+  /** Sem nada para enviar, ou com o envio recusado, confere se a nuvem ainda tem tudo o que já recebeu daqui. Quem avisa sobre a conexão são o envio e a leitura. */
+  async function conferir(): Promise<void> {
+    if (trocado || envio === "ONLINE" || envio === "OFFLINE" || ciclosAteConferir-- > 0) return;
+    ciclosAteConferir = CICLOS_ENTRE_CONFERENCIAS;
+    try {
+      const devolvidos = await devolverPerdidos(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal }, envio === "RECUSADO");
+      falhaDeConferencia = undefined;
+      if (devolvidos) console.error(`A nuvem voltou de uma cópia sem ${devolvidos} registros deste computador. Eles serão enviados de novo.`);
+    } catch (erro) {
+      if (encerramento.signal.aborted) return;
+      if (erro instanceof ErroHubTrocado) { await lembrarTroca(db, erro.troca); trocado = true; envio = "SUBSTITUIDO"; return; }
+      const motivo = erro instanceof ErroEntradas ? erro.message : "Falha de conexão ou resposta inválida da nuvem.";
+      if (motivo !== falhaDeConferencia) console.error(`Conferência do que a nuvem já recebeu interrompida: ${motivo}`);
+      falhaDeConferencia = motivo;
+    }
+  }
+
   /** Pré-filas e pagamentos que nasceram na nuvem. Uma falha aqui nunca segura o envio dos eventos, e o log só repete quando o motivo muda. */
   async function receber(): Promise<void> {
     leitura = undefined;
@@ -148,7 +170,7 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
 
   function executarUmaVez(): Promise<number> {
     if (encerramento.signal.aborted) throw new Error("O sincronizador está encerrado.");
-    if (!emAndamento) emAndamento = processar().finally(receber).finally(avisar).finally(() => { emAndamento = undefined; });
+    if (!emAndamento) emAndamento = processar().finally(conferir).finally(receber).finally(avisar).finally(() => { emAndamento = undefined; });
     return emAndamento;
   }
 

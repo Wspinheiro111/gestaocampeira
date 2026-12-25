@@ -22,7 +22,7 @@ const lerTudo = async (fluxo: IncomingMessage): Promise<Buffer> => {
 
 /** Fica no lugar da internet do parque: repassa tudo o que o Hub pede à nuvem, menos quando é hora de cair. */
 export async function ligarInternet(origemNuvem: string, previstas: readonly Queda[]) {
-  const nuvem = new URL(origemNuvem);
+  let nuvem = new URL(origemNuvem);
   const faltam = [...previstas].sort((a, b) => a.seq - b.seq), ocorridas: Ocorrida[] = [];
   let voltaEm = 0, recusadas = 0, lotes = 0;
 
@@ -92,6 +92,8 @@ export async function ligarInternet(origemNuvem: string, previstas: readonly Que
     /** Fica fora até alguém religar. */
     cortar: () => { voltaEm = Number.POSITIVE_INFINITY; },
     religar: () => { voltaEm = 0; },
+    /** O mesmo endereço passa a levar a outro servidor, como quando a nuvem volta em outra máquina. */
+    apontar: (origem: string) => { nuvem = new URL(origem); },
     relatorio: () => ({ ocorridas, faltam, recusadas, lotes, falhas }),
     async encerrar(): Promise<void> { servidor.closeAllConnections(); servidor.close(); await once(servidor, "close"); },
   };

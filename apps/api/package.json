@@ -41,6 +41,8 @@
   "exports": {
     ".": "./src/app.ts",
     "./entradas": "./src/sync/entradas.ts",
+    "./reenvio": "./src/sync/reenvio.ts",
+    "./restauro": "./src/nuvem/restauro.ts",
     "./troca": "./src/sync/troca-registro.ts",
     "./autoridade": "./src/parque/autoridade.ts"
   }

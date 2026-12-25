@@ -17,6 +17,7 @@ import { aplicarPagamento, ErroEntradas } from "./entradas.js";
 import { ConflitoSnapshot, importarSnapshot } from "./importar.js";
 import { paginaEventosSchema, recuperacaoSchema } from "./recuperacao.js";
 import type { EventoGuardado, Recuperacao } from "./recuperacao.js";
+import { comPrefilaSchema } from "./reenvio.js";
 import { conferirToken } from "./snapshot.js";
 import { RECIBO_RECUPERADO } from "./troca-registro.js";
 
@@ -28,7 +29,6 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const resultadoSchema = z.strictObject({ rodeio_id: uuidV7Schema, tenant_id: uuidV7Schema, eventos: z.number().int().nonnegative(), ultima_seq: z.number().int().nonnegative() });
 type Resultado = z.infer<typeof resultadoSchema>;
 class ErroRecuperacao extends Error { constructor(readonly status: 409 | 502 | 503, texto: string) { super(texto); } }
-const comPrefilaSchema = z.object({ comando: z.object({ prefila_id: uuidV7Schema }) });
 
 /** Quem o Hub cadastrou primeiro tem lá um identificador que a nuvem traduz. Os eventos falam a língua do Hub, então a carga precisa falar também. */
 export function comIdentificadoresDoHub(carga: SnapshotRodeio, vinculos: Recuperacao["vinculos"], eventos: readonly EventoGuardado[]): SnapshotRodeio {

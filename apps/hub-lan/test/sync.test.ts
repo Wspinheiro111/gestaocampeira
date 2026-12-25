@@ -113,7 +113,7 @@ it("retoma a fila persistente após queda real da conexão e espelha os dados na
       const partes: Buffer[] = [];
       requisicao.on("data", (parte: Buffer) => partes.push(parte));
       requisicao.on("end", () => {
-        void fetch(`${cloudApiUrl}${requisicao.url ?? ""}`, { method: "POST", body: Buffer.concat(partes), headers: { "content-type": "application/json", authorization: requisicao.headers.authorization ?? "", "x-hub-device-id": deviceId } })
+        void fetch(`${cloudApiUrl}${requisicao.url ?? ""}`, { method: requisicao.method ?? "GET", ...(partes.length ? { body: Buffer.concat(partes) } : {}), headers: { "content-type": "application/json", authorization: requisicao.headers.authorization ?? "", "x-hub-device-id": deviceId } })
           .then(async (origem) => { resposta.writeHead(origem.status, { "content-type": "application/json" }).end(await origem.text()); });
       });
     });

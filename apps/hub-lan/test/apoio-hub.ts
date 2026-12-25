@@ -68,9 +68,13 @@ export async function subirHub<Conta extends string>({ contas, preparar, antesDo
     const nuvem = await openDatabase({ url: urlNuvem });
     limpezas.push(async () => { nuvem.client.close(); });
     await preparar?.(nuvem.db);
-    const cloud = await criarApi({ databaseUrl: urlNuvem, jwtSecret: segredo, webOrigin: "http://localhost:3000", hubSyncCredentials: [{ tenantId: TENANT, token: credencial }], ...opcoesNuvem });
-    limpezas.push(() => cloud.close());
-    const urlApi = await cloud.listen({ host: "127.0.0.1", port: 0 });
+    /** Sobe a nuvem sobre um banco qualquer, com a mesma configuração: o do começo do teste, ou uma cópia dele. */
+    const subirNuvem = async (databaseUrl: string) => {
+      const api = await criarApi({ databaseUrl, jwtSecret: segredo, webOrigin: "http://localhost:3000", hubSyncCredentials: [{ tenantId: TENANT, token: credencial }], ...opcoesNuvem });
+      limpezas.push(() => api.close());
+      return { api, origem: await api.listen({ host: "127.0.0.1", port: 0 }) };
+    };
+    const { api: cloud, origem: urlApi } = await subirNuvem(urlNuvem);
     const login = await cloud.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "patrao@sentinela.com.br", senha: "campeira123" } });
     const tokenNuvem = z.object({ token: z.string() }).parse(login.json()).token;
     await antesDoInicio?.(cloud, tokenNuvem, nuvem.db);
@@ -144,6 +148,6 @@ export async function subirHub<Conta extends string>({ contas, preparar, antesDo
       expect(resposta.status, await resposta.clone().text()).toBe(200);
       tokens.set(conta, z.object({ token: z.string() }).parse(await resposta.json()).token);
     }
-    return { base, pid, ligar, derrubar, token, chamar, noBancoDoHub, nuvem, cloud, tokenNuvem, urlHub, urlNuvem, credencial, device, montarComputador, encerrar, aoEncerrar: (limpar: () => Promise<unknown>) => { limpezas.push(limpar); } };
+    return { base, pid, ligar, derrubar, token, chamar, noBancoDoHub, nuvem, cloud, subirNuvem, tokenNuvem, urlHub, urlNuvem, credencial, device, montarComputador, encerrar, aoEncerrar: (limpar: () => Promise<unknown>) => { limpezas.push(limpar); } };
   } catch (erro) { await encerrar(); throw erro; }
 }

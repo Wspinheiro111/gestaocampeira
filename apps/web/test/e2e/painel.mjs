@@ -129,6 +129,8 @@ try {
 
   // A secretaria paga com o caixa aberto; o painel mostra o que falta.
   const balcao = await (await ambiente.novoAparelho({ viewport: { width: 1280, height: 900 } })).newPage(); await balcao.goto(`${origemWeb}/secretaria?rodeio=${RODEIO}`); await entrar(balcao, PINS.SECRETARIA, "Abrir o balcão", "PIN da secretaria");
+  // O Hub demora a abrir o caixa e a pessoa já foi para outra área: a resposta não a tira de lá.
+  await balcao.route("**/api/v1/financeiro/caixa/abrir", async rota => { await new Promise(pronto => setTimeout(pronto, 1500)); await rota.continue(); });
   await balcao.getByLabel("Dinheiro na gaveta para troco").fill("2000"); await balcao.getByRole("button", { name: "Abrir caixa" }).click();
   await balcao.getByRole("button", { name: "Prêmios (3)" }).click(); await balcao.getByRole("button", { name: `Pagar o prêmio de ${campea.codigo}` }).click();
   const pagar = balcao.getByRole("button", { name: "Registrar pagamento de R$ 500,00" }); assert.equal(await pagar.isDisabled(), true); await balcao.getByLabel("Dinheiro da gaveta").check(); await capturar(balcao, "13-pagar-premio"); await pagar.click();

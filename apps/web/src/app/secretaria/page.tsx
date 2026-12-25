@@ -57,7 +57,8 @@ function Secretaria({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string
           aoRecomprar={({ inscricao_id, codigo_formacao }) => { setRascunho((atual) => ({ ...rascunhoVazio(), modalidadeId: atual.modalidadeId, origem: { tipo: "RECOMPRA", inscricao_id, codigo: codigo_formacao } })); setAba("turbo"); }} /></div>
         <div hidden={aba !== "online"}><Online pendentes={pendentes} /></div>
         <div hidden={aba !== "premios"}><Premios premiacoes={premiacoes} balcao={balcao.dados} aoMudar={balcao.atualizar} aoIrAoCaixa={() => setAba("caixa")} /></div>
-        <div hidden={aba !== "caixa"}><Caixa balcao={balcao.dados} visivel={aba === "caixa"} aoMudar={balcao.atualizar} aoAbrir={() => setAba("turbo")} /></div></>}
+        {/* Aberto o caixa, o próximo passo é inscrever. Quem já foi para outra área enquanto o Hub respondia fica onde está. */}
+        <div hidden={aba !== "caixa"}><Caixa balcao={balcao.dados} visivel={aba === "caixa"} aoMudar={balcao.atualizar} aoAbrir={() => setAba((atual) => (atual === null || atual === "caixa" ? "turbo" : atual))} /></div></>}
     </main>
     {envio.vencida && <Renovar texto="Digite o PIN para continuar de onde parou. Nada do que está na tela se perde." sair="Sair e trocar de operador" aoSair={aoSair}>
       <FormularioPin rodeio={rodeio} botao="Continuar" acesso={ACESSO} aoEntrar={(nova) => { if (nova.usuario !== sessao.usuario) return "Este PIN é de outro operador. O caixa aberto pertence a quem estava aqui."; envio.renovar(nova); return null; }} /></Renovar>}

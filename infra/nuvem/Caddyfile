@@ -22,6 +22,9 @@
 		reverse_proxy api:3333
 	}
 	handle {
+		# Há rede de empresa e antivírus que trocam os parênteses do endereço por %28 e %29. O Next não reconhece o arquivo assim, e as páginas públicas ficariam sem o programa delas.
+		uri /_next/static/* replace %28 (
+		uri /_next/static/* replace %29 )
 		reverse_proxy telas:3000
 	}
 }

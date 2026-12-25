@@ -132,7 +132,8 @@ try {
   const segunda = await contexto.newPage(); segunda.on("pageerror", erro => errosPagina.push(erro.message));
   await segunda.goto(`${origemWeb}/jurado/${cancha}/operacao?rodeio=${rodeio}`);
   await segunda.getByLabel("PIN do jurado").fill("444444"); await segunda.getByRole("button", { name: "Consultar cancha", exact: true }).click();
-  await segunda.getByRole("button", { name: "Abrir lançamentos", exact: true }).waitFor();
+  // O botão aparece desligado e só liga depois que a sessão está gravada nesta aba.
+  await segunda.getByRole("button", { name: "Abrir lançamentos", exact: true, disabled: false }).waitFor();
   await segunda.evaluate(({ canchaId, rodeioId }) => {
     const sessao = JSON.parse(sessionStorage.getItem(`gestaocampeira:sessao-jurado:${canchaId}:${rodeioId}`));
     sessionStorage.setItem(`gestaocampeira:lancamentos-abertos:${canchaId}:${rodeioId}`, sessao.escopo.usuario_id);

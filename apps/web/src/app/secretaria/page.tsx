@@ -55,7 +55,7 @@ function Secretaria({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string
         <div hidden={aba !== "turbo"}><Turbo balcao={balcao.dados} modalidades={modalidades.dados.modalidades} rascunho={rascunho} aoMudar={setRascunho} visivel={aba === "turbo"} aoIrAoCaixa={() => setAba("caixa")} /></div>
         <div hidden={aba !== "inscricoes"}><Inscricoes visivel={aba === "inscricoes"} podeRecomprar={!ocupado && !rascunhoEmUso(rascunho)}
           aoRecomprar={({ inscricao_id, codigo_formacao }) => { setRascunho((atual) => ({ ...rascunhoVazio(), modalidadeId: atual.modalidadeId, origem: { tipo: "RECOMPRA", inscricao_id, codigo: codigo_formacao } })); setAba("turbo"); }} /></div>
-        <div hidden={aba !== "online"}><Online pendentes={pendentes} /></div>
+        <div hidden={aba !== "online"}><Online pendentes={pendentes} turno={balcao.dados?.turno?.sessao_id ?? null} /></div>
         <div hidden={aba !== "premios"}><Premios premiacoes={premiacoes} balcao={balcao.dados} aoMudar={balcao.atualizar} aoIrAoCaixa={() => setAba("caixa")} /></div>
         {/* Aberto o caixa, o próximo passo é inscrever. Quem já foi para outra área enquanto o Hub respondia fica onde está. */}
         <div hidden={aba !== "caixa"}><Caixa balcao={balcao.dados} visivel={aba === "caixa"} aoMudar={balcao.atualizar} aoAbrir={() => setAba((atual) => (atual === null || atual === "caixa" ? "turbo" : atual))} /></div></>}

@@ -12,7 +12,11 @@ const origemSegura = z.url().refine((valor) => {
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   return (url.protocol === "https:" || (url.protocol === "http:" && local)) && !url.username && !url.password && valor === url.origin;
 }, "Use um endereço https, sem nada depois do domínio.");
-const taxasSchema = z.strictObject({ pix: taxaSchema, cartao: taxaSchema });
+const taxasSchema = z.strictObject({
+  pix: taxaSchema, cartao: taxaSchema,
+  /** De 2 a 6 vezes. O padrão é a tarifa pública do Asaas; a conta com tarifa negociada informa a própria. */
+  cartao_parcelado: taxaSchema.default({ fixoCentavos: 49, percentualBps: 349 }),
+});
 export const pagamentosSchema = z.discriminatedUnion("provedor", [
   z.strictObject({ provedor: z.literal("SANDBOX"), segredoWebhook: z.string().min(32), taxas: taxasSchema }),
   z.strictObject({

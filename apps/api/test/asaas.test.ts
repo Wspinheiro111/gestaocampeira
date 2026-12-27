@@ -1,5 +1,5 @@
 import { cobrancaPublicaSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
-import { cobrancas_online, inscricoes, openDatabase, tenants, transacoes_financeiras } from "@gestao-campeira/db";
+import { cobrancas_online, inscricoes, openDatabase, rodeios, tenants, transacoes_financeiras } from "@gestao-campeira/db";
 import { eq } from "drizzle-orm";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
@@ -127,4 +127,46 @@ it("lê a configuração do ambiente e recusa o que é incompleto ou inseguro", 
   for (const falta of ["ASAAS_API_KEY", "ASAAS_WEBHOOK_TOKEN", "PUBLIC_API_URL", "ASAAS_ALERT_EMAIL"]) expect(() => lerPagamentos({ ...asaasCompleto, [falta]: undefined }), falta).toThrow(falta);
   expect(() => lerPagamentos({ PAYMENT_PROVIDER: "OUTRO", ...base })).toThrow("SANDBOX ou ASAAS");
   expect(lerProxies({ TRUSTED_PROXIES: " 10.0.0.0/8, loopback ," })).toEqual(["10.0.0.0/8", "loopback"]);
+});
+
+it("parcela no cartão com um repasse por parcela e casa cada aviso com a parcela certa", async () => {
+  const dia = (dias: number) => new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 10);
+  await banco.db.update(rodeios).set({ data_inicio: dia(60), data_fim: dia(62), cartao_parcelas_max: 3 }).where(eq(rodeios.slug, slug));
+  const corpo = pedido({ metodo: "CARTAO_CREDITO", plano: { forma: "CARTAO_PARCELADO", parcelas: 3 } });
+  asaas.estado.modo = "PERDE_RESPOSTA";
+  expect((await comprar(corpo)).statusCode).toBe(502);
+  asaas.estado.modo = "NORMAL";
+  const resposta = await comprar(corpo);
+  expect(resposta.statusCode, resposta.body).toBe(201);
+  // A resposta perdida não gera outro parcelamento, e a pessoa paga tudo em uma página só.
+  expect(asaas.estado.cobrancas).toHaveLength(3);
+  expect(cobrancaPublicaSchema.parse(resposta.json())).toMatchObject({ forma: "CARTAO_PARCELADO", partes: [{ parcelas: 3, url_pagamento: "https://sandbox.asaas.com/i/pay_000001" }] });
+  const parcelas = (await online()).sort((a, b) => (a.parcela_numero ?? 0) - (b.parcela_numero ?? 0)), [primeira, segunda, terceira] = parcelas;
+  if (!primeira || !segunda || !terceira) throw new Error("Parcelas ausentes.");
+  expect(parcelas.map(({ gateway_payment_id }) => gateway_payment_id)).toEqual(["pay_000001", "pay_000002", "pay_000003"]);
+  for (const cobranca of asaas.estado.cobrancas) expect(cobranca).toMatchObject({ value: primeira.valor_bruto_centavos / 100, split: [{ walletId: carteira, fixedValue: primeira.valor_liquido_ctg_centavos / 100 }] });
+
+  // A referência é a mesma nas três: quem diz qual parcela é são o identificador e o número.
+  const daParcela = (event: string, indice: number) => { const cobranca = asaas.estado.cobrancas[indice]; if (!cobranca) throw new Error("Cobrança ausente."); return evento(event, primeira.id, { id: cobranca.id, value: cobranca.value, netValue: cobranca.value - 0.6, billingType: "CREDIT_CARD", status: "CONFIRMED", installment: cobranca.installment, installmentNumber: cobranca.installmentNumber }); };
+  const status = async () => (await banco.db.select().from(inscricoes).where(eq(inscricoes.id, primeira.inscricao_id ?? "")))[0]?.status_pagamento;
+  for (const [indice, esperado] of [[2, "PARCIAL"], [0, "PARCIAL"], [1, "PAGO"]] as const) {
+    expect((await avisar(daParcela("PAYMENT_CONFIRMED", indice))).json()).toEqual({ recebido: true, situacao: "APLICADO" });
+    expect(await status()).toBe(esperado);
+  }
+  expect((await online()).every((item) => item.status === "PAGO" && item.disponivel_em === null)).toBe(true);
+  expect((await avisar(daParcela("PAYMENT_RECEIVED", 0))).json()).toEqual({ recebido: true, situacao: "APLICADO" });
+  expect((await online()).filter(({ disponivel_em }) => disponivel_em !== null).map(({ id }) => id)).toEqual([primeira.id]);
+  expect((await avisar(daParcela("PAYMENT_CHARGEBACK_REQUESTED", 1))).json()).toEqual({ recebido: true, situacao: "CONFERIR" });
+});
+
+it("não se perde quando o aviso da parcela chega antes de o parcelamento terminar de ser gravado", async () => {
+  await banco.db.update(rodeios).set({ data_inicio: new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), data_fim: new Date(Date.now() + 61 * 86_400_000).toISOString().slice(0, 10), cartao_parcelas_max: 2 }).where(eq(rodeios.slug, slug));
+  asaas.estado.modo = "PERDE_RESPOSTA";
+  expect((await comprar(pedido({ metodo: "CARTAO_CREDITO", plano: { forma: "CARTAO_PARCELADO", parcelas: 2 } }))).statusCode).toBe(502);
+  const [cobranca] = asaas.estado.cobrancas.slice(1), transacao = (await online()).find(({ parcela_numero }) => parcela_numero === 1);
+  if (!cobranca || !transacao) throw new Error("Parcelamento ausente.");
+  const semNumero = evento("PAYMENT_CONFIRMED", transacao.id, { id: "pay_000009", value: cobranca.value, installment: cobranca.installment });
+  expect((await avisar(semNumero)).json().situacao).toBe("CONFERIR");
+  expect((await avisar(evento("PAYMENT_CONFIRMED", transacao.id, { id: cobranca.id, value: cobranca.value, netValue: cobranca.value - 0.6, installment: cobranca.installment, installmentNumber: 2 }))).json().situacao).not.toBe("DESCONHECIDO");
+  expect((await online()).find(({ parcela_numero }) => parcela_numero === 1)?.status).toBe("PENDENTE");
 });

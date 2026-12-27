@@ -33,7 +33,7 @@ Detalhes que mudam a leitura:
 - **Piso.** Só no modelo `SPLIT_COM_PISO`: `max(0, piso − split retido online)`. É um compromisso com a plataforma, então aparece no previsto e não no realizado. Continua sendo calculado em rodeio cancelado por chuva; se a entidade ficará isenta nesse caso é decisão comercial.
 - **Crédito de chuva** não movimenta dinheiro. O valor entrou no rodeio em que a inscrição foi paga. Gerados e usados aparecem à parte.
 - **Diferença de caixa** (contado menos esperado) aparece no turno e nos avisos, mas não altera o saldo.
-- **Cartão online** conta quando o provedor confirma o pagamento. O repasse para a conta da entidade pode acontecer depois.
+- **Cartão online** conta quando o provedor confirma o pagamento. O repasse para a conta da entidade pode acontecer depois. No parcelado, cai uma parcela a cada 32 dias. A tela e o PDF mostram quanto do saldo realizado ainda não caiu (`a_cair_centavos`).
 - **A devolver** é a parte da entidade. Quem pagou recebe de volta o total cobrado, e a devolução é feita no painel do provedor.
 
 O CSV traz um lançamento por linha, e a soma da coluna "Efeito no saldo" é o saldo realizado. Nenhum dos formatos traz nome ou CPF de competidor: a inscrição aparece pelo código. O nome de quem operou o caixa aparece no JSON e no PDF.

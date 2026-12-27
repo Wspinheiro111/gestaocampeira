@@ -14,7 +14,7 @@ const DATA_INICIO = "2026-12-19", rodeio = v7();
 const categoria = (dados: Partial<Categoria> = {}): Categoria => ({ id: v7(), nome: "Livre", idade_min: null, idade_max: null, genero: null, exige_responsavel_menor: 0, distancia_raia_metros: null, valor_override_centavos: null, ...dados });
 function modalidade(tamanho_equipe: number, categorias: Categoria[] = []): ModalidadeRodeio {
   return modalidadeRodeioSchema.parse({
-    id: v7(), nome: tamanho_equipe === 1 ? "Individual" : "Dupla", cancha_padrao_id: null, tamanho_equipe, tipo_motor: "TIRO_DE_LACO", valor_online_centavos: 10_000, valor_balcao_centavos: 12_000, valor_recompra_centavos: null,
+    id: v7(), nome: tamanho_equipe === 1 ? "Individual" : "Dupla", cancha_padrao_id: null, tamanho_equipe, tipo_motor: "TIRO_DE_LACO", valor_online_centavos: 10_000, valor_balcao_centavos: 12_000, valor_recompra_centavos: null, lotes: [],
     permite_inscricao_porteira_aberta: 1, permite_recompra: 0, max_recompras: 0, ordem_exibicao: 1, intervalo_minimo_descanso: 4, porteira_fechada_em: null, updated_at: "2026-12-22T12:00:00.000Z", categorias, inscricoes: 0, prefilas_ativas: 0,
     regras: { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: tamanho_equipe, armadas_por_integrante: Array.from({ length: tamanho_equipe }, () => 1), voltas_classificatorias: 1, forcas: [{ nome: "A", min_armadas: 0, max_armadas: 1 }], desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: false, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { "1": 1 } } },
   });

@@ -8,7 +8,7 @@ const regras = {
 const eliminacao = { ...regras, modo_avaliacao: "ELIMINACAO_DIRETA", forcas: [], voltas_classificatorias: 3, eliminacao_direta: { min_armadas_por_volta_para_seguir: 1, volta_corte_recompra: 1 } };
 const dupla = {
   nome: "Laço Dupla", cancha_padrao_id: null, tipo_motor: "TIRO_DE_LACO", tamanho_equipe: 2, valor_online_centavos: 24000, valor_balcao_centavos: 26000,
-  permite_recompra: 0, max_recompras: 0, valor_recompra_centavos: null, permite_inscricao_porteira_aberta: 1, intervalo_minimo_descanso: 4, ordem_exibicao: 1, regras, categorias: [],
+  permite_recompra: 0, max_recompras: 0, valor_recompra_centavos: null, permite_inscricao_porteira_aberta: 1, intervalo_minimo_descanso: 4, ordem_exibicao: 1, regras, categorias: [], lotes: [],
 };
 const duelo = { ...dupla, nome: "Duelo", tamanho_equipe: 1, permite_recompra: 1, max_recompras: 1, valor_recompra_centavos: 15000, regras: eliminacao };
 const categoria = { nome: "Guri", idade_min: null, idade_max: 14, genero: "M", exige_responsavel_menor: 1, distancia_raia_metros: null, valor_override_centavos: null };
@@ -51,4 +51,14 @@ describe("Cadastro de canchas e modalidades", () => {
     expect(categoriaCadastroSchema.safeParse({ ...categoria, idade_min: 15 }).success).toBe(false);
     expect(erros({ ...dupla, categorias: [categoria, { ...categoria, nome: "GURI" }] })).toEqual(["categorias"]);
   });
+});
+
+it("só aceita lotes em ordem de data", () => {
+  const lote = (ate: string, valor_centavos: number) => ({ ate, valor_centavos }), aceita = (lotes: unknown) => modalidadeCadastroSchema.safeParse({ ...dupla, lotes }).success;
+  expect(aceita([lote("2027-01-10", 20000), lote("2027-02-10", 22000)])).toBe(true);
+  expect(aceita([lote("2027-02-10", 20000), lote("2027-01-10", 22000)])).toBe(false);
+  expect(aceita([lote("2027-01-10", 20000), lote("2027-01-10", 22000)])).toBe(false);
+  expect(aceita([lote("2027-02-31", 20000)])).toBe(false);
+  expect(aceita(Array.from({ length: 6 }, (_, i) => lote(`2027-0${i + 1}-10`, 20000 + i)))).toBe(false);
+  expect(aceita(undefined)).toBe(false);
 });

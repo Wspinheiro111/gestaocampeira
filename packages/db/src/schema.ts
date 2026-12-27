@@ -131,6 +131,10 @@ export const rodeios = sqliteTable("rodeios", {
   config_midia_json: text("config_midia_json").notNull().default("{\"intervaloRotacaoSegundos\":10,\"broadcastDelayMs\":1500,\"mostrarPatrocinadoresOverlay\":true}"),
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
+  // Migração 0016: formas de facilitar a inscrição pela internet. Nascem desligadas; as faixas são cobradas por gatilho, porque um CHECK novo refaria a tabela.
+  pix_dividido: integer("pix_dividido").notNull().default(0),
+  pix_parcelas_max: integer("pix_parcelas_max").notNull().default(1),
+  cartao_parcelas_max: integer("cartao_parcelas_max").notNull().default(1),
 }, (t) => [
   check("ck_rodeios_uf_1", sql`length(uf) = 2`),
   check("ck_rodeios_modelo_cobranca_1", sql`modelo_cobranca IN ('SPLIT_COM_PISO', 'PACOTE_EVENTO', 'CORTESIA')`),
@@ -199,6 +203,8 @@ export const modalidades = sqliteTable("modalidades", {
   config_regras_json: text("config_regras_json").notNull(),
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
+  // Migração 0016: lotes de preço da internet, em ordem de data. Nulo é preço único.
+  lotes_json: text("lotes_json"),
 }, (t) => [
   check("ck_modalidades_tipo_motor_1", sql`tipo_motor IN ('TIRO_DE_LACO', 'VACA_PARADA', 'GINETEADA', 'REDEAS', 'PALETEADA', 'TEMPO_DESTREZA')`),
   check("ck_modalidades_modo_avaliacao_1", sql`modo_avaliacao IN ('ACUMULATIVO_FORCAS', 'ELIMINACAO_DIRETA')`),
@@ -433,6 +439,11 @@ export const transacoes_financeiras = sqliteTable("transacoes_financeiras", {
   status: text("status").notNull().default("PENDENTE"),
   operador_id: text("operador_id").references((): AnySQLiteColumn => usuarios.id),
   created_at: text("created_at").notNull(),
+  // Migração 0016: a inscrição paga em partes tem uma transação por parte. Nulas quando a cobrança é uma só.
+  parcela_numero: integer("parcela_numero"),
+  parcela_total: integer("parcela_total"),
+  // Quando o provedor liberou o dinheiro do cartão ao CTG; antes disso a transação está paga, mas o valor ainda vai cair.
+  disponivel_em: text("disponivel_em"),
 }, (t) => [
   check("ck_transacoes_financeiras_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
   check("ck_transacoes_financeiras_tipo_1", sql`tipo IN ('INSCRICAO', 'RECOMPRA', 'PREMIO_PAGO', 'PATROCINIO', 'ESTORNO', 'CREDITO_CHUVA')`),
@@ -637,6 +648,8 @@ export const cobrancas_online = sqliteTable("cobrancas_online", {
   reservada_ate: text("reservada_ate"),
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
+  // Migração 0016: como a inscrição foi dividida.
+  forma: text("forma").notNull().default("UNICA"),
 }, (t) => [
   check("ck_cobrancas_online_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
   check("ck_cobrancas_online_status", sql`status IN ('CRIANDO', 'ABERTA', 'FALHOU', 'ENCERRADA')`),

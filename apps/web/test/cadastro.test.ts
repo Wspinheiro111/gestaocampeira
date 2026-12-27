@@ -3,7 +3,7 @@ import { modalidadeRodeioSchema, patrocinadorRodeioSchema, pinNovoSchema, rodeio
 import type { MembroEquipe, ModalidadeCadastro } from "@gestao-campeira/contracts";
 import { MODELOS_MODALIDADE } from "@gestao-campeira/engines";
 import { v7 } from "uuid";
-import { armadasDosIntegrantes, avisoDasForcas, comandoDoHub, errosDosCampos, esperaComputadorNovo, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
+import { armadasDosIntegrantes, avisoDasForcas, comandoDoHub, errosDosCampos, esperaComputadorNovo, faixasSemForca, faltasDaEquipe, formularioDaProva, formularioDoMembro, formularioDoPatrocinador, formularioDoRodeio, lerMembro, lerPatrocinador, lerProva, lerRodeio, linksDoDia, membroExigeMotivo, mudarModo, mudarPremio, ondeAparece, passosDoPreparo, precosZerados, provaEmBranco, proximaColocacao, provaExigeMotivo, resumoDaCategoria, resumoDaProva, resumoDosLotes, rodeioExigeMotivo, rodeioNovo, slugDoNome, sortearPin, totalDigitado, ultimoDiaDoCartao, diaPorExtenso } from "../src/lib/cadastro";
 import { caberNoLimite } from "../src/lib/imagem";
 import type { Desenhar } from "../src/lib/imagem";
 
@@ -14,7 +14,7 @@ const modelo = (codigo: string): ModalidadeCadastro => {
 };
 const completo = { ...rodeioNovo(), nome: "39º Rodeio de Santo Ângelo", slug: "39-rodeio", local_parque: "Parque Siegfried Ritter", cidade: "Santo Ângelo", data_inicio: "2027-03-12", data_fim: "2027-03-14" };
 const gravado = (mudancas: object = {}) => rodeioConfiguradoSchema.parse({ id: v7(), nome: "39º Rodeio de Santo Ângelo", slug: "39-rodeio", local_parque: "Parque Siegfried Ritter", cidade: "Santo Ângelo", uf: "RS", data_inicio: "2027-03-12", data_fim: "2027-03-14", regulamento_base: "MTG_RS_2026", modelo_cobranca: "SPLIT_COM_PISO", piso_minimo_centavos: 0,
-  aceitar_cartao_online: 1, cartao_cutoff_dias_antes: 5, status: "INSCRICOES_ABERTAS", midia: { intervaloRotacaoSegundos: 10, broadcastDelayMs: 2500, mostrarPatrocinadoresOverlay: true }, updated_at: "2026-12-22T10:00:00.000Z", ...mudancas });
+  aceitar_cartao_online: 1, cartao_cutoff_dias_antes: 5, pix_dividido: 0, pix_parcelas_max: 1, cartao_parcelas_max: 1, status: "INSCRICOES_ABERTAS", midia: { intervaloRotacaoSegundos: 10, broadcastDelayMs: 2500, mostrarPatrocinadoresOverlay: true }, updated_at: "2026-12-22T10:00:00.000Z", ...mudancas });
 
 describe("dados do rodeio", () => {
   it("transforma o nome em endereço público sem acento nem símbolo", () => {
@@ -188,4 +188,15 @@ describe("imagem do patrocinador", () => {
     expect(caberNoLimite(original, caixa, 35_000, navegador(false), false)?.startsWith("data:image/jpeg")).toBe(true);
     expect(caberNoLimite(original, caixa, 35_000, navegador(false), true)?.startsWith("data:image/png")).toBe(true);
   });
+});
+
+it("lê os lotes e as facilidades de pagamento do jeito que a pessoa digita e aponta o campo errado", () => {
+  const prova = { ...formularioDaProva(modelo("LACO_DUPLA")), nome: "Laço Dupla", online: "240,00", balcao: "260,00", lotes: [{ ate: "2027-01-10", valor: "200" }, { ate: "2027-02-10", valor: "220,50" }] };
+  const lida = lerProva(prova);
+  expect(lida.dados?.lotes).toEqual([{ ate: "2027-01-10", valor_centavos: 20_000 }, { ate: "2027-02-10", valor_centavos: 22_050 }]);
+  expect(formularioDaProva(lida.dados ?? modelo("LACO_DUPLA")).lotes).toEqual([{ ate: "2027-01-10", valor: "200,00" }, { ate: "2027-02-10", valor: "220,50" }]);
+  expect(resumoDosLotes(lida.dados ?? modelo("LACO_DUPLA"))).toContain("10/01/2027");
+  expect(Object.keys(lerProva({ ...prova, lotes: [{ ate: "", valor: "" }] }).erros)).toEqual(["lotes.0.ate", "lotes.0.valor_centavos"]);
+  expect(lerRodeio({ ...completo, pix_dividido: true, pix_parcelas: "3", cartao_parcelas: "6" }).dados).toMatchObject({ pix_dividido: 1, pix_parcelas_max: 3, cartao_parcelas_max: 6 });
+  expect(rodeioNovo()).toMatchObject({ pix_dividido: false, pix_parcelas: "1", cartao_parcelas: "1" });
 });

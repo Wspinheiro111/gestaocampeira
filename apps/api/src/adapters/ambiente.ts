@@ -24,6 +24,9 @@ export function lerPagamentos(env: Ambiente): z.input<typeof pagamentosSchema> |
   const taxas = {
     pix: { fixoCentavos: numero("GATEWAY_PIX_FEE_CENTAVOS"), percentualBps: numero("GATEWAY_PIX_FEE_BPS") },
     cartao: { fixoCentavos: numero("GATEWAY_CARD_FEE_CENTAVOS"), percentualBps: numero("GATEWAY_CARD_FEE_BPS") },
+    // Sem as duas, vale a tarifa pública do Asaas para 2 a 6 parcelas.
+    ...(env.GATEWAY_CARD_INSTALLMENT_FEE_CENTAVOS?.trim() || env.GATEWAY_CARD_INSTALLMENT_FEE_BPS?.trim()
+      ? { cartao_parcelado: { fixoCentavos: numero("GATEWAY_CARD_INSTALLMENT_FEE_CENTAVOS"), percentualBps: numero("GATEWAY_CARD_INSTALLMENT_FEE_BPS") } } : {}),
   };
   if (provedor === "SANDBOX") {
     if (env.NODE_ENV === "production") throw new Error("O provedor SANDBOX não cobra de verdade e não pode ser usado em produção.");

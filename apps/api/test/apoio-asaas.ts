@@ -3,10 +3,12 @@ import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-const cobrancaSchema = z.strictObject({
-  customer: z.string(), billingType: z.enum(["PIX", "CREDIT_CARD"]), value: z.number(), dueDate: z.iso.date(), description: z.string().max(500), externalReference: z.string(),
+const base = {
+  customer: z.string(), billingType: z.enum(["PIX", "CREDIT_CARD"]), dueDate: z.iso.date(), description: z.string().max(500), externalReference: z.string(),
   split: z.array(z.strictObject({ walletId: z.string(), fixedValue: z.number() })),
-});
+};
+// Parcelamento: `installmentCount` com um só dos dois valores, e nunca junto com `value`.
+const cobrancaSchema = z.union([z.strictObject({ ...base, value: z.number() }), z.strictObject({ ...base, installmentCount: z.number().int().min(2).max(21), installmentValue: z.number() })]);
 // Só os campos e os limites que a documentação descreve: um nome errado ou um campo a mais do nosso lado reprova aqui.
 const contaSchema = z.strictObject({
   name: z.string().min(1), email: z.email(), cpfCnpj: z.string().length(14), companyType: z.enum(["MEI", "LIMITED", "INDIVIDUAL", "ASSOCIATION"]), mobilePhone: z.string().regex(/^\d{11}$/), incomeValue: z.number().positive(),
@@ -18,7 +20,7 @@ const contaSchema = z.strictObject({
   accessTokenConfig: z.strictObject({ name: z.string().min(1), expirationDate: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/), permissions: z.array(z.strictObject({ name: z.string(), scope: z.enum(["READ", "READ_WRITE"]) })).min(1) }),
 });
 type Modo = "NORMAL" | "FORA_DO_AR" | "PERDE_RESPOSTA" | "RECUSA";
-type Cobranca = z.infer<typeof cobrancaSchema> & { id: string; deleted: boolean; invoiceUrl: string };
+type Cobranca = { [campo in keyof typeof base]: z.infer<(typeof base)[campo]> } & { value: number; installment: string | null; installmentNumber: number | null; id: string; deleted: boolean; invoiceUrl: string };
 type Conta = { id: string; walletId: string; email: string; cpfCnpj: string; pedido: z.infer<typeof contaSchema> | null };
 export type EstadoAsaas = { modo: Modo; cobrancas: Cobranca[]; clientes: unknown[]; contas: Conta[]; pedidos: { metodo: string; caminho: string; cabecalhos: IncomingMessage["headers"] }[]; /** Segura as consultas até o teste liberar. */ espera: Promise<void> | null };
 
@@ -45,16 +47,20 @@ export async function subirAsaas() {
       if (modo === "FORA_DO_AR") return void request.socket.destroy();
       if (metodo === "GET" && url.pathname === "/v3/payments") {
         await estado.espera;
-        return responder(200, { object: "list", hasMore: false, data: cobrancas.filter(({ externalReference }) => externalReference === url.searchParams.get("externalReference")) });
+        return responder(200, { object: "list", hasMore: false, data: cobrancas.filter(({ externalReference, installment }) => url.searchParams.has("installment") ? installment === url.searchParams.get("installment") : externalReference === url.searchParams.get("externalReference")).reverse() });
       }
       if (metodo === "POST" && url.pathname === "/v3/customers") { clientes.push(await lerCorpo(request)); return responder(200, { object: "customer", id: "cus_000001" }); }
       if (metodo === "POST" && url.pathname === "/v3/payments") {
         const corpo = cobrancaSchema.parse(await lerCorpo(request));
         if (modo === "RECUSA") return responder(400, { errors: [{ code: "invalid_customer", description: "O cliente Pagador de Teste 11144477735 não existe" }] });
-        const id = `pay_${String(cobrancas.length + 1).padStart(6, "0")}`;
-        cobrancas.push({ ...corpo, id, deleted: false, invoiceUrl: `https://sandbox.asaas.com/i/${id}` });
+        const parcelado = "installmentCount" in corpo, plano = parcelado ? `ins_${randomUUID()}` : null, quantas = parcelado ? corpo.installmentCount : 1, primeira = cobrancas.length;
+        const { customer, billingType, dueDate, description, externalReference, split } = corpo;
+        for (let numero = 1; numero <= quantas; numero += 1) {
+          const id = `pay_${String(cobrancas.length + 1).padStart(6, "0")}`;
+          cobrancas.push({ customer, billingType, dueDate, description, externalReference, split, value: parcelado ? corpo.installmentValue : corpo.value, installment: plano, installmentNumber: parcelado ? numero : null, id, deleted: false, invoiceUrl: `https://sandbox.asaas.com/i/${id}` });
+        }
         if (modo === "PERDE_RESPOSTA") return void request.socket.destroy();
-        return responder(200, { object: "payment", ...cobrancas.at(-1), atributoNovo: "o Asaas pode acrescentar campos" });
+        return responder(200, { object: "payment", ...cobrancas[primeira], atributoNovo: "o Asaas pode acrescentar campos" });
       }
       if (metodo === "GET" && /^\/v3\/payments\/pay_\d+\/pixQrCode$/.test(url.pathname)) return responder(200, { encodedImage: "aW1hZ2Vt", payload: "00020101021226730014br.gov.bcb.pix-exemplo", expirationDate: "2027-12-22 23:59:59" });
       if (metodo === "GET" && url.pathname === "/v3/accounts") {

@@ -158,14 +158,20 @@ async function gastarCreditos(tx: Transacao, escopo: Escopo, comando: ComandoBal
 }
 
 /** Única regra de gravação do balcão: o Hub decide com ela e a nuvem repete a mesma conta ao espelhar o evento. */
+/** Dinheiro só entra no turno aberto de quem está recebendo. */
+export async function exigirTurno(tx: Transacao, escopo: Pick<EscopoBalcao, "tenant_id" | "rodeio_id" | "actor_id">, sessaoCaixaId: string): Promise<typeof sessoes_caixa.$inferSelect> {
+  const [caixa] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, sessaoCaixaId), eq(sessoes_caixa.tenant_id, escopo.tenant_id), eq(sessoes_caixa.rodeio_id, escopo.rodeio_id), eq(sessoes_caixa.operador_id, escopo.actor_id), isNull(sessoes_caixa.fechado_em)));
+  if (!caixa) throw new ErroInscricao(409, "Abra um turno de caixa para registrar o pagamento.");
+  return caixa;
+}
+
 export async function aplicarInscricaoBalcao(tx: Transacao, escopo: EscopoBalcao, comando: ComandoBalcao, cadastros: readonly CadastroEvento[]) {
   const { tenant_id, rodeio_id } = escopo;
   const quando = comando.registrado_em;
   const plano = await planejarInscricao(tx, escopo, { ...comando, quando });
   await conferirElegibilidade(tx, cadastros, plano);
   const { modalidade, prefila, raiz, valor_centavos, lugar } = plano;
-  const [caixa] = await tx.select().from(sessoes_caixa).where(and(eq(sessoes_caixa.id, comando.sessao_caixa_id), eq(sessoes_caixa.tenant_id, tenant_id), eq(sessoes_caixa.rodeio_id, rodeio_id), eq(sessoes_caixa.operador_id, escopo.actor_id), isNull(sessoes_caixa.fechado_em)));
-  if (!caixa) throw new ErroInscricao(409, "Abra um turno de caixa para registrar o pagamento.");
+  const caixa = await exigirTurno(tx, escopo, comando.sessao_caixa_id);
 
   const codigos = await tx.select({ codigo: inscricoes.codigo_formacao }).from(inscricoes).where(and(eq(inscricoes.tenant_id, tenant_id), eq(inscricoes.rodeio_id, rodeio_id)));
   // Depois de uma troca de computador, a numeração pula: pode haver comprovante impresso de uma inscrição que não chegou à nuvem.

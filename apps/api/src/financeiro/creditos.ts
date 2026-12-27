@@ -146,7 +146,7 @@ async function alertasDaConversao(tx: Transacao, escopo: Escopo, excluidas: numb
   const correndo = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).innerJoin(modalidades, eq(modalidades.id, voltas_baterias.modalidade_id))
     .where(and(eq(voltas_baterias.tenant_id, escopo.tenant_id), eq(modalidades.rodeio_id, escopo.rodeio_id), inArray(voltas_baterias.status, ["EM_ANDAMENTO", "PAUSADA"])));
   const turnos = await tx.select({ id: sessoes_caixa.id }).from(sessoes_caixa).where(and(eq(sessoes_caixa.tenant_id, escopo.tenant_id), eq(sessoes_caixa.rodeio_id, escopo.rodeio_id), isNull(sessoes_caixa.fechado_em)));
-  const pendentes = (await listarPendentes(tx, escopo)).filter(({ inscricao }) => inscricao.status_pagamento === "PENDENTE");
+  const pendentes = (await listarPendentes(tx, escopo)).filter(({ inscricao }) => inscricao.status_pagamento !== "PAGO");
   return [
     ...correndo.length ? [`${plural(correndo.length, "volta em andamento", "voltas em andamento")}: armadas que ainda estão nos tablets não serão mais aceitas. Espere os aparelhos enviarem antes de converter.`] : [],
     ...pendentes.length ? [`${plural(pendentes.length, "pagamento online sem decisão", "pagamentos online sem decisão")}: essas equipes não recebem crédito. Inclua na prova ou marque para devolução antes de converter.`] : [],

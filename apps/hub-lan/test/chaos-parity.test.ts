@@ -66,7 +66,7 @@ const cadastro = (prova: Prova): ModalidadeCadastro => {
     permite_inscricao_porteira_aberta: infantil ? 1 : 0, intervalo_minimo_descanso: infantil ? 0 : 2, ordem_exibicao: 50 + NOMES_PROVA.indexOf(prova),
     regras: { modo_avaliacao: "ACUMULATIVO_FORCAS", armadas_por_volta: armadas, voltas_classificatorias: voltas, forcas: forcas.map(([forca, min_armadas, max_armadas]) => ({ nome: forca, min_armadas, max_armadas })),
       desempate: "MATA_MATA_MORTE_SUBITA", permite_acordo_racha: true, premiacao: { tipo: "VALOR_FIXO", valores_fixos_centavos: { "1": 100000, "2": 50000 } } },
-    categorias: infantil ? [{ nome: "Piá e Prendinha", idade_min: null, idade_max: 12, genero: null, exige_responsavel_menor: 1, distancia_raia_metros: null, valor_override_centavos: null }] : [] };
+    categorias: infantil ? [{ nome: "Piá e Prendinha", idade_min: null, idade_max: 12, genero: null, exige_responsavel_menor: 1, distancia_raia_metros: null, valor_override_centavos: null }] : [], lotes: [] };
 };
 
 function gerarCpf(numero: number): string {

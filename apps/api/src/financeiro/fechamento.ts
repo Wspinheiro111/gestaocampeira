@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, max } from "drizzle-orm";
 import { fechamentoFinanceiroSchema, lancamentoFinanceiroSchema, modeloCobrancaSchema } from "@gestao-campeira/contracts";
 import type { FechamentoFinanceiro, LancamentoFinanceiro } from "@gestao-campeira/contracts";
-import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, rodeioEmCurso } from "@gestao-campeira/engines";
+import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, rodeioEmCurso, situacaoDoPagamento } from "@gestao-campeira/engines";
 import { audit_logs, hub_sync_receipts, inscricoes, modalidades, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios, webhooks_gateway } from "@gestao-campeira/db";
 import type { ErpWebhookAdapter } from "../adapters/erp.js";
 import { conferirTurno } from "../caixa/turno.js";
-import { REGRAS_ONLINE } from "../inscricoes/online.js";
+import { estornosMantidos } from "../inscricoes/online.js";
 import { plural } from "./creditos.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -15,23 +15,31 @@ export type LancamentoDoRodeio = LancamentoFinanceiro & { id: string; criado_em:
 export const ACAO_ERP = "ENVIAR_FECHAMENTO_ERP", ACAO_CONFERENCIA = "CONFERIR_AVISO_PAGAMENTO";
 
 /** O que os totais sozinhos não contam: dinheiro parado, devolução devida e caixa por conferir. */
-function levantarAvisos({ status, lancamentos, mantidas, doProvedor, turnos, premiosAbertos }: {
+function levantarAvisos({ status, lancamentos, pagamentos, mantidas, doProvedor, turnos, premiosAbertos }: {
+  /** Só das inscrições com dinheiro da internet: quanto falta e quanto passou do preço combinado. */
+  pagamentos: ReadonlyMap<string, { faltaCentavos: number; aMaisCentavos: number }>;
   status: string; lancamentos: readonly LancamentoDoRodeio[]; mantidas: ReadonlySet<string>; doProvedor: readonly { id: string; transacao_id: string | null; valor_centavos: number | null; detalhe: string }[];
   turnos: FechamentoFinanceiro["turnos"]; premiosAbertos: readonly { valor_centavos: number; inscricao: string }[];
 }): Aviso[] {
   const avisos: Aviso[] = [];
   const somar = (valores: readonly number[]) => valores.reduce((soma, valor) => soma + valor, 0);
+  // Quem pagou em partes tem vários lançamentos: a equipe conta uma vez só.
+  const codigos = (itens: readonly LancamentoDoRodeio[]) => [...new Set(itens.flatMap(({ inscricao }) => inscricao ? [inscricao] : []))];
   const avisar = (codigo: Aviso["codigo"], exige_acao: boolean, itens: readonly LancamentoDoRodeio[], mensagem: string) => {
-    if (itens.length) avisos.push({ codigo, exige_acao, mensagem, valor_centavos: somar(itens.map((item) => item.valor_liquido_ctg_centavos)), inscricoes: itens.flatMap(({ inscricao }) => inscricao ? [inscricao] : []), aviso_provedor_id: null });
+    if (itens.length) avisos.push({ codigo, exige_acao, mensagem, valor_centavos: somar(itens.map((item) => item.valor_liquido_ctg_centavos)), inscricoes: codigos(itens), aviso_provedor_id: null });
   };
   const semDecisao = lancamentos.filter((item) => pagamentoSemProva(item, status) === "SEM_DECISAO"), aDevolver = lancamentos.filter((item) => pagamentoSemProva(item, status) === "A_DEVOLVER");
   avisar("PAGAMENTO_SEM_DECISAO", true, semDecisao, `${plural(semDecisao.length, "pagamento online espera", "pagamentos online esperam")} a secretaria incluir a equipe na prova ou marcar para devolução.`);
   avisar("PAGAMENTO_A_DEVOLVER", true, aDevolver, `${plural(aDevolver.length, "pagamento online de quem não participou espera", "pagamentos online de quem não participou esperam")} devolução no painel do provedor. O valor é a parte da entidade; quem pagou recebe o total cobrado.`);
 
-  const naProva = lancamentos.filter((item) => item.origem === "ONLINE" && item.tipo === "INSCRICAO" && item.status === "ESTORNADO" && item.status_inscricao === "PAGO");
-  const indecisos = naProva.filter(({ inscricao_id }) => rodeioEmCurso(status) && !mantidas.has(inscricao_id ?? "")), competiram = naProva.filter((item) => !indecisos.includes(item));
-  avisar("ESTORNO_SEM_DECISAO", true, indecisos, `${plural(indecisos.length, "equipe teve", "equipes tiveram")} o pagamento estornado e a comissão ainda não decidiu se continua na prova.`);
-  avisar("ESTORNO_EQUIPE_COMPETIU", false, competiram, `${plural(competiram.length, "equipe consta como paga e teve", "equipes constam como pagas e tiveram")} o pagamento estornado. O valor já está fora do saldo.`);
+  const naProva = lancamentos.filter((item) => item.origem === "ONLINE" && item.tipo === "INSCRICAO" && item.status === "ESTORNADO" && item.status_inscricao === "PAGO" && (pagamentos.get(item.inscricao_id ?? "")?.faltaCentavos ?? 0) > 0);
+  const indecisos = naProva.filter(({ id }) => rodeioEmCurso(status) && !mantidas.has(id)), competiram = naProva.filter((item) => !indecisos.includes(item));
+  avisar("ESTORNO_SEM_DECISAO", true, indecisos, `${plural(codigos(indecisos).length, "equipe teve", "equipes tiveram")} o pagamento estornado e a comissão ainda não decidiu se continua na prova.`);
+  avisar("ESTORNO_EQUIPE_COMPETIU", false, competiram, `${plural(codigos(competiram).length, "equipe consta como paga e teve", "equipes constam como pagas e tiveram")} o pagamento estornado. O valor já está fora do saldo.`);
+  const aMais = lancamentos.filter((item) => item.origem === "ONLINE" && item.status === "PAGO" && item.status_inscricao === "PAGO" && (pagamentos.get(item.inscricao_id ?? "")?.aMaisCentavos ?? 0) > 0);
+  const equipesAMais = [...new Set(aMais.map(({ inscricao_id }) => inscricao_id ?? ""))];
+  if (aMais.length) avisos.push({ codigo: "PAGAMENTO_A_MAIS", exige_acao: true, mensagem: `${plural(equipesAMais.length, "equipe pagou", "equipes pagaram")} mais do que o preço da inscrição, porque uma parte da internet entrou depois de a diferença ser recebida no caixa. Devolva o excedente.`,
+    valor_centavos: somar(equipesAMais.map((id) => pagamentos.get(id)?.aMaisCentavos ?? 0)), inscricoes: codigos(aMais), aviso_provedor_id: null });
   for (const { id: aviso_provedor_id, transacao_id, valor_centavos, detalhe } of doProvedor) {
     const codigo = lancamentos.find((item) => item.id === transacao_id)?.inscricao;
     avisos.push({ codigo: "PROVEDOR_CONFERIR", exige_acao: true, mensagem: `Aviso do provedor de pagamento: ${detalhe}`, valor_centavos, inscricoes: codigo ? [codigo] : [], aviso_provedor_id });
@@ -55,7 +63,7 @@ export async function lerFechamento(tx: Transacao, escopo: { tenant_id: string; 
   const { rodeio, entidade } = cabecalho, emCurso = rodeioEmCurso(rodeio.status);
 
   const provas = await tx.select({ id: modalidades.id, nome: modalidades.nome }).from(modalidades).where(and(eq(modalidades.tenant_id, tenant_id), eq(modalidades.rodeio_id, rodeio_id))).orderBy(asc(modalidades.nome), asc(modalidades.id));
-  const equipes = await tx.select({ id: inscricoes.id, codigo: inscricoes.codigo_formacao, modalidade_id: inscricoes.modalidade_id, status: inscricoes.status_pagamento, recompra: inscricoes.is_recompra }).from(inscricoes)
+  const equipes = await tx.select({ id: inscricoes.id, codigo: inscricoes.codigo_formacao, modalidade_id: inscricoes.modalidade_id, status: inscricoes.status_pagamento, recompra: inscricoes.is_recompra, devido: inscricoes.valor_devido_centavos }).from(inscricoes)
     .where(and(eq(inscricoes.tenant_id, tenant_id), eq(inscricoes.rodeio_id, rodeio_id)));
   const nomeDaProva = new Map(provas.map(({ id, nome }) => [id, nome])), porId = new Map(equipes.map((equipe) => [equipe.id, equipe]));
   const brutos = await tx.select().from(transacoes_financeiras).where(and(eq(transacoes_financeiras.tenant_id, tenant_id), eq(transacoes_financeiras.rodeio_id, rodeio_id))).orderBy(asc(transacoes_financeiras.created_at), asc(transacoes_financeiras.id));
@@ -68,7 +76,17 @@ export async function lerFechamento(tx: Transacao, escopo: { tenant_id: string; 
   const premios = await tx.select({ modalidade_id: premiacoes_homologadas.modalidade_id, valor_centavos: premiacoes_homologadas.valor_premio_centavos, pago: premiacoes_homologadas.pago, inscricao_id: premiacoes_homologadas.inscricao_id }).from(premiacoes_homologadas)
     .where(and(eq(premiacoes_homologadas.tenant_id, tenant_id), eq(premiacoes_homologadas.rodeio_id, rodeio_id))).orderBy(asc(premiacoes_homologadas.id));
   const contar = (modalidade_id: string, recompra: number) => equipes.filter((equipe) => equipe.modalidade_id === modalidade_id && equipe.recompra === recompra && (equipe.status === "PAGO" || equipe.status === "CONVERTIDO_CREDITO")).length;
+  const pagamentos = new Map<string, { faltaCentavos: number; aMaisCentavos: number }>();
+  const porEquipe = new Map<string, typeof brutos>();
+  for (const linha of brutos) if (linha.tipo === "INSCRICAO" && linha.inscricao_id) porEquipe.set(linha.inscricao_id, [...porEquipe.get(linha.inscricao_id) ?? [], linha]);
+  for (const { id, status, devido } of equipes) {
+    const partes = porEquipe.get(id) ?? [];
+    if (status !== "PAGO" || !partes.some(({ origem }) => origem === "ONLINE")) continue;
+    const { faltaCentavos, pagoCentavos } = situacaoDoPagamento(devido, partes);
+    pagamentos.set(id, { faltaCentavos, aMaisCentavos: Math.max(0, pagoCentavos - devido) });
+  }
   const totais = consolidarFechamento({
+    pago_a_mais_centavos: [...pagamentos.values()].reduce((soma, { aMaisCentavos }) => soma + aMaisCentavos, 0),
     status_rodeio: rodeio.status, modelo_cobranca: modeloCobrancaSchema.parse(rodeio.modelo_cobranca), piso_minimo_centavos: rodeio.piso_minimo_centavos, lancamentos,
     premios: premios.map(({ modalidade_id, valor_centavos, pago }) => ({ modalidade_id, valor_centavos, pago: pago === 1 })),
     modalidades: provas.map(({ id, nome }) => ({ modalidade_id: id, nome, inscricoes: contar(id, 0), recompras: contar(id, 1) })),
@@ -83,10 +101,10 @@ export async function lerFechamento(tx: Transacao, escopo: { tenant_id: string; 
 
   const auditoria = (acao: string) => and(eq(audit_logs.tenant_id, tenant_id), eq(audit_logs.rodeio_id, rodeio_id), eq(audit_logs.acao, acao));
   const registrosDe = async (acao: string) => new Set((await tx.select({ id: audit_logs.registro_id }).from(audit_logs).where(auditoria(acao))).map(({ id }) => id));
-  const mantidas = await registrosDe(REGRAS_ONLINE.MANTER.auditoria), conferidos = await registrosDe(ACAO_CONFERENCIA);
+  const mantidas = await estornosMantidos(tx, escopo), conferidos = await registrosDe(ACAO_CONFERENCIA);
   const doProvedor = servico === "NUVEM" ? (await tx.select({ id: webhooks_gateway.id, transacao_id: webhooks_gateway.transacao_id, valor_centavos: webhooks_gateway.valor_centavos, detalhe: webhooks_gateway.detalhe }).from(webhooks_gateway)
     .where(and(eq(webhooks_gateway.tenant_id, tenant_id), eq(webhooks_gateway.rodeio_id, rodeio_id), eq(webhooks_gateway.situacao, "CONFERIR"))).orderBy(asc(webhooks_gateway.recebido_em), asc(webhooks_gateway.id))).filter(({ id }) => !conferidos.has(id)) : [];
-  const avisos = levantarAvisos({ status: rodeio.status, lancamentos, mantidas, doProvedor, turnos,
+  const avisos = levantarAvisos({ status: rodeio.status, lancamentos, pagamentos, mantidas, doProvedor, turnos,
     premiosAbertos: premios.flatMap(({ pago, valor_centavos, inscricao_id }) => pago === 0 && valor_centavos > 0 ? [{ valor_centavos, inscricao: porId.get(inscricao_id)?.codigo ?? "" }] : []) });
 
   const [recebido] = servico === "NUVEM" ? await tx.select({ ate: max(hub_sync_receipts.received_at) }).from(hub_sync_receipts).where(and(eq(hub_sync_receipts.tenant_id, tenant_id), eq(hub_sync_receipts.rodeio_id, rodeio_id))) : [];

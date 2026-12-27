@@ -32,7 +32,7 @@ export function errosDosCampos(campos: readonly CampoRecusado[], prefixo = ""): 
 export function conferir<T>(contrato: z.ZodType<T>, candidato: unknown): Conferida<T> {
   const lido = contrato.safeParse(candidato, { error: textos });
   if (lido.success) return { dados: lido.data, erros: {} };
-  return { dados: null, erros: errosDosCampos(lido.error.issues.map(({ path, message }) => ({ caminho: path.join("."), mensagem: /^data_(inicio|fim)$/.test(String(path.at(-1))) && message.startsWith("Data civil") ? EXEMPLO_DATA : message }))) };
+  return { dados: null, erros: errosDosCampos(lido.error.issues.map(({ path, message }) => ({ caminho: path.join("."), mensagem: /^(data_(inicio|fim)|ate)$/.test(String(path.at(-1))) && message.startsWith("Data civil") ? EXEMPLO_DATA : message }))) };
 }
 
 // Um campo vazio ou mal digitado vira NaN, e o contrato o recusa no lugar certo. Zero nunca nasce de um campo em branco.
@@ -60,19 +60,20 @@ export const cadastroAberto = (status: RodeioConfigurado["status"]) => status ==
 // ---- Dados do rodeio
 export type FormularioRodeio = {
   nome: string; slug: string; local_parque: string; cidade: string; uf: string; data_inicio: string; data_fim: string;
-  cartao: boolean; corte: string; rotacao: string; conferencia: string; patrocinadores_transmissao: boolean;
+  cartao: boolean; corte: string; pix_dividido: boolean; pix_parcelas: string; cartao_parcelas: string; rotacao: string; conferencia: string; patrocinadores_transmissao: boolean;
 };
-export const rodeioNovo = (): FormularioRodeio => ({ nome: "", slug: "", local_parque: "", cidade: "", uf: "RS", data_inicio: "", data_fim: "", cartao: true, corte: "5", rotacao: "10", conferencia: "5", patrocinadores_transmissao: true });
+export const rodeioNovo = (): FormularioRodeio => ({ nome: "", slug: "", local_parque: "", cidade: "", uf: "RS", data_inicio: "", data_fim: "", cartao: true, corte: "5", pix_dividido: false, pix_parcelas: "1", cartao_parcelas: "1", rotacao: "10", conferencia: "5", patrocinadores_transmissao: true });
 export const formularioDoRodeio = (rodeio: RodeioConfigurado): FormularioRodeio => ({
   nome: rodeio.nome, slug: rodeio.slug, local_parque: rodeio.local_parque, cidade: rodeio.cidade, uf: rodeio.uf, data_inicio: rodeio.data_inicio, data_fim: rodeio.data_fim,
-  cartao: rodeio.aceitar_cartao_online === 1, corte: String(rodeio.cartao_cutoff_dias_antes), rotacao: String(rodeio.midia.intervaloRotacaoSegundos), conferencia: textoDecimal(rodeio.midia.broadcastDelayMs / 1000), patrocinadores_transmissao: rodeio.midia.mostrarPatrocinadoresOverlay,
+  cartao: rodeio.aceitar_cartao_online === 1, corte: String(rodeio.cartao_cutoff_dias_antes), pix_dividido: rodeio.pix_dividido === 1, pix_parcelas: String(rodeio.pix_parcelas_max), cartao_parcelas: String(rodeio.cartao_parcelas_max), rotacao: String(rodeio.midia.intervaloRotacaoSegundos), conferencia: textoDecimal(rodeio.midia.broadcastDelayMs / 1000), patrocinadores_transmissao: rodeio.midia.mostrarPatrocinadoresOverlay,
 });
 export function lerRodeio(formulario: FormularioRodeio): Conferida<RodeioCadastro> {
-  const { cartao, corte, rotacao, conferencia, patrocinadores_transmissao, ...textosLivres } = formulario;
+  const { cartao, corte, pix_dividido, pix_parcelas, cartao_parcelas, rotacao, conferencia, patrocinadores_transmissao, ...textosLivres } = formulario;
   return conferir(rodeioCadastroSchema, { ...textosLivres, aceitar_cartao_online: flag(cartao), cartao_cutoff_dias_antes: inteiro(corte),
+    pix_dividido: flag(pix_dividido), pix_parcelas_max: inteiro(pix_parcelas), cartao_parcelas_max: inteiro(cartao_parcelas),
     midia: { intervaloRotacaoSegundos: inteiro(rotacao), broadcastDelayMs: Math.round(decimal(conferencia) * 1000), mostrarPatrocinadoresOverlay: patrocinadores_transmissao } });
 }
-const COMBINADO = ["data_inicio", "data_fim", "local_parque", "cidade", "uf", "aceitar_cartao_online", "cartao_cutoff_dias_antes"] as const;
+const COMBINADO = ["data_inicio", "data_fim", "local_parque", "cidade", "uf", "aceitar_cartao_online", "cartao_cutoff_dias_antes", "pix_dividido", "pix_parcelas_max", "cartao_parcelas_max"] as const;
 /** Com o link divulgado, mudar data, lugar ou pagamento afeta quem já se programou: a mudança precisa de explicação. */
 export const rodeioExigeMotivo = (atual: RodeioConfigurado, novo: RodeioCadastro) => atual.status !== "RASCUNHO" && COMBINADO.some((chave) => atual[chave] !== novo[chave]);
 
@@ -93,6 +94,8 @@ type Criterio = "" | "TOTAL_EQUIPE" | "POR_LACADOR";
 export type LinhaForca = { nome: string; min: string; max: string };
 export type LinhaRegra = { volta: string; minimo: string; criterio: Criterio };
 export type LinhaPremio = { colocacao: string; valor: string };
+/** Preço da internet até um dia; depois do último lote vale o preço da prova. */
+export type LinhaLote = { ate: string; valor: string };
 /** `chave` só existe na tela: uma categoria nova ainda não tem identificador. */
 export type LinhaCategoria = { chave: string; id: string; nome: string; idade_min: string; idade_max: string; genero: "" | "M" | "F"; responsavel: boolean; distancia: string; valor: string };
 export type FormularioProva = {
@@ -100,7 +103,7 @@ export type FormularioProva = {
   recompra: boolean; max_recompras: string; valor_recompra: string; corte_recompra: string; porteira_aberta: boolean; descanso: string; ordem: string;
   modo: TiroDeLacoConfig["modo_avaliacao"]; armadas: string; por_integrante: boolean; armadas_integrante: string[]; voltas: string;
   forcas: LinhaForca[]; minimo: string; criterio: Criterio; regras_volta: LinhaRegra[]; desempate: TiroDeLacoConfig["desempate"]; racha: boolean;
-  premio: TiroDeLacoConfig["premiacao"]["tipo"]; pote: string; premios: LinhaPremio[]; categorias: LinhaCategoria[];
+  premio: TiroDeLacoConfig["premiacao"]["tipo"]; pote: string; premios: LinhaPremio[]; categorias: LinhaCategoria[]; lotes: LinhaLote[];
 };
 const ordenadas = (chaves: Record<string, number>) => Object.entries(chaves).sort(([a], [b]) => a.localeCompare(b, "pt-BR", { numeric: true }));
 export const categoriaNova = (chave: string): LinhaCategoria => ({ chave, id: "", nome: "", idade_min: "", idade_max: "", genero: "", responsavel: false, distancia: "", valor: "" });
@@ -115,7 +118,7 @@ export function formularioDaProva(prova: ModalidadeCadastro | ModalidadeRodeio):
     modo: regras.modo_avaliacao, armadas: String(porIntegrante ? 1 : regras.armadas_por_volta), por_integrante: !!porIntegrante, armadas_integrante: (porIntegrante ?? []).map(String), voltas: String(regras.voltas_classificatorias),
     forcas: regras.forcas.map(({ nome, min_armadas, max_armadas }) => ({ nome, min: String(min_armadas), max: String(max_armadas) })),
     minimo: String(eliminacao?.min_armadas_por_volta_para_seguir ?? 1), criterio: eliminacao?.criterio_positivas ?? "", regras_volta: (eliminacao?.regras_por_volta ?? []).map((regra) => ({ volta: String(regra.numero_volta), minimo: String(regra.min_armadas_para_seguir), criterio: regra.criterio_positivas ?? "" })),
-    desempate: regras.desempate, racha: regras.permite_acordo_racha, premio: premiacao.tipo, pote: premiacao.percentual_pote === undefined ? "" : textoDecimal(premiacao.percentual_pote), premios,
+    desempate: regras.desempate, racha: regras.permite_acordo_racha, lotes: prova.lotes.map(({ ate, valor_centavos }) => ({ ate, valor: textoDeCentavos(valor_centavos) })), premio: premiacao.tipo, pote: premiacao.percentual_pote === undefined ? "" : textoDecimal(premiacao.percentual_pote), premios,
     categorias: prova.categorias.map((categoria, indice) => ({ chave: categoria.id ?? `c${indice}`, id: categoria.id ?? "", nome: categoria.nome, idade_min: categoria.idade_min === null ? "" : String(categoria.idade_min), idade_max: categoria.idade_max === null ? "" : String(categoria.idade_max), genero: categoria.genero ?? "",
       responsavel: categoria.exige_responsavel_menor === 1, distancia: categoria.distancia_raia_metros === null ? "" : textoDecimal(categoria.distancia_raia_metros), valor: categoria.valor_override_centavos === null ? "" : textoDeCentavos(categoria.valor_override_centavos) })),
   };
@@ -125,7 +128,7 @@ export function formularioDaProva(prova: ModalidadeCadastro | ModalidadeRodeio):
 export const provaEmBranco = (): FormularioProva => ({
   nome: "", cancha: "", tipo_motor: "TIRO_DE_LACO", tamanho: "", online: "", balcao: "", recompra: false, max_recompras: "1", valor_recompra: "", corte_recompra: "1", porteira_aberta: true, descanso: "", ordem: "",
   modo: "ACUMULATIVO_FORCAS", armadas: "", por_integrante: false, armadas_integrante: [], voltas: "", forcas: [{ nome: "A", min: "", max: "" }], minimo: "", criterio: "", regras_volta: [], desempate: "MATA_MATA_MORTE_SUBITA", racha: false,
-  premio: "VALOR_FIXO", pote: "", premios: [{ colocacao: "1", valor: "" }], categorias: [],
+  premio: "VALOR_FIXO", pote: "", premios: [{ colocacao: "1", valor: "" }], categorias: [], lotes: [],
 });
 
 const comCriterio = (criterio: Criterio) => criterio ? { criterio_positivas: criterio } : {};
@@ -151,6 +154,7 @@ export function lerProva(f: FormularioProva): Conferida<ModalidadeCadastro> {
     nome: f.nome, cancha_padrao_id: f.cancha || null, tipo_motor: f.tipo_motor, tamanho_equipe: inteiro(f.tamanho), valor_online_centavos: dinheiro(f.online), valor_balcao_centavos: dinheiro(f.balcao),
     permite_recompra: flag(f.recompra), max_recompras: f.recompra ? inteiro(f.max_recompras) : 0, valor_recompra_centavos: f.recompra ? dinheiro(f.valor_recompra) : null,
     permite_inscricao_porteira_aberta: flag(f.porteira_aberta), intervalo_minimo_descanso: inteiro(f.descanso), ordem_exibicao: inteiro(f.ordem), regras: montarRegras(f),
+    lotes: f.lotes.map(({ ate, valor }) => ({ ate, valor_centavos: dinheiro(valor) })),
     categorias: f.categorias.map((c) => ({ ...(c.id ? { id: c.id } : {}), nome: c.nome, idade_min: inteiroOuNulo(c.idade_min), idade_max: inteiroOuNulo(c.idade_max), genero: c.genero || null, exige_responsavel_menor: flag(c.responsavel),
       distancia_raia_metros: c.distancia.trim() ? decimal(c.distancia) : null, valor_override_centavos: c.valor.trim() ? dinheiro(c.valor) : null })),
   });
@@ -203,11 +207,13 @@ export function resumoDaProva(prova: Pick<ModalidadeCadastro, "tamanho_equipe" |
 export function resumoDaCategoria(categoria: ModalidadeCadastro["categorias"][number]): string {
   return [faixaDaCategoria(categoria), categoria.genero === "F" ? "só mulheres" : categoria.genero === "M" ? "só homens" : "", categoria.exige_responsavel_menor ? "responsável legal obrigatório" : "", categoria.distancia_raia_metros === null ? "" : `raia de ${textoDecimal(categoria.distancia_raia_metros)} m`, categoria.valor_override_centavos === null ? "" : `inscrição de ${reais(categoria.valor_override_centavos)}`].filter(Boolean).join(", ");
 }
+/** Preço da internet com os lotes, na ordem em que valem. */
+export const resumoDosLotes = ({ lotes, valor_online_centavos }: Pick<ModalidadeCadastro, "lotes" | "valor_online_centavos">) => lotes.length ? `Lotes pela internet: ${listar([...lotes.map(({ ate, valor_centavos }) => `${reais(valor_centavos)} até ${dataBrasileira(ate)}`), `depois ${reais(valor_online_centavos)}`])}` : "";
 /** Os modelos chegam sem preço. Vender de graça por esquecimento é pior do que uma pergunta a mais. */
-export function precosZerados(prova: Pick<ModalidadeCadastro, "valor_online_centavos" | "valor_balcao_centavos" | "valor_recompra_centavos" | "categorias">): string {
-  return listar([...(prova.valor_online_centavos === 0 ? ["pela internet"] : []), ...(prova.valor_balcao_centavos === 0 ? ["na secretaria"] : []), ...(prova.valor_recompra_centavos === 0 ? ["na recompra"] : []), ...prova.categorias.filter(({ valor_override_centavos }) => valor_override_centavos === 0).map(({ nome }) => `na categoria ${nome}`)]);
+export function precosZerados(prova: Pick<ModalidadeCadastro, "valor_online_centavos" | "valor_balcao_centavos" | "valor_recompra_centavos" | "categorias" | "lotes">): string {
+  return listar([...(prova.valor_online_centavos === 0 ? ["pela internet"] : []), ...(prova.lotes.some(({ valor_centavos }) => valor_centavos === 0) ? ["em um dos lotes"] : []), ...(prova.valor_balcao_centavos === 0 ? ["na secretaria"] : []), ...(prova.valor_recompra_centavos === 0 ? ["na recompra"] : []), ...prova.categorias.filter(({ valor_override_centavos }) => valor_override_centavos === 0).map(({ nome }) => `na categoria ${nome}`)]);
 }
-const condicoes = (prova: ModalidadeCadastro | ModalidadeRodeio) => [prova.regras, prova.permite_recompra, prova.max_recompras, prova.valor_recompra_centavos, prova.valor_online_centavos, prova.valor_balcao_centavos];
+const condicoes = (prova: ModalidadeCadastro | ModalidadeRodeio) => [prova.regras, prova.permite_recompra, prova.max_recompras, prova.valor_recompra_centavos, prova.valor_online_centavos, prova.valor_balcao_centavos, prova.lotes];
 export const temInscritos = ({ inscricoes, prefilas_ativas }: Pick<ModalidadeRodeio, "inscricoes" | "prefilas_ativas">) => inscricoes + prefilas_ativas > 0;
 /** Quem já se inscreveu aceitou uma regra e um preço. */
 export const provaExigeMotivo = (atual: ModalidadeRodeio, nova: ModalidadeCadastro) => temInscritos(atual) && !iguais(condicoes(atual), condicoes(nova));

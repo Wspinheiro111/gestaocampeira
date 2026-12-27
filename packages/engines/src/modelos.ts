@@ -56,7 +56,7 @@ function modelo(grupo: GrupoModelo, tamanho: number, regrasModelo: TiroDeLacoCon
       nome, cancha_padrao_id: null, tipo_motor: grupo === "VACA_PARADA" ? "VACA_PARADA" : "TIRO_DE_LACO", tamanho_equipe: tamanho,
       valor_online_centavos: 0, valor_balcao_centavos: 0, permite_recompra: 0, max_recompras: 0, valor_recompra_centavos: null,
       permite_inscricao_porteira_aberta: 1, intervalo_minimo_descanso: descanso, regras: regrasModelo,
-      categorias: dados ? [categoria(dados)] : [],
+      categorias: dados ? [categoria(dados)] : [], lotes: [],
     },
   };
 }

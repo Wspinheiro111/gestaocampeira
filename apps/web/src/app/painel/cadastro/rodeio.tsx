@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { z } from "zod";
-import { configuracaoRodeioSchema, rodeioConfiguradoSchema, UFS } from "@gestao-campeira/contracts";
+import { configuracaoRodeioSchema, MAXIMO_PARCELAS, rodeioConfiguradoSchema, UFS } from "@gestao-campeira/contracts";
 import type { RodeioConfigurado } from "@gestao-campeira/contracts";
 import { origemDoPortal } from "../../../lib/api";
 import { lerDataDigitada, mostrarData, reais } from "../../../lib/balcao-secretaria";
@@ -15,6 +15,7 @@ import { Escolha, Formulario, Marcar, Secao, Texto, usarFormulario } from "./for
 
 const rodeioSalvoSchema = z.object({ rodeio: rodeioConfiguradoSchema });
 const ESTADOS = UFS.map((uf) => [uf, uf] as const);
+const PARCELAS = Array.from({ length: MAXIMO_PARCELAS }, (_, indice) => [String(indice + 1), indice ? `Em até ${indice + 1} vezes` : "Não parcelar"] as const);
 const COBRANCA: Record<RodeioConfigurado["modelo_cobranca"], string> = { SPLIT_COM_PISO: "taxa por inscrição, com mínimo por evento", PACOTE_EVENTO: "pacote por evento", CORTESIA: "cortesia" };
 
 function Campos({ valores, mudar, enderecoTravado }: { valores: FormularioRodeio; mudar: (parte: Partial<FormularioRodeio>) => void; enderecoTravado: boolean }) {
@@ -37,6 +38,11 @@ function Campos({ valores, mudar, enderecoTravado }: { valores: FormularioRodeio
     <Secao titulo="Pagamento pela internet" texto="O Pix fica sempre disponível enquanto a inscrição pela internet estiver aberta.">
       <Marcar rotulo="Aceitar cartão de crédito" caminho="aceitar_cartao_online" marcado={cartao} aoMudar={(marcado) => mudar({ cartao: marcado })} dica="O cartão pode ser contestado depois da prova. Por isso fecha alguns dias antes." />
       {cartao && <Texto rotulo="Dias antes do início em que o cartão fecha" caminho="cartao_cutoff_dias_antes" valor={corte} numerico="numeric" maxLength={2} curto aoMudar={(novo) => mudar({ corte: novo })} dica={ultimo ? <>Último dia para pagar com cartão: <strong>{ultimo}</strong>.</> : "No mínimo 5 dias."} />}
+      {cartao && <Escolha rotulo="Parcelar no cartão" caminho="cartao_parcelas_max" valor={valores.cartao_parcelas} opcoes={PARCELAS} aoMudar={(cartao_parcelas) => mudar({ cartao_parcelas })} />}
+      {cartao && valores.cartao_parcelas !== "1" && <p className="lembrete campo-largo">No parcelado, o dinheiro cai na conta do CTG aos poucos: uma parcela a cada 32 dias, a primeira cerca de 32 dias depois da compra. Boa parte entra depois do rodeio, então não conte com esse valor para pagar os prêmios. O fechamento mostra separado o que ainda vai cair.</p>}
+      <Marcar rotulo="Dividir o Pix entre os integrantes da equipe" caminho="pix_dividido" marcado={valores.pix_dividido} aoMudar={(pix_dividido) => mudar({ pix_dividido })} dica="Cada integrante paga a parte dele com um código próprio. A equipe só entra no sorteio quando todos pagarem." />
+      <Escolha rotulo="Parcelar no Pix, uma parcela por mês" caminho="pix_parcelas_max" valor={valores.pix_parcelas} opcoes={PARCELAS} aoMudar={(pix_parcelas) => mudar({ pix_parcelas })} />
+      {(valores.pix_dividido || valores.pix_parcelas !== "1") && <p className="lembrete campo-largo">Cada código Pix paga uma taxa do provedor. No Pix em parcelas, só aparecem as opções que terminam antes do rodeio. Se faltar alguma parte no dia, a secretaria recebe a diferença no caixa ou marca para devolver.</p>}
     </Secao>
     <Secao titulo="Telão e transmissão">
       <Texto rotulo="Troca de patrocinador, em segundos" caminho="midia.intervaloRotacaoSegundos" valor={valores.rotacao} numerico="numeric" maxLength={3} curto aoMudar={(rotacao) => mudar({ rotacao })} dica="Patrocinador com mais peso aparece mais vezes, não por mais tempo." />

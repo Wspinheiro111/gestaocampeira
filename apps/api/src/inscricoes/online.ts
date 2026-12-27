@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
-import { acaoOnlineSchema, metodoOnlineSchema, motivoCadastroSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { acaoOnlineSchema, centavosSchema, metodoBalcaoSchema, metodoOnlineSchema, motivoCadastroSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { AcaoOnline, PendenciaOnline, roleSchema } from "@gestao-campeira/contracts";
+import { situacaoDoPagamento } from "@gestao-campeira/engines";
 import { audit_logs, categorias, competidores, inscricao_membros, inscricoes, modalidades, ordem_chamada, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
-import { encaixarNaFila, encaixeSchema, encontrarLugar, exigirPrazoDeInscricao, integrantesDe } from "./balcao.js";
+import { encaixarNaFila, encaixeSchema, encontrarLugar, exigirTurno, exigirPrazoDeInscricao, integrantesDe } from "./balcao.js";
 import type { EscopoBalcao } from "./balcao.js";
 import { ErroInscricao, exigirModalidadeAberta } from "./equipe.js";
 import type { Transacao } from "./equipe.js";
@@ -14,17 +15,26 @@ import type { Transacao } from "./equipe.js";
  */
 type Escopo = Pick<EscopoBalcao, "tenant_id" | "rodeio_id">;
 type Inscricao = typeof inscricoes.$inferSelect;
+type Lancamento = typeof transacoes_financeiras.$inferSelect;
 type Papel = z.infer<typeof roleSchema>;
-type Regra = { papeis: readonly Papel[]; exige: "PENDENTE" | "PAGO"; resultado: "PAGO" | "CANCELADO" | "ESTORNADO"; auditoria: string };
+type Regra = { papeis: readonly Papel[]; exige: readonly string[]; resultado: "PAGO" | "CANCELADO" | "ESTORNADO"; auditoria: string };
+/** Quem pagou em partes chega aqui com a inscrição em aberto ou paga em parte, conforme o que entrou antes do rodeio. */
+const EM_ABERTO = ["PENDENTE", "PARCIAL"], NA_PROVA = ["PAGO"];
 export const REGRAS_ONLINE: Readonly<Record<AcaoOnline, Regra>> = {
-  INCLUIR: { papeis: ["SECRETARIA"], exige: "PENDENTE", resultado: "PAGO", auditoria: "PAGAMENTO_ONLINE_INCLUIDO" },
-  DEVOLVER: { papeis: ["SECRETARIA"], exige: "PENDENTE", resultado: "CANCELADO", auditoria: "PAGAMENTO_ONLINE_A_DEVOLVER" },
-  RETIRAR: { papeis: ["DIRETOR_CAMPEIRO", "PATRAO"], exige: "PAGO", resultado: "ESTORNADO", auditoria: "ESTORNO_EQUIPE_RETIRADA" },
-  MANTER: { papeis: ["DIRETOR_CAMPEIRO", "PATRAO"], exige: "PAGO", resultado: "PAGO", auditoria: "ESTORNO_EQUIPE_MANTIDA" },
+  INCLUIR: { papeis: ["SECRETARIA"], exige: EM_ABERTO, resultado: "PAGO", auditoria: "PAGAMENTO_ONLINE_INCLUIDO" },
+  COMPLETAR: { papeis: ["SECRETARIA"], exige: EM_ABERTO, resultado: "PAGO", auditoria: "PAGAMENTO_ONLINE_COMPLETADO" },
+  DEVOLVER: { papeis: ["SECRETARIA"], exige: EM_ABERTO, resultado: "CANCELADO", auditoria: "PAGAMENTO_ONLINE_A_DEVOLVER" },
+  RETIRAR: { papeis: ["DIRETOR_CAMPEIRO", "PATRAO"], exige: NA_PROVA, resultado: "ESTORNADO", auditoria: "ESTORNO_EQUIPE_RETIRADA" },
+  MANTER: { papeis: ["DIRETOR_CAMPEIRO", "PATRAO"], exige: NA_PROVA, resultado: "PAGO", auditoria: "ESTORNO_EQUIPE_MANTIDA" },
 };
 const comandoSchema = z.strictObject({
   acao: acaoOnlineSchema, inscricao_id: uuidV7Schema, transacao_id: uuidV7Schema, motivo: motivoCadastroSchema, audit_id: uuidV7Schema,
   ordem_id: uuidV7Schema, descanso_reduzido_audit_id: uuidV7Schema.nullable(), registrado_em: utcTimestampSchema,
+  // Os dois campos abaixo faltam nos eventos gravados antes do pagamento em partes.
+  /** Diferença recebida no caixa para inteirar a inscrição. */
+  completar: z.strictObject({ sessao_caixa_id: uuidV7Schema, metodo: metodoBalcaoSchema, transacao_id: uuidV7Schema, transacao_mutation_id: uuidV7Schema, valor_centavos: centavosSchema }).nullable().default(null),
+  /** Partes já estornadas quando a comissão manteve a equipe: um estorno posterior volta a pedir decisão. */
+  estornadas: z.array(uuidV7Schema).default([]),
 });
 export type ComandoOnline = z.infer<typeof comandoSchema>;
 const derivadosSchema = z.strictObject({ status_pagamento: z.string(), encaixe: encaixeSchema.nullable() });
@@ -42,39 +52,57 @@ async function planejarEntrada(tx: Transacao, escopo: Escopo, inscricao: Inscric
   return { modalidade, integrantes, lugar: volta ? await encontrarLugar(tx, volta, modalidade, integrantes) : null };
 }
 
-/** O que falta alguém decidir: dinheiro de quem ficou fora da prova, ou equipe na prova com o dinheiro devolvido. */
+/** Partes cujo estorno a comissão já decidiu ignorar. */
+export async function estornosMantidos(tx: Transacao, escopo: Escopo): Promise<Set<string>> {
+  const linhas = await tx.select({ valor: audit_logs.valor_novo_json }).from(audit_logs).where(and(eq(audit_logs.tenant_id, escopo.tenant_id), eq(audit_logs.rodeio_id, escopo.rodeio_id), eq(audit_logs.acao, REGRAS_ONLINE.MANTER.auditoria)));
+  const decisao = z.object({ transacao_id: z.string(), estornadas: z.array(z.string()).default([]) });
+  return new Set(linhas.flatMap(({ valor }) => { const { transacao_id, estornadas } = decisao.parse(JSON.parse(valor ?? "{}")); return [transacao_id, ...estornadas]; }));
+}
+
+/** O que falta alguém decidir: dinheiro de quem ficou fora da prova, ou equipe na prova com o dinheiro devolvido. Uma linha por inscrição, mesmo paga em partes. */
 export async function listarPendentes(tx: Transacao, escopo: Escopo, filtro: { modalidade_id?: string; inscricao_id?: string } = {}) {
+  const comEstorno = tx.select({ id: transacoes_financeiras.inscricao_id }).from(transacoes_financeiras).where(and(eq(transacoes_financeiras.rodeio_id, escopo.rodeio_id), eq(transacoes_financeiras.origem, "ONLINE"), eq(transacoes_financeiras.status, "ESTORNADO")));
   const linhas = await tx.select({ inscricao: inscricoes, transacao: transacoes_financeiras }).from(transacoes_financeiras).innerJoin(inscricoes, eq(inscricoes.id, transacoes_financeiras.inscricao_id))
-    .where(and(eq(transacoes_financeiras.tenant_id, escopo.tenant_id), eq(transacoes_financeiras.rodeio_id, escopo.rodeio_id), eq(transacoes_financeiras.origem, "ONLINE"), eq(transacoes_financeiras.tipo, "INSCRICAO"),
-      or(and(eq(transacoes_financeiras.status, "PAGO"), eq(inscricoes.status_pagamento, "PENDENTE")), and(eq(transacoes_financeiras.status, "ESTORNADO"), eq(inscricoes.status_pagamento, "PAGO"))),
-      filtro.modalidade_id ? eq(inscricoes.modalidade_id, filtro.modalidade_id) : undefined, filtro.inscricao_id ? eq(inscricoes.id, filtro.inscricao_id) : undefined)).orderBy(asc(inscricoes.codigo_formacao));
-  if (!linhas.length) return [];
-  const mantidas = new Set((await tx.select({ id: audit_logs.registro_id }).from(audit_logs).where(and(eq(audit_logs.tenant_id, escopo.tenant_id), eq(audit_logs.rodeio_id, escopo.rodeio_id),
-    eq(audit_logs.acao, REGRAS_ONLINE.MANTER.auditoria), inArray(audit_logs.registro_id, linhas.map(({ inscricao }) => inscricao.id))))).map(({ id }) => id));
-  return linhas.filter(({ inscricao }) => inscricao.status_pagamento === "PENDENTE" || !mantidas.has(inscricao.id));
+    .where(and(eq(transacoes_financeiras.tenant_id, escopo.tenant_id), eq(transacoes_financeiras.rodeio_id, escopo.rodeio_id), eq(transacoes_financeiras.tipo, "INSCRICAO"), or(inArray(inscricoes.status_pagamento, EM_ABERTO), and(inArray(inscricoes.status_pagamento, NA_PROVA), inArray(inscricoes.id, comEstorno))),
+      filtro.modalidade_id ? eq(inscricoes.modalidade_id, filtro.modalidade_id) : undefined, filtro.inscricao_id ? eq(inscricoes.id, filtro.inscricao_id) : undefined)).orderBy(asc(inscricoes.codigo_formacao), asc(transacoes_financeiras.parcela_numero));
+  const mantidos = await estornosMantidos(tx, escopo), porInscricao = new Map<string, { inscricao: Inscricao; lancamentos: Lancamento[] }>();
+  for (const { inscricao, transacao } of linhas) {
+    const grupo = porInscricao.get(inscricao.id) ?? { inscricao, lancamentos: [] };
+    grupo.lancamentos.push(transacao);
+    porInscricao.set(inscricao.id, grupo);
+  }
+  return [...porInscricao.values()].flatMap(({ inscricao, lancamentos }) => {
+    const pagamento = situacaoDoPagamento(inscricao.valor_devido_centavos, lancamentos), online = lancamentos.filter(({ origem }) => origem === "ONLINE");
+    const estorno = inscricao.status_pagamento === "PAGO", motivo = online.filter(({ status }) => status === (estorno ? "ESTORNADO" : "PAGO"));
+    // Se a diferença já foi coberta de outro jeito, o estorno de uma parte não deixa nada para decidir.
+    const transacao = estorno ? motivo.find(({ id }) => pagamento.faltaCentavos > 0 && !mantidos.has(id)) : motivo[0];
+    return transacao ? [{ inscricao, transacao, pagamento, partes: motivo }] : [];
+  });
 }
 
 export async function detalharPendentes(tx: Transacao, escopo: Escopo): Promise<PendenciaOnline[]> {
   const pendentes = await listarPendentes(tx, escopo);
   const detalhes: PendenciaOnline[] = [];
-  for (const { inscricao, transacao } of pendentes) {
+  for (const { inscricao, transacao, pagamento, partes } of pendentes) {
     const [prova] = await tx.select({ modalidade: modalidades.nome, categoria: categorias.nome }).from(modalidades).leftJoin(categorias, inscricao.categoria_id ? eq(categorias.id, inscricao.categoria_id) : undefined).where(eq(modalidades.id, inscricao.modalidade_id));
     const equipe = await tx.select({ id: competidores.id, nome: competidores.nome }).from(inscricao_membros).innerJoin(competidores, eq(competidores.id, inscricao_membros.competidor_id)).where(eq(inscricao_membros.inscricao_id, inscricao.id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
     if (!prova) throw new Error("Inscrição sem modalidade.");
     const base = { inscricao_id: inscricao.id, transacao_id: transacao.id, codigo_formacao: inscricao.codigo_formacao, modalidade_id: inscricao.modalidade_id, modalidade: prova.modalidade, categoria: inscricao.categoria_id ? prova.categoria : null, integrantes: equipe.map(({ nome }) => nome),
-      valor_inscricao_centavos: inscricao.valor_devido_centavos, valor_pago_centavos: transacao.valor_bruto_centavos, metodo: metodoOnlineSchema.parse(transacao.metodo), outras_inscricoes: await outrasDaEquipe(tx, inscricao, equipe.map(({ id }) => id)) };
+      valor_inscricao_centavos: inscricao.valor_devido_centavos, valor_pago_centavos: partes.reduce((soma, { valor_bruto_centavos }) => soma + valor_bruto_centavos, 0),
+      falta_centavos: pagamento.faltaCentavos, partes: { pagas: pagamento.pagas, total: pagamento.total }, metodo: metodoOnlineSchema.parse(transacao.metodo), outras_inscricoes: await outrasDaEquipe(tx, inscricao, equipe.map(({ id }) => id)) };
     if (inscricao.status_pagamento === "PAGO") {
       const presa = await naOrdem(tx, inscricao.id);
       detalhes.push({ ...base, situacao: "ESTORNO", acoes: presa ? ["MANTER"] : ["RETIRAR", "MANTER"], impedimento: presa ? SEM_RETIRADA : null, encaixe: null });
       continue;
     }
+    const incompleta = pagamento.faltaCentavos > 0, situacao = incompleta ? "PAGAMENTO_EM_PARTE" as const : "PAGAMENTO_TARDIO" as const;
     try {
       const { lugar } = await planejarEntrada(tx, escopo, inscricao);
-      detalhes.push({ ...base, situacao: "PAGAMENTO_TARDIO", acoes: ["INCLUIR", "DEVOLVER"], impedimento: null,
+      detalhes.push({ ...base, situacao, acoes: [incompleta ? "COMPLETAR" : "INCLUIR", "DEVOLVER"], impedimento: null,
         encaixe: lugar ? { numero_volta: lugar.volta.numero_volta, posicao: lugar.posicao, equipes_na_frente: lugar.equipes_na_frente, descanso_reduzido: lugar.descanso_reduzido } : null });
     } catch (erro) {
       if (!(erro instanceof ErroInscricao)) throw erro;
-      detalhes.push({ ...base, situacao: "PAGAMENTO_TARDIO", acoes: ["DEVOLVER"], impedimento: erro.message, encaixe: null });
+      detalhes.push({ ...base, situacao, acoes: ["DEVOLVER"], impedimento: erro.message, encaixe: null });
     }
   }
   return detalhes;
@@ -103,11 +131,19 @@ export async function aplicarDecisaoOnline(tx: Transacao, escopo: Omit<EscopoBal
   if (!linha || linha.transacao.origem !== "ONLINE" || linha.transacao.tipo !== "INSCRICAO") throw new ErroInscricao(404, "Pagamento online não encontrado.");
   if (linha.rodeio !== "EM_ANDAMENTO") throw new ErroInscricao(409, "O rodeio precisa estar em andamento.");
   const { inscricao } = linha;
-  if (inscricao.status_pagamento !== regra.exige) throw new ErroInscricao(409, "Esta inscrição já foi decidida ou não está mais nessa situação.");
+  if (!regra.exige.includes(inscricao.status_pagamento)) throw new ErroInscricao(409, "Esta inscrição já foi decidida ou não está mais nessa situação.");
   if (comando.acao === "RETIRAR" && await naOrdem(tx, inscricao.id)) throw new ErroInscricao(409, SEM_RETIRADA);
 
   let encaixe: DerivadosOnline["encaixe"] = null;
-  if (comando.acao === "INCLUIR") {
+  if ((comando.acao === "COMPLETAR") !== (comando.completar !== null)) throw new ErroInscricao(422, "O recebimento da diferença não combina com a decisão.");
+  if (comando.completar) {
+    const { sessao_caixa_id, metodo, transacao_id, transacao_mutation_id, valor_centavos } = comando.completar;
+    if (valor_centavos <= 0 || valor_centavos >= inscricao.valor_devido_centavos) throw new ErroInscricao(409, "A diferença não combina com o preço da inscrição.");
+    const caixa = await exigirTurno(tx, escopo, sessao_caixa_id);
+    await tx.insert(transacoes_financeiras).values({ id: transacao_id, client_mutation_id: transacao_mutation_id, tenant_id, rodeio_id, inscricao_id: inscricao.id, sessao_caixa_id: caixa.id, tipo: "INSCRICAO", origem: "SECRETARIA",
+      metodo, valor_bruto_centavos: valor_centavos, valor_liquido_ctg_centavos: valor_centavos, status: "PAGO", operador_id: escopo.actor_id, created_at: quando });
+  }
+  if (comando.acao === "INCLUIR" || comando.acao === "COMPLETAR") {
     const { modalidade, integrantes, lugar } = await planejarEntrada(tx, escopo, inscricao);
     if (lugar) encaixe = await encaixarNaFila(tx, escopo, modalidade, lugar, { inscricao_id: inscricao.id, competidor_id: integrantes[0]?.competidor_id ?? null, ordem_id: comando.ordem_id, descanso_reduzido_audit_id: comando.descanso_reduzido_audit_id, quando });
   }
@@ -116,6 +152,6 @@ export async function aplicarDecisaoOnline(tx: Transacao, escopo: Omit<EscopoBal
   }
   const derivados = { status_pagamento: regra.resultado, encaixe };
   await tx.insert(audit_logs).values({ id: comando.audit_id, tenant_id, rodeio_id, usuario_id: escopo.actor_id, device_id: escopo.device_id, created_at: quando, entidade_alvo: "inscricoes", registro_id: inscricao.id, acao: regra.auditoria,
-    valor_anterior_json: JSON.stringify({ status_pagamento: inscricao.status_pagamento }), valor_novo_json: JSON.stringify({ ...derivados, transacao_id: comando.transacao_id }), motivo: comando.motivo });
+    valor_anterior_json: JSON.stringify({ status_pagamento: inscricao.status_pagamento }), valor_novo_json: JSON.stringify({ ...derivados, transacao_id: comando.transacao_id, ...(comando.completar ? { completado_centavos: comando.completar.valor_centavos } : {}), ...(comando.estornadas.length ? { estornadas: comando.estornadas } : {}) }), motivo: comando.motivo });
   return derivados;
 }

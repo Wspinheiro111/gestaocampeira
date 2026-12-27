@@ -92,3 +92,23 @@ it("mantém o diário do Hub em ordem, dentro do rodeio e sem edição", async (
   await recusa("INSERT OR REPLACE INTO entradas_hub_cursores (rodeio_id, seq, atualizado_em) VALUES (?, 1, ?)", [rodeio, agora], "nao pode voltar");
   await recusa("DELETE FROM entradas_hub_cursores", [], "exclusao fisica proibida");
 });
+
+it("numera as partes da inscrição sem repetir nem misturar planos", async () => {
+  const inserir = "INSERT INTO transacoes_financeiras (id, client_mutation_id, tenant_id, rodeio_id, inscricao_id, tipo, origem, metodo, valor_bruto_centavos, taxa_plataforma_centavos, taxa_gateway_centavos, valor_liquido_ctg_centavos, status, created_at, parcela_numero, parcela_total) VALUES (?, ?, ?, ?, ?, ?, ?, 'PIX', 5299, 100, 199, 5000, 'PENDENTE', ?, ?, ?)";
+  const alvo = String((await client.execute({ sql: "SELECT id FROM inscricoes WHERE rodeio_id = ? ORDER BY codigo_formacao DESC LIMIT 1", args: [rodeio] })).rows[0]?.id);
+  const parte = (sufixo: number, numero: number | null, total: number | null, tipo = "INSCRICAO", origem = "ONLINE") => [novo(sufixo), novo(sufixo + 100), tenant, rodeio, alvo, tipo, origem, agora, numero, total];
+  const motivo = "Parte do pagamento invalida ou repetida";
+  await client.execute({ sql: inserir, args: parte(30, 1, 3) });
+  for (const args of [parte(31, null, null), parte(31, 1, 3), parte(31, 2, 2), parte(31, 4, 3), parte(31, 0, 3), parte(31, 2, null), parte(31, null, 3), parte(31, 1, 11), parte(31, 2, 3, "INSCRICAO", "SECRETARIA")]) await recusa(inserir, args, motivo);
+  await client.execute({ sql: inserir, args: parte(31, 2, 3) });
+  for (const mudanca of ["parcela_numero = 3", "parcela_total = 2"]) await recusa(`UPDATE transacoes_financeiras SET ${mudanca} WHERE id = ?`, [novo(31)], "Lancamento financeiro imutavel");
+  await client.execute({ sql: "UPDATE transacoes_financeiras SET disponivel_em = ? WHERE id = ?", args: [agora, novo(31)] });
+  await recusa("UPDATE transacoes_financeiras SET disponivel_em = NULL WHERE id = ?", [novo(31)], "Lancamento financeiro imutavel");
+  await recusa("UPDATE cobrancas_online SET forma = 'PIX_DIVIDIDO' WHERE transacao_id = ?", [transacao], "a forma nao muda");
+});
+
+it("nasce sem nenhuma facilidade ligada e recusa valor fora da faixa", async () => {
+  expect({ ...(await client.execute({ sql: "SELECT pix_dividido, pix_parcelas_max, cartao_parcelas_max FROM rodeios WHERE id = ?", args: [rascunho] })).rows[0] }).toMatchObject({ pix_dividido: 0, pix_parcelas_max: 1, cartao_parcelas_max: 1 });
+  for (const mudanca of ["pix_dividido = 2", "pix_parcelas_max = 0", "cartao_parcelas_max = 7", "cartao_parcelas_max = 2.5"]) await recusa(`UPDATE rodeios SET ${mudanca} WHERE id = ?`, [rascunho], "valor fora da faixa");
+  for (const lotes of ["{}", "isto nao e json"]) await recusa("UPDATE modalidades SET lotes_json = ? WHERE rodeio_id = ?", [lotes, rodeio], "Lotes de preco invalidos");
+});

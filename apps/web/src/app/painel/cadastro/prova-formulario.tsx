@@ -2,10 +2,11 @@
 
 import { useRef, useState } from "react";
 import { z } from "zod";
-import { canchaRodeioSchema, modalidadeCadastroSchema, modalidadeRodeioSchema } from "@gestao-campeira/contracts";
+import { canchaRodeioSchema, MAXIMO_LOTES, modalidadeCadastroSchema, modalidadeRodeioSchema } from "@gestao-campeira/contracts";
 import type { ModalidadeRodeio } from "@gestao-campeira/contracts";
-import { armadasDosIntegrantes, avisoDasForcas, categoriaNova, formularioDaProva, lerProva, mudarModo, mudarPremio, nomeColocacao, nomeDoTamanho, precosZerados, provaExigeMotivo, proximaColocacao, temInscritos, totalDigitado } from "../../../lib/cadastro";
+import { armadasDosIntegrantes, avisoDasForcas, categoriaNova, diaPorExtenso, formularioDaProva, lerProva, mudarModo, mudarPremio, nomeColocacao, nomeDoTamanho, precosZerados, provaExigeMotivo, proximaColocacao, temInscritos, totalDigitado } from "../../../lib/cadastro";
 import type { FormularioProva, LinhaCategoria } from "../../../lib/cadastro";
+import { lerDataDigitada, mostrarData } from "../../../lib/balcao-secretaria";
 import { usarTerminal } from "../../terminal";
 import { usarCadastro } from "./contexto";
 import { ErroDe, Escolha, Formulario, Marcar, Opcoes, Secao, Texto, usarFormulario } from "./formulario";
@@ -102,6 +103,12 @@ function Valores({ valores: v, mudar }: Partes) {
   return <Secao titulo="Inscrição e valores" texto="O valor é da equipe inteira. Quem já se inscreveu não paga diferença se o preço mudar.">
     <Texto rotulo="Pela internet, em reais" caminho="valor_online_centavos" valor={v.online} numerico="decimal" maxLength={12} curto aoMudar={(online) => mudar({ online })} />
     <Texto rotulo="Na secretaria, em reais" caminho="valor_balcao_centavos" valor={v.balcao} numerico="decimal" maxLength={12} curto aoMudar={(balcao) => mudar({ balcao })} />
+    <fieldset className="campo campo-largo"><legend>Lotes de preço pela internet</legend>
+      <p className="dica">{v.lotes.length ? `Depois do último lote vale o preço normal da internet${v.online ? `, R$ ${v.online}` : ""}. O preço da secretaria e o das categorias com valor próprio não mudam.` : "Quem se inscreve antes paga menos. Sem lotes, o preço da internet é um só."}</p>
+      {v.lotes.map(({ ate, valor }, indice) => <fieldset key={indice} className="linha"><legend>{indice + 1}º lote</legend><Texto rotulo={`${indice + 1}º lote, vale até`} caminho={`lotes.${indice}.ate`} valor={mostrarData(ate)} numerico="numeric" maxLength={10} placeholder="dia/mês/ano" dica={diaPorExtenso(ate)} aoMudar={(texto) => mudar({ lotes: trocar(v.lotes, indice, { ate: lerDataDigitada(texto) }) })} />
+        <Texto rotulo={`Preço do ${indice + 1}º lote, em reais`} caminho={`lotes.${indice}.valor_centavos`} valor={valor} numerico="decimal" maxLength={12} curto aoMudar={(novo) => mudar({ lotes: trocar(v.lotes, indice, { valor: novo }) })} />
+        <button type="button" className="link" aria-label={`Retirar o ${indice + 1}º lote`} onClick={() => mudar({ lotes: semItem(v.lotes, indice) })}>Retirar</button></fieldset>)}
+      <ErroDe caminho="lotes" />{v.lotes.length < MAXIMO_LOTES && <div className="campo campo-largo"><button type="button" onClick={() => mudar({ lotes: [...v.lotes, { ate: "", valor: "" }] })}>Incluir lote</button></div>}</fieldset>
     <Marcar rotulo="Receber inscrição com a primeira volta correndo" caminho="permite_inscricao_porteira_aberta" marcado={v.porteira_aberta} aoMudar={(porteira_aberta) => mudar({ porteira_aberta })} dica="A equipe entra na fila por encaixe, respeitando o descanso. Desmarcado, a prova recebe inscrição só até o sorteio." />
     {v.modo === "ELIMINACAO_DIRETA" && <Marcar rotulo="Permitir recompra" caminho="permite_recompra" marcado={v.recompra} aoMudar={(recompra) => mudar({ recompra })} dica="Quem foi eliminado paga de novo e volta para a disputa." />}
     {v.recompra && <><Texto rotulo="Valor da recompra, em reais" caminho="valor_recompra_centavos" valor={v.valor_recompra} numerico="decimal" maxLength={12} curto aoMudar={(valor_recompra) => mudar({ valor_recompra })} />

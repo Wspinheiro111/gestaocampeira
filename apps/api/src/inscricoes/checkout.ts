@@ -3,9 +3,9 @@ import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { checkoutSchema, cobrancaPublicaSchema, metodoOnlineSchema, rodeioPublicoSchema, situacaoCobrancaSchema, statusRodeioSchema, TERMO_INSCRICAO, tipoMotorSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import type { CobrancaPublica, MetodoOnline, RodeioPublico } from "@gestao-campeira/contracts";
-import { calculatePaymentSplit, estimateGatewayFee, validatePaymentMethodWindow } from "@gestao-campeira/engines";
+import { checkoutSchema, cobrancaPublicaSchema, formaOnlineSchema, lotePrecoSchema, metodoOnlineSchema, rodeioPublicoSchema, situacaoCobrancaSchema, statusRodeioSchema, TERMO_INSCRICAO, tipoMotorSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import type { CobrancaPublica, FormaOnline, MetodoOnline, ParteCobranca, PlanoPagamento, PrecoPublico, RodeioPublico } from "@gestao-campeira/contracts";
+import { dividirEmCobrancas, parcelarNoCartao, precoComTaxas, precoDoLote, validatePaymentMethodWindow, vencimentosMensais } from "@gestao-campeira/engines";
 import { categorias, cobrancas_online, entidades_tradicionalistas, inscricao_membros, inscricoes, modalidades, mutation_receipts, openDatabase, rodeios, tenants, transacoes_financeiras } from "@gestao-campeira/db";
 import type { Pagamentos } from "../adapters/index.js";
 import { FalhaProvedor } from "../adapters/pagamento.js";
@@ -18,29 +18,57 @@ import type { Categoria, Modalidade, Transacao } from "./equipe.js";
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Rodeio = typeof rodeios.$inferSelect;
 type Entidade = typeof tenants.$inferSelect;
-const reciboSchema = z.strictObject({ inscricao_id: uuidV7Schema, transacao_id: uuidV7Schema });
+/** `partes` são as transações que vêm depois da primeira, na ordem. Falta nos recibos antigos, que só tinham uma. */
+const reciboSchema = z.strictObject({ inscricao_id: uuidV7Schema, transacao_id: uuidV7Schema, partes: z.array(uuidV7Schema).default([]) });
 const slugSchema = z.string().trim().min(1).max(120);
 const DIAS_PARA_PAGAR = 2;
+type Pagador = z.infer<typeof checkoutSchema>["pagador"];
 /** Cobrança paga cuja inscrição ainda não entrou na prova, ou que a secretaria decidiu devolver. */
-const SITUACAO_PAGA: Readonly<Record<string, z.infer<typeof situacaoCobrancaSchema>>> = { PENDENTE: "PAGA_AGUARDANDO_SECRETARIA", CANCELADO: "PAGA_A_DEVOLVER" };
+const SITUACAO_PAGA: Readonly<Record<string, z.infer<typeof situacaoCobrancaSchema>>> = { PENDENTE: "PAGA_AGUARDANDO_SECRETARIA", PARCIAL: "PAGA_AGUARDANDO_SECRETARIA", CANCELADO: "PAGA_A_DEVOLVER", ESTORNADO: "PAGA_A_DEVOLVER" };
 
-/** Vencimento em data civil de Brasília, sem passar do primeiro dia do rodeio. */
+/** Data civil de Brasília, que não tem mais horário de verão. */
+const diaCivil = (agora: Date, dias = 0) => new Date(agora.getTime() - 3 * 3_600_000 + dias * 86_400_000).toISOString().slice(0, 10);
+/** Vencimento sem passar do primeiro dia do rodeio. */
 function vencimento(dataInicio: string, agora: Date): string {
-  const limite = new Date(agora.getTime() - 3 * 3_600_000 + DIAS_PARA_PAGAR * 86_400_000).toISOString().slice(0, 10);
+  const limite = diaCivil(agora, DIAS_PARA_PAGAR);
   return limite < dataInicio ? limite : dataInicio;
 }
+/** As parcelas mensais precisam terminar antes do rodeio começar: a inscrição só vai a sorteio quando está inteira. */
+const vencimentosPix = (dataInicio: string, agora: Date, parcelas: number) => vencimentosMensais(vencimento(dataInicio, agora), parcelas, new Date(Date.parse(dataInicio) - 86_400_000).toISOString().slice(0, 10));
 
-/** Valores da inscrição online. Fora do modelo de split, a plataforma não retém taxa sobre a inscrição. */
-function calcularPreco(taxas: Pagamentos["taxas"], entidade: Entidade, rodeio: Rodeio, base: number, metodo: MetodoOnline) {
-  const taxaPlataformaBps = rodeio.modelo_cobranca === "SPLIT_COM_PISO" ? entidade.taxa_split_padrao_bps : 0;
-  const repassarTaxaCompetidor = entidade.repassar_taxa_competidor === 1;
-  const semProvedor = calculatePaymentSplit({ valorBaseCentavos: base, taxaPlataformaBps, taxaGatewayCentavos: 0, repassarTaxaCompetidor: true });
-  const taxaGatewayCentavos = estimateGatewayFee({ valorCentavos: repassarTaxaCompetidor ? semProvedor.valorBrutoCentavos : base, repassarTaxaCompetidor, ...(metodo === "PIX" ? taxas.pix : taxas.cartao) });
-  if (!repassarTaxaCompetidor && semProvedor.taxaPlataformaCentavos + taxaGatewayCentavos >= base) return null;
-  return calculatePaymentSplit({ valorBaseCentavos: base, taxaPlataformaBps, taxaGatewayCentavos, repassarTaxaCompetidor });
+const lerLotes = (modalidade: Modalidade) => modalidade.lotes_json === null ? [] : z.array(lotePrecoSchema).parse(JSON.parse(modalidade.lotes_json));
+/** Preço da internet hoje. A categoria com valor próprio não segue os lotes da prova. */
+function valorOnline(modalidade: Modalidade, categoria: Categoria | null, agora: Date): ReturnType<typeof precoDoLote> {
+  const proprio = categoria?.valor_override_centavos ?? null;
+  return proprio === null ? precoDoLote(modalidade.valor_online_centavos, lerLotes(modalidade), diaCivil(agora)) : { valorCentavos: proprio, ate: null, proximoCentavos: null };
 }
 
-const valorOnline = (modalidade: Modalidade, categoria: Categoria | null) => categoria?.valor_override_centavos ?? modalidade.valor_online_centavos;
+/** Taxas da entidade. Fora do modelo de split, a plataforma não retém taxa sobre a inscrição. */
+const regraDePreco = (entidade: Entidade, rodeio: Rodeio, valorBaseCentavos: number) => ({
+  valorBaseCentavos, taxaPlataformaBps: rodeio.modelo_cobranca === "SPLIT_COM_PISO" ? entidade.taxa_split_padrao_bps : 0, repassarTaxaCompetidor: entidade.repassar_taxa_competidor === 1,
+});
+type Oferta = { valores: NonNullable<ReturnType<typeof dividirEmCobrancas>>; vencimentos: string[] };
+/** Cobranças que o plano gera hoje, já com valor e vencimento. É a mesma conta na vitrine e na gravação. Nulo quando a forma não está disponível. */
+function montarPlano(taxas: Pagamentos["taxas"], { entidade, rodeio, base, agora, cartao }: { entidade: Entidade; rodeio: Rodeio; base: number; agora: Date; cartao: boolean }, metodo: MetodoOnline, forma: FormaOnline, partes: number): Oferta | null {
+  if (base <= 0 || (metodo === "CARTAO_CREDITO" && !cartao)) return null;
+  const regra = regraDePreco(entidade, rodeio, base), primeiro = vencimento(rodeio.data_inicio, agora);
+  if (forma === "UNICA") {
+    const valor = precoComTaxas({ ...regra, taxas: metodo === "PIX" ? taxas.pix : taxas.cartao });
+    return valor && { valores: [valor], vencimentos: [primeiro] };
+  }
+  if (forma === "CARTAO_PARCELADO") {
+    const valor = partes >= 2 && partes <= rodeio.cartao_parcelas_max ? parcelarNoCartao({ ...regra, parcelas: partes, taxas: taxas.cartao_parcelado }) : null;
+    // O cartão é autorizado de uma vez: o vencimento é o da autorização, e o banco cuida das faturas seguintes.
+    return valor && { valores: Array.from({ length: partes }, () => valor), vencimentos: Array.from({ length: partes }, () => primeiro) };
+  }
+  if (forma === "PIX_DIVIDIDO" ? rodeio.pix_dividido !== 1 || partes < 2 : partes < 2 || partes > rodeio.pix_parcelas_max) return null;
+  const vencimentos = forma === "PIX_DIVIDIDO" ? Array.from({ length: partes }, () => primeiro) : vencimentosPix(rodeio.data_inicio, agora, partes);
+  const valores = dividirEmCobrancas({ ...regra, partes, taxas: taxas.pix });
+  return valores && vencimentos && { valores, vencimentos };
+}
+const quantasPartes = (plano: PlanoPagamento, equipe: number) => plano.forma === "UNICA" ? 1 : plano.forma === "PIX_DIVIDIDO" ? equipe : plano.parcelas;
+const somar = (valores: Oferta["valores"]) => valores.reduce((soma, { valorBrutoCentavos }) => soma + valorBrutoCentavos, 0);
+
 const valorBalcao = (modalidade: Modalidade, categoria: Categoria | null) => categoria?.valor_override_centavos ?? modalidade.valor_balcao_centavos;
 
 async function localizarRodeio(tx: Transacao, slug: string): Promise<{ rodeio: Rodeio; entidade: Entidade } | null> {
@@ -50,28 +78,46 @@ async function localizarRodeio(tx: Transacao, slug: string): Promise<{ rodeio: R
 }
 
 async function lerCobranca(tx: Transacao, inscricaoId: string, slug: string): Promise<CobrancaPublica | null> {
-  const [linha] = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, inscricao: inscricoes, modalidade: modalidades.nome }).from(cobrancas_online)
+  const linhas = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, inscricao: inscricoes, modalidade: modalidades.nome }).from(cobrancas_online)
     .innerJoin(transacoes_financeiras, eq(transacoes_financeiras.id, cobrancas_online.transacao_id)).innerJoin(inscricoes, eq(inscricoes.id, cobrancas_online.inscricao_id))
     .innerJoin(modalidades, eq(modalidades.id, inscricoes.modalidade_id)).innerJoin(rodeios, eq(rodeios.id, cobrancas_online.rodeio_id))
-    .where(and(eq(cobrancas_online.inscricao_id, inscricaoId), eq(rodeios.slug, slug)));
+    .where(and(eq(cobrancas_online.inscricao_id, inscricaoId), eq(rodeios.slug, slug))).orderBy(asc(transacoes_financeiras.parcela_numero));
+  const [linha] = linhas;
   if (!linha) return null;
-  const { cobranca, transacao, inscricao } = linha;
-  const aberta = transacao.status === "PENDENTE" && cobranca.status === "ABERTA";
+  const { cobranca, transacao, inscricao } = linha, forma = formaOnlineSchema.parse(cobranca.forma);
+  // Depois de paga, completada no balcão ou desfeita, os códigos que sobraram não podem mais ser pagos por engano.
+  const emAberto = inscricao.status_pagamento === "PENDENTE" || inscricao.status_pagamento === "PARCIAL";
+  const partes = linhas.map(({ cobranca, transacao }, indice): ParteCobranca => {
+    const aberta = emAberto && transacao.status === "PENDENTE" && cobranca.status === "ABERTA";
+    return { numero: transacao.parcela_numero ?? indice + 1, parcelas: 1, valor_total_centavos: transacao.valor_bruto_centavos, vence_em: cobranca.vence_em,
+      situacao: transacao.status === "PAGO" ? "PAGA" : transacao.status === "ESTORNADO" ? "ESTORNADA" : transacao.status === "CANCELADO" || !emAberto ? "CANCELADA" : aberta ? "AGUARDANDO_PAGAMENTO" : "EM_PREPARACAO",
+      pix_copia_e_cola: aberta ? cobranca.pix_copia_e_cola : null, url_pagamento: aberta ? cobranca.url_pagamento : null };
+  });
+  const total = partes.reduce((soma, { valor_total_centavos }) => soma + valor_total_centavos, 0), todas = (situacao: ParteCobranca["situacao"]) => partes.every((parte) => parte.situacao === situacao);
+  const algumaPaga = partes.some(({ situacao }) => situacao === "PAGA"), primeira = partes.find(({ situacao }) => situacao !== "PAGA") ?? partes[0];
+  const situacao = (): z.infer<typeof situacaoCobrancaSchema> => {
+    if (algumaPaga && inscricao.status_pagamento === "PAGO") return "PAGA";
+    if (todas("PAGA") || (algumaPaga && !emAberto)) return SITUACAO_PAGA[inscricao.status_pagamento] ?? "PAGA";
+    if (algumaPaga) return "PAGA_EM_PARTE";
+    if (partes.some((parte) => parte.situacao === "ESTORNADA")) return "ESTORNADA";
+    return todas("CANCELADA") ? "CANCELADA" : partes.some((parte) => parte.situacao === "EM_PREPARACAO") ? "EM_PREPARACAO" : "AGUARDANDO_PAGAMENTO";
+  };
+  const doPlano = forma === "CARTAO_PARCELADO" && primeira ? [{ ...primeira, numero: 1, parcelas: partes.length, valor_total_centavos: total }] : partes;
+  const unica = doPlano.length === 1 ? doPlano[0] : undefined;
   return cobrancaPublicaSchema.parse({
-    inscricao_id: inscricao.id, codigo_formacao: inscricao.codigo_formacao, modalidade: linha.modalidade, metodo: transacao.metodo,
-    situacao: transacao.status === "PAGO" ? SITUACAO_PAGA[inscricao.status_pagamento] ?? "PAGA" : transacao.status === "ESTORNADO" ? "ESTORNADA" : transacao.status === "CANCELADO" ? "CANCELADA" : aberta ? "AGUARDANDO_PAGAMENTO" : "EM_PREPARACAO",
-    valor_inscricao_centavos: inscricao.valor_devido_centavos, valor_total_centavos: transacao.valor_bruto_centavos, vence_em: cobranca.vence_em,
-    pix_copia_e_cola: aberta ? cobranca.pix_copia_e_cola : null, url_pagamento: aberta ? cobranca.url_pagamento : null, demonstracao: cobranca.provider === "SANDBOX",
+    inscricao_id: inscricao.id, codigo_formacao: inscricao.codigo_formacao, modalidade: linha.modalidade, metodo: transacao.metodo, situacao: situacao(),
+    valor_inscricao_centavos: inscricao.valor_devido_centavos, valor_total_centavos: total, vence_em: primeira?.vence_em ?? cobranca.vence_em,
+    pix_copia_e_cola: unica?.pix_copia_e_cola ?? null, url_pagamento: unica?.url_pagamento ?? null, demonstracao: cobranca.provider === "SANDBOX", forma, partes: doPlano,
   });
 }
 
 /**
- * Pede a cobrança ao provedor uma única vez. A reserva impede dois pedidos simultâneos; se o processo cair no meio,
+ * Pede ao provedor, uma única vez, a cobrança de uma parte ou, no cartão parcelado, a de todas as parcelas juntas. A reserva impede dois pedidos simultâneos; se o processo cair no meio,
  * ela vence e a próxima tentativa procura no provedor antes de criar outra.
  */
-async function garantirCobranca(banco: Banco, pagamentos: Pagamentos, transacaoId: string, { nome, cpf }: z.infer<typeof checkoutSchema>["pagador"]): Promise<"PRONTA" | "EM_CURSO"> {
-  const { adapter } = pagamentos;
-  const pendente = and(eq(cobrancas_online.transacao_id, transacaoId), inArray(cobrancas_online.status, ["CRIANDO", "FALHOU"]));
+async function garantirCobranca(banco: Banco, pagamentos: Pagamentos, transacoes: readonly [string, ...string[]], { nome, cpf }: Pagador): Promise<"PRONTA" | "EM_CURSO"> {
+  const { adapter } = pagamentos, [transacaoId] = transacoes;
+  const pendente = and(inArray(cobrancas_online.transacao_id, [...transacoes]), inArray(cobrancas_online.status, ["CRIANDO", "FALHOU"]));
   const pedido = await repetirTransacao(() => banco.transaction(async (tx) => {
     const [linha] = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, codigo: inscricoes.codigo_formacao, rodeio: rodeios, entidade: tenants })
       .from(cobrancas_online).innerJoin(transacoes_financeiras, eq(transacoes_financeiras.id, cobrancas_online.transacao_id)).innerJoin(inscricoes, eq(inscricoes.id, cobrancas_online.inscricao_id))
@@ -86,9 +132,10 @@ async function garantirCobranca(banco: Banco, pagamentos: Pagamentos, transacaoI
     const reserva = await tx.update(cobrancas_online).set({ reservada_ate: new Date(agora.getTime() + RESERVA_MS).toISOString(), tentativas: sql`${cobrancas_online.tentativas} + 1`, updated_at: agora.toISOString() })
       .where(and(pendente, or(isNull(cobrancas_online.reservada_ate), lt(cobrancas_online.reservada_ate, agora.toISOString())))).returning({ id: cobrancas_online.transacao_id });
     if (!reserva.length) return "EM_CURSO" as const;
+    if (reserva.length !== transacoes.length) throw new Error("Parcelas do cartão em situações diferentes.");
     return { referencia: transacaoId, metodo: metodoOnlineSchema.parse(linha.transacao.metodo), valor_centavos: linha.transacao.valor_bruto_centavos, vence_em: linha.cobranca.vence_em,
       descricao: `Inscrição ${linha.codigo} — ${linha.rodeio.nome}`.slice(0, 200), pagador: { nome, documento: cpf },
-      repasse: carteira ? { carteira, valor_centavos: linha.transacao.valor_liquido_ctg_centavos } : null };
+      repasse: carteira ? { carteira, valor_centavos: linha.transacao.valor_liquido_ctg_centavos } : null, parcelas: transacoes.length > 1 ? transacoes : [] };
   }));
   if (typeof pedido === "string") return pedido;
   let criada: Awaited<ReturnType<typeof adapter.obterOuCriar>>;
@@ -101,7 +148,11 @@ async function garantirCobranca(banco: Banco, pagamentos: Pagamentos, transacaoI
     // O aviso de pagamento pode chegar antes desta gravação; nesse caso a transação já guarda o identificador do provedor.
     const alterada = await tx.update(cobrancas_online).set({ status: "ABERTA", reservada_ate: null, pix_copia_e_cola: criada.pix_copia_e_cola, url_pagamento: criada.url_pagamento, updated_at: new Date().toISOString() })
       .where(pendente).returning({ id: cobrancas_online.transacao_id });
-    if (alterada.length) await tx.update(transacoes_financeiras).set({ gateway_payment_id: criada.gateway_payment_id }).where(eq(transacoes_financeiras.id, transacaoId));
+    for (const { id } of alterada) {
+      const gateway_payment_id = transacoes.length > 1 ? criada.parcelas[transacoes.indexOf(id)] : criada.gateway_payment_id;
+      if (!gateway_payment_id) throw new Error("O provedor não identificou todas as parcelas.");
+      await tx.update(transacoes_financeiras).set({ gateway_payment_id }).where(eq(transacoes_financeiras.id, id));
+    }
   }));
   return "PRONTA";
 }
@@ -116,12 +167,27 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
       const { rodeio, entidade } = encontrado;
       const provas = await tx.select().from(modalidades).where(and(eq(modalidades.rodeio_id, rodeio.id), eq(modalidades.tenant_id, entidade.id))).orderBy(asc(modalidades.ordem_exibicao), asc(modalidades.nome));
       const faixas = provas.length ? await tx.select().from(categorias).where(inArray(categorias.modalidade_id, provas.map(({ id }) => id))).orderBy(asc(categorias.nome)) : [];
-      const janela = validatePaymentMethodWindow(rodeio.data_inicio, new Date().toISOString(), rodeio.aceitar_cartao_online === 1, rodeio.cartao_cutoff_dias_antes);
+      const agora = new Date(), janela = validatePaymentMethodWindow(rodeio.data_inicio, agora.toISOString(), rodeio.aceitar_cartao_online === 1, rodeio.cartao_cutoff_dias_antes);
       const recebe = podeReceber(pagamentos, entidade) ? pagamentos : null;
-      const preco = (modalidade: Modalidade, categoria: Categoria | null) => {
-        const base = valorOnline(modalidade, categoria);
-        const total = (metodo: MetodoOnline) => recebe && base > 0 ? calcularPreco(recebe.taxas, entidade, rodeio, base, metodo)?.valorBrutoCentavos ?? null : null;
-        return { inscricao_centavos: base, total_pix_centavos: total("PIX"), total_cartao_centavos: janela.cartaoPermitido ? total("CARTAO_CREDITO") : null, balcao_centavos: valorBalcao(modalidade, categoria) };
+      const preco = (modalidade: Modalidade, categoria: Categoria | null): PrecoPublico => {
+        const { valorCentavos: base, ate, proximoCentavos } = valorOnline(modalidade, categoria, agora);
+        const oferta = (metodo: MetodoOnline, forma: FormaOnline, partes: number) => recebe ? montarPlano(recebe.taxas, { entidade, rodeio, base, agora, cartao: janela.cartaoPermitido }, metodo, forma, partes) : null;
+        const total = (metodo: MetodoOnline) => { const unica = oferta(metodo, "UNICA", 1); return unica && somar(unica.valores); };
+        const opcoes = <T,>(maximo: number, montar: (parcelas: number) => T | null) => Array.from({ length: Math.max(0, maximo - 1) }, (_, indice) => montar(indice + 2)).filter((item): item is T & {} => item !== null);
+        const dividido = modalidade.tamanho_equipe > 1 ? oferta("PIX", "PIX_DIVIDIDO", modalidade.tamanho_equipe) : null;
+        return {
+          inscricao_centavos: base, total_pix_centavos: total("PIX"), total_cartao_centavos: total("CARTAO_CREDITO"), balcao_centavos: valorBalcao(modalidade, categoria),
+          lote: ate !== null && proximoCentavos !== null ? { ate, proximo_centavos: proximoCentavos } : null,
+          pix_dividido: dividido && { valores_centavos: dividido.valores.map(({ valorBrutoCentavos }) => valorBrutoCentavos) },
+          pix_parcelado: opcoes(rodeio.pix_parcelas_max, (parcelas) => {
+            const plano = oferta("PIX", "PIX_PARCELADO", parcelas);
+            return plano && { parcelas: plano.valores.map(({ valorBrutoCentavos }, indice) => ({ valor_centavos: valorBrutoCentavos, vence_em: plano.vencimentos[indice] ?? rodeio.data_inicio })) };
+          }),
+          cartao_parcelado: opcoes(rodeio.cartao_parcelas_max, (parcelas) => {
+            const plano = oferta("CARTAO_CREDITO", "CARTAO_PARCELADO", parcelas), [parcela] = plano?.valores ?? [];
+            return plano && parcela ? { parcelas, valor_parcela_centavos: parcela.valorBrutoCentavos, total_centavos: somar(plano.valores) } : null;
+          }),
+        };
       };
       return rodeioPublicoSchema.parse({
         nome: rodeio.nome, slug: rodeio.slug, entidade: entidade.nome_entidade, local_parque: rodeio.local_parque, cidade: rodeio.cidade, uf: rodeio.uf, data_inicio: rodeio.data_inicio, data_fim: rodeio.data_fim,
@@ -153,7 +219,9 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
     const corpo = checkoutSchema.safeParse(request.body);
     if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Confira os dados da inscrição, o pagador e o aceite do termo." });
     const { slug } = params.data;
-    const { client_mutation_id, pagador, ...entrada } = corpo.data;
+    const { client_mutation_id, pagador, plano, valor_previsto_centavos, ...entrada } = corpo.data;
+    // Um pedido repetido que começou antes de existir plano continua reconhecido pelo mesmo resumo.
+    const { plano: _plano, ...semPlano } = corpo.data, pedido = plano.forma === "UNICA" ? semPlano : corpo.data;
     if (!pagamentos) return reply.code(503).send({ erro: "O pagamento online não está disponível neste portal." });
     try {
       const recibo = await repetirTransacao(() => banco.transaction(async (tx) => {
@@ -161,7 +229,7 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
         if (!encontrado) throw new ErroInscricao(404, "Rodeio não encontrado.");
         const { rodeio, entidade } = encontrado;
         const escopo = { tenant_id: entidade.id, rodeio_id: rodeio.id };
-        const hash = createHash("sha256").update(jsonCanonico(["checkout", rodeio.id, corpo.data])).digest("hex");
+        const hash = createHash("sha256").update(jsonCanonico(["checkout", rodeio.id, pedido])).digest("hex");
         const [anterior] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
         if (anterior) {
           if (anterior.tenant_id !== entidade.id || anterior.request_hash !== hash) throw new ErroInscricao(409, "Identificador da solicitação já utilizado.");
@@ -179,10 +247,11 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
           const [representada] = await tx.select({ id: entidades_tradicionalistas.id }).from(entidades_tradicionalistas).where(eq(entidades_tradicionalistas.id, entrada.entidade_representada_id));
           if (!representada) throw new ErroInscricao(422, "Entidade tradicionalista inválida.");
         }
-        const base = valorOnline(modalidade, categoria);
+        const { valorCentavos: base } = valorOnline(modalidade, categoria, agora);
         if (base === 0) throw new ErroInscricao(409, "Esta modalidade não tem cobrança online. Procure a secretaria.");
-        const preco = calcularPreco(pagamentos.taxas, entidade, rodeio, base, entrada.metodo);
-        if (!preco) throw new ErroInscricao(409, "O valor desta modalidade não cobre as taxas do pagamento online. Procure a secretaria.");
+        const oferta = montarPlano(pagamentos.taxas, { entidade, rodeio, base, agora, cartao: janela.cartaoPermitido }, entrada.metodo, plano.forma, quantasPartes(plano, modalidade.tamanho_equipe));
+        if (!oferta) throw new ErroInscricao(409, plano.forma === "UNICA" ? "O valor desta modalidade não cobre as taxas do pagamento online. Procure a secretaria." : "Esta forma de pagamento não está mais disponível. Recarregue a página e escolha outra.");
+        if (valor_previsto_centavos !== undefined && valor_previsto_centavos !== somar(oferta.valores)) throw new ErroInscricao(409, "O valor da inscrição mudou. Recarregue a página e confira o novo valor.");
         const cadastrados = await localizarPorCpf(tx, membros.map(({ cpf }) => cpf));
         const equipe = membros.map((membro) => {
           const cadastro = reconciliarCadastro(cadastrados.get(membro.cpf), membro, registrado_em);
@@ -191,7 +260,7 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
           return { membro, cadastro };
         });
         const existentes = await tx.select({ codigo: inscricoes.codigo_formacao }).from(inscricoes).where(and(eq(inscricoes.tenant_id, entidade.id), eq(inscricoes.rodeio_id, rodeio.id)));
-        const inscricao_id = v7(), transacao_id = v7();
+        const inscricao_id = v7(), transacao_id = v7(), partes = oferta.valores.slice(1).map(() => v7());
         for (const { cadastro } of equipe) await gravarCadastro(tx, cadastro);
         await tx.insert(inscricoes).values({
           id: inscricao_id, client_mutation_id, ...escopo, modalidade_id: modalidade.id, categoria_id: categoria?.id ?? null, codigo_formacao: proximoCodigo("ON", existentes.map(({ codigo }) => codigo)),
@@ -200,16 +269,27 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
         });
         await tx.insert(inscricao_membros).values(equipe.map(({ membro, cadastro }, indice) => ({ id: v7(), inscricao_id, competidor_id: cadastro.competidor.id, ordem_na_equipe: indice + 1,
           nome_cavalo_opcional: membro.nome_cavalo_opcional ?? null, chave_cavalo_compartilhado: membro.chave_cavalo_compartilhado ?? null })));
-        await tx.insert(transacoes_financeiras).values({
-          id: transacao_id, client_mutation_id: v7(), ...escopo, inscricao_id, tipo: "INSCRICAO", origem: "ONLINE", metodo: entrada.metodo, valor_bruto_centavos: preco.valorBrutoCentavos,
-          taxa_plataforma_centavos: preco.taxaPlataformaCentavos, taxa_gateway_centavos: preco.taxaGatewayCentavos, valor_liquido_ctg_centavos: preco.valorLiquidoCtgCentavos, status: "PENDENTE", created_at: registrado_em,
-        });
-        await tx.insert(cobrancas_online).values({ transacao_id, ...escopo, inscricao_id, provider: pagamentos.adapter.provider, vence_em: vencimento(rodeio.data_inicio, agora), created_at: registrado_em, updated_at: registrado_em });
-        const dados = { inscricao_id, transacao_id };
+        const total = oferta.valores.length > 1 ? oferta.valores.length : null;
+        for (const [indice, id] of [transacao_id, ...partes].entries()) {
+          const valor = oferta.valores[indice], vence_em = oferta.vencimentos[indice];
+          if (!valor || !vence_em) throw new Error("Plano de pagamento incompleto.");
+          await tx.insert(transacoes_financeiras).values({
+            id, client_mutation_id: v7(), ...escopo, inscricao_id, tipo: "INSCRICAO", origem: "ONLINE", metodo: entrada.metodo, valor_bruto_centavos: valor.valorBrutoCentavos,
+            taxa_plataforma_centavos: valor.taxaPlataformaCentavos, taxa_gateway_centavos: valor.taxaGatewayCentavos, valor_liquido_ctg_centavos: valor.valorLiquidoCtgCentavos, status: "PENDENTE", created_at: registrado_em,
+            parcela_numero: total && indice + 1, parcela_total: total,
+          });
+          await tx.insert(cobrancas_online).values({ transacao_id: id, ...escopo, inscricao_id, provider: pagamentos.adapter.provider, vence_em, forma: plano.forma, created_at: registrado_em, updated_at: registrado_em });
+        }
+        const dados = { inscricao_id, transacao_id, partes };
         await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: entidade.id, request_hash: hash, result_json: JSON.stringify(dados), created_at: registrado_em });
         return dados;
       }));
-      if (await garantirCobranca(banco, pagamentos, recibo.transacao_id, pagador) === "EM_CURSO") return reply.header("retry-after", "3").code(503).send({ erro: "A cobrança está sendo gerada. Aguarde alguns segundos e tente novamente." });
+      // No Pix cada parte é uma cobrança, com o pagador dela. Uma de cada vez: se a terceira falhar, repetir o pedido retoma dali.
+      const cobrancas: { transacoes: [string, ...string[]]; de: Pagador }[] = plano.forma === "CARTAO_PARCELADO" ? [{ transacoes: [recibo.transacao_id, ...recibo.partes], de: pagador }]
+        : [recibo.transacao_id, ...recibo.partes].map((id, indice) => ({ transacoes: [id], de: (plano.forma === "PIX_DIVIDIDO" && indice > 0 ? plano.demais_pagadores[indice - 1] : undefined) ?? pagador }));
+      let emCurso = false;
+      for (const { transacoes, de } of cobrancas) emCurso = await garantirCobranca(banco, pagamentos, transacoes, de) === "EM_CURSO" || emCurso;
+      if (emCurso) return reply.header("retry-after", "3").code(503).send({ erro: "A cobrança está sendo gerada. Aguarde alguns segundos e tente novamente." });
       return reply.header("cache-control", "no-store").code(201).send(await banco.transaction((tx) => lerCobranca(tx, recibo.inscricao_id, slug)));
     } catch (erro) {
       if (erro instanceof ErroInscricao) return reply.code(erro.status).send({ erro: erro.message });

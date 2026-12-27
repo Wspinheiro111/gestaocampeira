@@ -24,8 +24,8 @@ export async function lerModalidades(banco: Leitor, escopo: { tenantId: string; 
   const filas = await banco.select({ id: pre_inscricoes_fila.modalidade_id, total: sql<number>`count(*)` }).from(pre_inscricoes_fila)
     .where(and(inArray(pre_inscricoes_fila.modalidade_id, ids), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO"), gt(pre_inscricoes_fila.expira_em, new Date().toISOString()))).groupBy(pre_inscricoes_fila.modalidade_id);
   const total = (itens: { id: string; total: number }[], id: string) => Number(itens.find((item) => item.id === id)?.total ?? 0);
-  return linhas.map(({ tenant_id: _tenant, rodeio_id: _rodeio, created_at: _criada, modo_avaliacao: _modo, config_regras_json, ...linha }) => modalidadeRodeioSchema.parse({
-    ...linha, regras: tiroDeLacoConfigSchema.parse(JSON.parse(config_regras_json)),
+  return linhas.map(({ tenant_id: _tenant, rodeio_id: _rodeio, created_at: _criada, modo_avaliacao: _modo, config_regras_json, lotes_json, ...linha }) => modalidadeRodeioSchema.parse({
+    ...linha, lotes: lotes_json === null ? [] : JSON.parse(lotes_json), regras: tiroDeLacoConfigSchema.parse(JSON.parse(config_regras_json)),
     categorias: grupos.filter(({ modalidade_id }) => modalidade_id === linha.id).map(({ modalidade_id: _modalidade, ...categoria }) => categoria),
     inscricoes: total(inscritos, linha.id), prefilas_ativas: total(filas, linha.id),
   }));
@@ -53,7 +53,7 @@ async function conferirVinculos({ tx, tenantId, rodeioId, alvoId }: Contexto, { 
   if (outras.some((outra) => igual(outra.nome) === igual(nome))) throw new ErroCadastro(409, "Já existe uma modalidade com este nome no rodeio.");
 }
 
-const colunas = ({ regras, categorias: _categorias, ...dados }: ModalidadeCadastro) => ({ ...dados, modo_avaliacao: regras.modo_avaliacao, config_regras_json: JSON.stringify(regras) });
+const colunas = ({ regras, categorias: _categorias, lotes, ...dados }: ModalidadeCadastro) => ({ ...dados, lotes_json: lotes.length ? JSON.stringify(lotes) : null, modo_avaliacao: regras.modo_avaliacao, config_regras_json: JSON.stringify(regras) });
 
 /** Quem já se inscreveu precisa continuar elegível: a faixa pode abrir, nunca apertar. */
 function mantemElegiveis(atual: ModalidadeRodeio["categorias"][number], nova: CategoriaCadastro): boolean {
@@ -140,7 +140,7 @@ export function registrarCadastro(api: FastifyInstance, banco: Banco): void {
         if (atual.tipo_motor !== modalidade.tipo_motor || atual.tamanho_equipe !== modalidade.tamanho_equipe) {
           throw new ErroCadastro(409, "Já há inscrições ou pré-filas nesta modalidade: o tipo da prova e o tamanho da equipe não podem mudar.");
         }
-        const condicoes = (origem: ModalidadeCadastro | ModalidadeRodeio) => [origem.regras, origem.permite_recompra, origem.max_recompras, origem.valor_recompra_centavos, origem.valor_online_centavos, origem.valor_balcao_centavos];
+        const condicoes = (origem: ModalidadeCadastro | ModalidadeRodeio) => [origem.regras, origem.permite_recompra, origem.max_recompras, origem.valor_recompra_centavos, origem.valor_online_centavos, origem.valor_balcao_centavos, origem.lotes];
         if (!motivo && !isDeepStrictEqual(condicoes(atual), condicoes(modalidade))) throw campo("motivo", "Já há inscritos: informe o motivo para mudar regras ou valores.");
       }
       const { tx, tenantId, alvoId, agora } = contexto;

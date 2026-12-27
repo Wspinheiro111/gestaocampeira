@@ -43,7 +43,7 @@ const auditoria = (registro: string) => banco.db.select().from(audit_logs).where
 /** O que a tela devolve ao salvar: o que leu, sem o que só a API controla. */
 const formulario = ({ id: _id, regulamento_base: _base, modelo_cobranca: _modelo, piso_minimo_centavos: _piso, status: _status, updated_at: _versao, ...dados }: RodeioConfigurado) => dados;
 const dia = (dias: number) => new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 10);
-const novo = (mudancas: object = {}) => ({ nome: "Rodeio da Primavera", slug: "rodeio-da-primavera", local_parque: "Parque de Exposições", cidade: "São Borja", uf: "RS", data_inicio: dia(40), data_fim: dia(42), aceitar_cartao_online: 1, cartao_cutoff_dias_antes: 5,
+const novo = (mudancas: object = {}) => ({ nome: "Rodeio da Primavera", slug: "rodeio-da-primavera", local_parque: "Parque de Exposições", cidade: "São Borja", uf: "RS", data_inicio: dia(40), data_fim: dia(42), aceitar_cartao_online: 1, cartao_cutoff_dias_antes: 5, pix_dividido: 0, pix_parcelas_max: 1, cartao_parcelas_max: 1,
   midia: { intervaloRotacaoSegundos: 10, broadcastDelayMs: 1500, mostrarPatrocinadoresOverlay: true }, ...mudancas });
 const mensagens = (resposta: { json(): { campos?: { caminho: string }[] } }) => (resposta.json().campos ?? []).map(({ caminho }) => caminho);
 

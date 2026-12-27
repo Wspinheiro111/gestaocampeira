@@ -111,12 +111,16 @@ export const categoriaCadastroSchema = z.strictObject({
 }).refine((v) => v.idade_min === null || v.idade_max === null || v.idade_min <= v.idade_max, { path: ["idade_max"], message: "A idade máxima deve ser igual ou maior que a mínima." });
 export type CategoriaCadastro = z.infer<typeof categoriaCadastroSchema>;
 
+/** Lote de preço da internet: vale até o dia informado, inclusive. Depois do último lote vale o preço normal da prova. */
+export const lotePrecoSchema = z.strictObject({ ate: dateCivilSchema, valor_centavos: centavosSchema });
+export type LotePreco = z.infer<typeof lotePrecoSchema>;
+export const MAXIMO_LOTES = 5;
 const modalidadeBaseSchema = z.strictObject({
   nome: nomeCadastroSchema, cancha_padrao_id: uuidV7Schema.nullable(), tipo_motor: tipoMotorSchema, tamanho_equipe: z.number().int().min(1).max(10),
   valor_online_centavos: centavosSchema, valor_balcao_centavos: centavosSchema,
   permite_recompra: flagSchema, max_recompras: count.max(10), valor_recompra_centavos: centavosSchema.nullable(),
   permite_inscricao_porteira_aberta: flagSchema, intervalo_minimo_descanso: count.max(500), ordem_exibicao: count.max(9999),
-  regras: tiroDeLacoConfigSchema, categorias: z.array(categoriaCadastroSchema).max(40),
+  regras: tiroDeLacoConfigSchema, categorias: z.array(categoriaCadastroSchema).max(40), lotes: z.array(lotePrecoSchema).max(MAXIMO_LOTES, `Use até ${MAXIMO_LOTES} lotes.`),
 });
 /** Recusa no cadastro o que só travaria no dia da prova: regra inalcançável, contraditória ou sem apuração disponível. */
 function conferirModalidade(v: z.infer<typeof modalidadeBaseSchema>, ctx: z.RefinementCtx): void {
@@ -151,6 +155,10 @@ function conferirModalidade(v: z.infer<typeof modalidadeBaseSchema>, ctx: z.Refi
     if (v.max_recompras !== 0) issue(["max_recompras"], "Sem recompra, o limite deve ser zero.");
     if (v.valor_recompra_centavos !== null) issue(["valor_recompra_centavos"], "Sem recompra, não informe valor.");
     if (eliminacao && eliminacao.volta_corte_recompra !== 0) issue(["regras", "eliminacao_direta", "volta_corte_recompra"], "Sem recompra, o corte deve ser zero.");
+  }
+  for (const [i, lote] of v.lotes.entries()) {
+    const anterior = v.lotes[i - 1];
+    if (anterior && lote.ate <= anterior.ate) issue(["lotes", i, "ate"], "Cada lote precisa terminar depois do lote anterior.");
   }
   const repetidos = (valores: string[]) => new Set(valores).size !== valores.length;
   if (repetidos(v.categorias.map(({ nome }) => nome.toLocaleLowerCase("pt-BR")))) issue(["categorias"], "Há categorias com o mesmo nome.");
@@ -187,10 +195,14 @@ export const midiaCadastroSchema = z.strictObject({
   mostrarPatrocinadoresOverlay: z.boolean(),
 });
 const DURACAO_MAXIMA_DIAS = 30;
+export const MAXIMO_PARCELAS = 6;
+/** 1 quer dizer que o CTG não parcela. */
+const parcelasMaximasSchema = z.number().int().min(1, `Use de 1 a ${MAXIMO_PARCELAS} parcelas.`).max(MAXIMO_PARCELAS, `Use de 1 a ${MAXIMO_PARCELAS} parcelas.`);
 export const rodeioCadastroSchema = z.strictObject({
   nome: textoCadastro(120), slug: slugRodeioSchema, local_parque: textoCadastro(120), cidade: textoCadastro(80), uf: z.enum(UFS, "Escolha o estado."),
   data_inicio: dateCivilSchema, data_fim: dateCivilSchema, aceitar_cartao_online: flagSchema,
   cartao_cutoff_dias_antes: z.number().int().min(5, "O cartão fecha no mínimo 5 dias antes do início.").max(60, "Use até 60 dias."), midia: midiaCadastroSchema,
+  pix_dividido: flagSchema, pix_parcelas_max: parcelasMaximasSchema, cartao_parcelas_max: parcelasMaximasSchema,
 }).superRefine((v, ctx) => {
   const dias = (Date.parse(v.data_fim) - Date.parse(v.data_inicio)) / 86_400_000;
   if (dias < 0) ctx.addIssue({ code: "custom", path: ["data_fim"], message: "O fim não pode ser antes do início." });
@@ -204,6 +216,7 @@ export const abrirInscricoesSchema = z.strictObject({ client_mutation_id: uuidV7
 export const rodeioConfiguradoSchema = z.strictObject({
   id: uuidV7Schema, nome: z.string(), slug: z.string(), local_parque: z.string(), cidade: z.string(), uf: z.string(), data_inicio: z.string(), data_fim: z.string(),
   regulamento_base: z.string(), modelo_cobranca: modeloCobrancaSchema, piso_minimo_centavos: centavosSchema, aceitar_cartao_online: flagSchema, cartao_cutoff_dias_antes: z.number().int(),
+  pix_dividido: flagSchema, pix_parcelas_max: z.number().int(), cartao_parcelas_max: z.number().int(),
   status: statusRodeioSchema, midia: configMidiaSchema, updated_at: utcTimestampSchema,
 });
 export type RodeioConfigurado = z.infer<typeof rodeioConfiguradoSchema>;
@@ -377,23 +390,58 @@ export const TERMO_RESPONSAVEL = {
 } as const;
 export const metodoOnlineSchema = z.enum(["PIX", "CARTAO_CREDITO"]);
 export type MetodoOnline = z.infer<typeof metodoOnlineSchema>;
+/** Como a inscrição é dividida. UNICA é uma cobrança só; nas demais há uma transação por parte. */
+export const formaOnlineSchema = z.enum(["UNICA", "PIX_DIVIDIDO", "PIX_PARCELADO", "CARTAO_PARCELADO"]);
+export type FormaOnline = z.infer<typeof formaOnlineSchema>;
+const pagadorSchema = z.strictObject({ nome: nomeSchema, cpf: cpfSchema });
+const parcelasSchema = z.number().int().min(2).max(MAXIMO_PARCELAS);
+export const planoPagamentoSchema = z.discriminatedUnion("forma", [
+  z.strictObject({ forma: z.literal("UNICA") }),
+  /** Uma parte por integrante. O `pagador` paga a primeira; a mesma pessoa pode pagar mais de uma. */
+  z.strictObject({ forma: z.literal("PIX_DIVIDIDO"), demais_pagadores: z.array(pagadorSchema).min(1).max(9) }),
+  z.strictObject({ forma: z.literal("PIX_PARCELADO"), parcelas: parcelasSchema }),
+  z.strictObject({ forma: z.literal("CARTAO_PARCELADO"), parcelas: parcelasSchema }),
+]);
+export type PlanoPagamento = z.infer<typeof planoPagamentoSchema>;
 /** O pagador só é repassado ao provedor de pagamento; o sistema não o guarda. */
 export const checkoutSchema = mutationSchema.extend({
   modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), entidade_representada_id: uuidV7Schema.optional(),
   membros: z.array(membroInscricaoSchema).min(1).max(10), metodo: metodoOnlineSchema.default("PIX"),
-  pagador: z.strictObject({ nome: nomeSchema, cpf: cpfSchema }),
+  pagador: pagadorSchema, plano: planoPagamentoSchema.default({ forma: "UNICA" }),
+  /** Quanto a tela mostrou. Se o lote virou nesse meio-tempo, a inscrição é recusada em vez de cobrar outro valor. */
+  valor_previsto_centavos: centavosSchema.optional(),
   termo_aceite_versao: z.string().trim().min(1).max(40), ciente_sem_reembolso: z.literal(true),
-}).strict();
+}).strict().superRefine((v, ctx) => {
+  if (v.plano.forma !== "UNICA" && (v.metodo === "CARTAO_CREDITO") !== (v.plano.forma === "CARTAO_PARCELADO")) ctx.addIssue({ code: "custom", path: ["plano", "forma"], message: "A forma de dividir não combina com o meio de pagamento." });
+  if (v.plano.forma === "PIX_DIVIDIDO" && v.plano.demais_pagadores.length !== v.membros.length - 1) ctx.addIssue({ code: "custom", path: ["plano", "demais_pagadores"], message: "Informe quem paga a parte de cada integrante." });
+});
 /** PAGA quer dizer equipe inscrita. Com o rodeio em andamento o dinheiro pode chegar antes da decisão da secretaria, e isso aparece como tal. */
-export const situacaoCobrancaSchema = z.enum(["EM_PREPARACAO", "AGUARDANDO_PAGAMENTO", "PAGA", "PAGA_AGUARDANDO_SECRETARIA", "PAGA_A_DEVOLVER", "CANCELADA", "ESTORNADA"]);
+export const situacaoCobrancaSchema = z.enum(["EM_PREPARACAO", "AGUARDANDO_PAGAMENTO", "PAGA_EM_PARTE", "PAGA", "PAGA_AGUARDANDO_SECRETARIA", "PAGA_A_DEVOLVER", "CANCELADA", "ESTORNADA"]);
+/** Uma parte da inscrição. O cartão parcelado aparece como uma só, com o número de parcelas: quem paga autoriza tudo de uma vez. */
+export const parteCobrancaSchema = z.strictObject({
+  numero: positiveCount, parcelas: positiveCount, situacao: z.enum(["EM_PREPARACAO", "AGUARDANDO_PAGAMENTO", "PAGA", "CANCELADA", "ESTORNADA"]),
+  valor_total_centavos: centavosSchema, vence_em: dateCivilSchema, pix_copia_e_cola: z.string().nullable(), url_pagamento: z.string().nullable(),
+});
+export type ParteCobranca = z.infer<typeof parteCobrancaSchema>;
 /** Tudo o que o portal mostra de uma cobrança: nenhum nome, documento ou contato. */
 export const cobrancaPublicaSchema = z.strictObject({
   inscricao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade: z.string(), situacao: situacaoCobrancaSchema, metodo: metodoOnlineSchema,
   valor_inscricao_centavos: centavosSchema, valor_total_centavos: centavosSchema, vence_em: dateCivilSchema,
   pix_copia_e_cola: z.string().nullable(), url_pagamento: z.string().nullable(), demonstracao: z.boolean(),
+  /** Na forma UNICA há uma parte só, igual aos campos acima. Dividida, os campos acima somam as partes e os códigos ficam em cada uma. */
+  forma: formaOnlineSchema, partes: z.array(parteCobrancaSchema).min(1),
 });
 export type CobrancaPublica = z.infer<typeof cobrancaPublicaSchema>;
-const precoPublicoSchema = z.strictObject({ inscricao_centavos: centavosSchema, total_pix_centavos: centavosSchema.nullable(), total_cartao_centavos: centavosSchema.nullable(), balcao_centavos: centavosSchema });
+const precoPublicoSchema = z.strictObject({
+  inscricao_centavos: centavosSchema, total_pix_centavos: centavosSchema.nullable(), total_cartao_centavos: centavosSchema.nullable(), balcao_centavos: centavosSchema,
+  /** Preço promocional em vigor: até quando vale e quanto passa a custar no dia seguinte. */
+  lote: z.strictObject({ ate: dateCivilSchema, proximo_centavos: centavosSchema }).nullable(),
+  /** Um valor por integrante, na ordem das partes. */
+  pix_dividido: z.strictObject({ valores_centavos: z.array(centavosSchema).min(2) }).nullable(),
+  pix_parcelado: z.array(z.strictObject({ parcelas: z.array(z.strictObject({ valor_centavos: centavosSchema, vence_em: dateCivilSchema })).min(2) })),
+  cartao_parcelado: z.array(z.strictObject({ parcelas: positiveCount, valor_parcela_centavos: centavosSchema, total_centavos: centavosSchema })),
+});
+export type PrecoPublico = z.infer<typeof precoPublicoSchema>;
 export const rodeioPublicoSchema = z.strictObject({
   nome: z.string(), slug: z.string(), entidade: z.string(), local_parque: z.string(), cidade: z.string(), uf: z.string(), data_inicio: dateCivilSchema, data_fim: dateCivilSchema,
   status: statusRodeioSchema, inscricoes_abertas: z.boolean(), termo: z.strictObject({ versao: z.string(), texto: z.string() }),
@@ -448,20 +496,24 @@ export const preFilaRespostaSchema = z.strictObject({ codigo_curto: codigoCurtoS
 export const recompraPublicaRespostaSchema = preFilaRespostaSchema.extend({ valor_centavos: centavosSchema });
 /**
  * Pagamento ou estorno online que chegou depois de o rodeio começar. Uma pessoa decide cada caso no Hub:
- * INCLUIR ou DEVOLVER um pagamento tardio (secretaria); RETIRAR ou MANTER a equipe cujo pagamento foi estornado (direção).
+ * INCLUIR ou DEVOLVER um pagamento tardio, ou COMPLETAR no caixa o que faltou de um pagamento em partes (secretaria); RETIRAR ou MANTER a equipe cujo pagamento foi estornado (direção).
  */
-export const acaoOnlineSchema = z.enum(["INCLUIR", "DEVOLVER", "RETIRAR", "MANTER"]);
+export const acaoOnlineSchema = z.enum(["INCLUIR", "COMPLETAR", "DEVOLVER", "RETIRAR", "MANTER"]);
 export type AcaoOnline = z.infer<typeof acaoOnlineSchema>;
 const decisaoOnlineBase = { client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), transacao_id: uuidV7Schema };
 export const decisaoOnlineSchema = z.discriminatedUnion("acao", [
   z.strictObject({ ...decisaoOnlineBase, acao: z.literal("INCLUIR"), aceitar_descanso_reduzido: z.literal(true).optional() }),
+  // Recebe a diferença no turno aberto e já coloca a equipe na ordem. O valor é o que a tela mostrou.
+  z.strictObject({ ...decisaoOnlineBase, acao: z.literal("COMPLETAR"), sessao_caixa_id: uuidV7Schema, metodo: metodoBalcaoSchema, valor_previsto_centavos: centavosSchema, aceitar_descanso_reduzido: z.literal(true).optional() }),
   z.strictObject({ ...decisaoOnlineBase, acao: z.enum(["DEVOLVER", "RETIRAR", "MANTER"]), motivo: motivoCadastroSchema }),
 ]);
 export type DecisaoOnline = z.infer<typeof decisaoOnlineSchema>;
 const encaixePrevistoSchema = z.strictObject({ numero_volta: positiveCount, posicao: positiveCount, equipes_na_frente: count, descanso_reduzido: z.boolean() });
 export const pendenciaOnlineSchema = z.strictObject({
   inscricao_id: uuidV7Schema, transacao_id: uuidV7Schema, codigo_formacao: z.string(), modalidade_id: uuidV7Schema, modalidade: z.string(), categoria: z.string().nullable(), integrantes: z.array(z.string()),
-  situacao: z.enum(["PAGAMENTO_TARDIO", "ESTORNO"]), valor_inscricao_centavos: centavosSchema, valor_pago_centavos: centavosSchema, metodo: metodoOnlineSchema,
+  situacao: z.enum(["PAGAMENTO_TARDIO", "PAGAMENTO_EM_PARTE", "ESTORNO"]), valor_inscricao_centavos: centavosSchema, valor_pago_centavos: centavosSchema, metodo: metodoOnlineSchema,
+  /** Quanto do preço combinado ainda não entrou; zero quando a inscrição está inteira. */
+  falta_centavos: centavosSchema, partes: z.strictObject({ pagas: count, total: positiveCount }),
   // Ações possíveis agora. Quando incluir ou retirar não é possível, o impedimento diz por quê.
   acoes: z.array(acaoOnlineSchema).min(1), impedimento: z.string().nullable(), encaixe: encaixePrevistoSchema.nullable(),
   // Códigos pagos da mesma equipe na mesma modalidade: pode ser pagamento em dobro.
@@ -665,6 +717,8 @@ export const origemTransacaoSchema = z.enum(["ONLINE", "SECRETARIA"]);
 export const lancamentoFinanceiroSchema = z.object({
   tipo: tipoTransacaoSchema, origem: origemTransacaoSchema, metodo: metodoPagamentoSchema, status: statusPagamentoSchema,
   valor_bruto_centavos: centavosSchema, taxa_plataforma_centavos: centavosSchema, taxa_gateway_centavos: centavosSchema, valor_liquido_ctg_centavos: centavosSchema,
+  /** Cartão pela internet: quando o provedor liberou o dinheiro. Nulo quer dizer pago, mas ainda por cair. */
+  disponivel_em: utcTimestampSchema.nullable(),
   modalidade_id: uuidV7Schema.nullable(), status_inscricao: statusPagamentoSchema.nullable(),
 });
 export type LancamentoFinanceiro = z.infer<typeof lancamentoFinanceiroSchema>;
@@ -688,11 +742,13 @@ export const fechamentoFinanceiroSchema = z.strictObject({
   piso: z.strictObject({ modelo_cobranca: modeloCobrancaSchema, aplicavel: z.boolean(), minimo_centavos: centavosSchema, split_online_centavos: centavosSchema, complementar_centavos: centavosSchema }),
   premios: z.strictObject({ homologados_centavos: centavosSchema, pagos_centavos: centavosSchema, a_pagar_centavos: centavosSchema }),
   /** Realizado: o que entrou menos o que já saiu. Previsto: o realizado menos os compromissos que ainda faltam cumprir. */
-  saldo: z.strictObject({ realizado_centavos: saldoSchema, premios_a_pagar_centavos: centavosSchema, piso_complementar_centavos: centavosSchema, a_devolver_centavos: centavosSchema, previsto_centavos: saldoSchema }),
+  saldo: z.strictObject({ realizado_centavos: saldoSchema, premios_a_pagar_centavos: centavosSchema, piso_complementar_centavos: centavosSchema, a_devolver_centavos: centavosSchema, previsto_centavos: saldoSchema,
+    /** Parte do realizado que o cartão ainda vai depositar. É só informação: não muda o realizado nem o previsto. */
+    a_cair_centavos: centavosSchema }),
   modalidades: z.array(z.strictObject({ modalidade_id: uuidV7Schema, nome: nomeSchema, inscricoes: count, recompras: count, online_centavos: saldoSchema, balcao_centavos: saldoSchema, creditos_usados_centavos: centavosSchema, premios_centavos: centavosSchema })),
   turnos: z.array(z.strictObject({ sessao_id: uuidV7Schema, operador: nomeSchema, aberto_em: utcTimestampSchema, fechado_em: utcTimestampSchema.nullable(), saldo_inicial_centavos: centavosSchema, esperado_centavos: saldoSchema, declarado_centavos: centavosSchema.nullable(), diferenca_centavos: saldoSchema.nullable() })),
   avisos: z.array(z.strictObject({
-    codigo: z.enum(["PAGAMENTO_SEM_DECISAO", "PAGAMENTO_A_DEVOLVER", "ESTORNO_SEM_DECISAO", "ESTORNO_EQUIPE_COMPETIU", "PROVEDOR_CONFERIR", "PREMIO_A_PAGAR", "TURNO_ABERTO", "DIFERENCA_CAIXA"]),
+    codigo: z.enum(["PAGAMENTO_SEM_DECISAO", "PAGAMENTO_A_DEVOLVER", "PAGAMENTO_A_MAIS", "ESTORNO_SEM_DECISAO", "ESTORNO_EQUIPE_COMPETIU", "PROVEDOR_CONFERIR", "PREMIO_A_PAGAR", "TURNO_ABERTO", "DIFERENCA_CAIXA"]),
     /** Falso quando é só informação e não há o que resolver. */
     exige_acao: z.boolean(), mensagem: z.string().min(1), valor_centavos: saldoSchema.nullable(), inscricoes: z.array(z.string().min(1)),
     /** Só no aviso do provedor: é o que a tesouraria informa para dar baixa depois de conferir. */

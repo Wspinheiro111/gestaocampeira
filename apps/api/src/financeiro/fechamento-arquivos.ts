@@ -47,6 +47,7 @@ export async function gerarPdfFechamento(dados: FechamentoFinanceiro): Promise<U
   if (dados.patrocinio_centavos) valor("Patrocínios", reais(dados.patrocinio_centavos));
   valor("Prêmios pagos", reais(0 - premios.pagos_centavos));
   valor("Saldo realizado", reais(saldo.realizado_centavos), true);
+  if (saldo.a_cair_centavos) valor("Desse saldo, cartão que ainda não caiu na conta", reais(saldo.a_cair_centavos));
   valor("Prêmios assinados a pagar", reais(0 - saldo.premios_a_pagar_centavos));
   valor("Piso da plataforma a completar", reais(0 - saldo.piso_complementar_centavos));
   valor("Pagamentos online a devolver (parte da entidade)", reais(0 - saldo.a_devolver_centavos));

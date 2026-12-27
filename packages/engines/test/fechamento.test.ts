@@ -3,7 +3,7 @@ import type { LancamentoFinanceiro } from "@gestao-campeira/contracts";
 import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva } from "../src/index.js";
 
 const LACO = "018f7f11-0000-7000-8000-000000000018", DUPLA = "018f7f11-0000-7000-8000-000000000014";
-const lancamento = (campos: Partial<LancamentoFinanceiro>): LancamentoFinanceiro => ({ tipo: "INSCRICAO", origem: "SECRETARIA", metodo: "DINHEIRO", status: "PAGO", valor_bruto_centavos: 0, taxa_plataforma_centavos: 0, taxa_gateway_centavos: 0, valor_liquido_ctg_centavos: 0, modalidade_id: LACO, status_inscricao: "PAGO", ...campos });
+const lancamento = (campos: Partial<LancamentoFinanceiro>): LancamentoFinanceiro => ({ tipo: "INSCRICAO", origem: "SECRETARIA", metodo: "DINHEIRO", status: "PAGO", valor_bruto_centavos: 0, taxa_plataforma_centavos: 0, taxa_gateway_centavos: 0, valor_liquido_ctg_centavos: 0, modalidade_id: LACO, status_inscricao: "PAGO", disponivel_em: null, ...campos });
 const online = (liquido: number, split: number, campos: Partial<LancamentoFinanceiro> = {}) => lancamento({ origem: "ONLINE", metodo: "PIX", valor_bruto_centavos: liquido + split + 199, taxa_gateway_centavos: 199, taxa_plataforma_centavos: split, valor_liquido_ctg_centavos: liquido, ...campos });
 const balcao = (valor: number, campos: Partial<LancamentoFinanceiro> = {}) => lancamento({ valor_bruto_centavos: valor, valor_liquido_ctg_centavos: valor, ...campos });
 type Entrada = Parameters<typeof consolidarFechamento>[0];
@@ -46,7 +46,7 @@ describe("Fechamento do rodeio", () => {
     expect(total.creditos).toEqual({ usados_centavos: 9000, gerados_centavos: 12000 });
     expect(total.premios).toEqual({ homologados_centavos: 75000, pagos_centavos: 50000, a_pagar_centavos: 25000 });
     // 22.000 online + 53.000 secretaria + 80.000 patrocínio - 50.000 prêmio.
-    expect(total.saldo).toEqual({ realizado_centavos: 105000, premios_a_pagar_centavos: 25000, piso_complementar_centavos: 39120, a_devolver_centavos: 10000, previsto_centavos: 30880 });
+    expect(total.saldo).toEqual({ a_cair_centavos: 0, realizado_centavos: 105000, premios_a_pagar_centavos: 25000, piso_complementar_centavos: 39120, a_devolver_centavos: 10000, previsto_centavos: 30880 });
     expect(total.saldo.realizado_centavos).toBe(total.online.liquido_centavos + total.balcao.total_centavos + total.patrocinio_centavos - total.premios.pagos_centavos);
     expect(lancamentos.reduce((soma, item) => soma + efeitoNoSaldo(item), 0)).toBe(total.saldo.realizado_centavos);
     expect(total.modalidades).toMatchObject([{ nome: "Laço", online_centavos: 22000, balcao_centavos: 27000, creditos_usados_centavos: 9000, premios_centavos: 75000 }, { nome: "Dupla", online_centavos: 0, balcao_centavos: 26000, creditos_usados_centavos: 0, premios_centavos: 0 }]);
@@ -62,6 +62,15 @@ describe("Fechamento do rodeio", () => {
 
   it("recusa total acima do que o sistema representa com exatidão", () => {
     expect(() => consolidar([balcao(Number.MAX_SAFE_INTEGER), balcao(1)])).toThrow(RangeError);
-    expect(consolidar([]).saldo).toEqual({ realizado_centavos: 0, premios_a_pagar_centavos: 0, piso_complementar_centavos: 40000, a_devolver_centavos: 0, previsto_centavos: -40000 });
+    expect(consolidar([]).saldo).toEqual({ a_cair_centavos: 0, realizado_centavos: 0, premios_a_pagar_centavos: 0, piso_complementar_centavos: 40000, a_devolver_centavos: 0, previsto_centavos: -40000 });
+  });
+  it("separa o cartão que ainda não caiu na conta e soma à devolução o que foi pago a mais", () => {
+    const cartao = (campos: Partial<LancamentoFinanceiro>) => online(5000, 100, { metodo: "CARTAO_CREDITO", ...campos });
+    const { saldo } = consolidar([cartao({}), cartao({ disponivel_em: "2027-02-20T12:00:00.000Z" }), cartao({ status: "ESTORNADO" }), online(3000, 60)], { pago_a_mais_centavos: 700 });
+    expect(saldo.a_cair_centavos).toBe(5000);
+    expect(saldo.a_devolver_centavos).toBe(700);
+  });
+  it("trata a parte paga de uma inscrição incompleta como dinheiro sem decisão", () => {
+    expect(consolidar([online(3000, 60, { status_inscricao: "PARCIAL" })]).saldo).toEqual(consolidar([online(3000, 60, { status_inscricao: "PENDENTE" })]).saldo);
   });
 });

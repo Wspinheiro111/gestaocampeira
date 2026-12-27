@@ -56,6 +56,8 @@
 /* Pagamento */
 .portal .situacao { border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }.portal .cartao .situacao h2 { margin: 0; color: inherit; }.portal .situacao p { margin: 4px 0 0; }
 .portal .situacao-espera { background: #e9e2d3; }.portal .situacao-certo { background: #1d5a35; color: #fff; }.portal .situacao-atencao { background: #fbe9c4; color: #4a3405; }
+.portal .parte { margin: 10px 0; border: 1px solid #a99b89; border-radius: 10px; background: #fff; }.portal .parte[open] { padding-bottom: 12px; }.portal .parte > :not(summary) { margin-inline: 14px; }
+.portal .parte summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 52px; padding: 10px 14px; cursor: pointer; }.portal .parte summary strong { flex: 1; }.portal .parte-paga { border-color: #1d5a35; background: #edf3ea; }
 .portal dl { margin: 0; }.portal dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--borda); }.portal dt { color: #465348; }.portal dd { margin: 0; font-weight: 700; text-align: right; }
 .portal .codigo { font-size: 28px; letter-spacing: .03em; }
 .portal .pix textarea { font-size: 15px; overflow-wrap: anywhere; resize: none; }.portal .pix .enviar { margin-top: 12px; }.portal .pix p { min-height: 1.45em; margin: 8px 0; }

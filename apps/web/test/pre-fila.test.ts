@@ -9,7 +9,7 @@ import type { Integrante, Rascunho } from "../public/pre-fila.js";
 
 // A página leve repete regras do balcão sem carregar as bibliotecas dele. Estes testes seguram as duas iguais.
 const ANA = "52998224725", BENTO = "11144477735", MAE = "39053344705", INICIO = "2027-01-15";
-const preco = (balcao: number) => ({ inscricao_centavos: balcao, total_pix_centavos: balcao + 199, total_cartao_centavos: null, balcao_centavos: balcao });
+const preco = (balcao: number) => ({ inscricao_centavos: balcao, total_pix_centavos: balcao + 199, total_cartao_centavos: null, balcao_centavos: balcao, lote: null, pix_dividido: null, pix_parcelado: [], cartao_parcelado: [] });
 const base = { tipo_motor: "TIRO_DE_LACO", tamanho_equipe: 1, porteira_aberta: true, preco: preco(12_000), recompra: null, categorias: [] };
 const categoria = (dados: object) => ({ id: v7(), nome: "Livre", idade_min: null, idade_max: null, genero: null, exige_responsavel_menor: false, preco: preco(9000), ...dados });
 const vaca = categoria({ nome: "Vaca Parada", idade_min: 5, idade_max: 12, exige_responsavel_menor: true, preco: preco(3000) });

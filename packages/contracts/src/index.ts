@@ -38,12 +38,24 @@ const nomeSchema = z.string().trim().min(1, "Informe o nome.").max(200);
 const count = z.number().int().safe().nonnegative();
 const positiveCount = count.positive();
 const percent = z.number().finite().min(0).max(100);
+const criterioPositivasSchema = z.enum(["TOTAL_EQUIPE", "POR_LACADOR"]);
+const armadasPorIntegranteSchema = z.array(positiveCount).min(1).max(10);
 export const tiroDeLacoConfigSchema = z.object({
   modo_avaliacao: modoAvaliacaoSchema,
   armadas_por_volta: positiveCount,
+  armadas_por_integrante: armadasPorIntegranteSchema.optional(),
   voltas_classificatorias: positiveCount,
   forcas: z.array(z.object({ nome: nomeSchema, min_armadas: count, max_armadas: count }).strict()),
-  eliminacao_direta: z.object({ min_armadas_por_volta_para_seguir: positiveCount, volta_corte_recompra: count }).strict().optional(),
+  eliminacao_direta: z.object({
+    min_armadas_por_volta_para_seguir: positiveCount,
+    volta_corte_recompra: count,
+    criterio_positivas: criterioPositivasSchema.optional(),
+    regras_por_volta: z.array(z.object({
+      numero_volta: positiveCount,
+      min_armadas_para_seguir: positiveCount,
+      criterio_positivas: criterioPositivasSchema.optional(),
+    }).strict()).optional(),
+  }).strict().optional(),
   desempate: z.enum(["MATA_MATA_MORTE_SUBITA", "REDUCAO_RAIA"]),
   permite_acordo_racha: z.boolean(),
   premiacao: z.object({ tipo: z.enum(["VALOR_FIXO", "PERCENTUAL_ARRECADADO"]), percentual_pote: percent.optional(), valores_fixos_centavos: z.record(z.string(), centavosSchema).optional(), distribuicao_percentual: z.record(z.string(), percent).optional() }).strict(),
@@ -52,6 +64,16 @@ export const tiroDeLacoConfigSchema = z.object({
   if (v.modo_avaliacao === "ELIMINACAO_DIRETA" && !v.eliminacao_direta) issue(["eliminacao_direta"], "Configure a eliminação direta.");
   if (v.modo_avaliacao === "ACUMULATIVO_FORCAS" && v.eliminacao_direta) issue(["eliminacao_direta"], "Configuração incompatível com forças.");
   if (v.modo_avaliacao === "ACUMULATIVO_FORCAS" && v.forcas.length === 0) issue(["forcas"], "Informe as faixas de forças.");
+  if (v.armadas_por_integrante && v.armadas_por_integrante.reduce((total, quantidade) => total + quantidade, 0) !== v.armadas_por_volta) {
+    issue(["armadas_por_integrante"], "A soma das armadas por integrante deve ser o total de armadas da equipe.");
+  }
+  const voltas = new Set<number>();
+  for (const [i, regra] of (v.eliminacao_direta?.regras_por_volta ?? []).entries()) {
+    if (voltas.has(regra.numero_volta) || regra.numero_volta > v.voltas_classificatorias) {
+      issue(["eliminacao_direta", "regras_por_volta", i, "numero_volta"], "Informe uma volta classificatória válida e sem regra duplicada.");
+    }
+    voltas.add(regra.numero_volta);
+  }
   const names = new Set<string>();
   const ranges = [...v.forcas].sort((a, b) => a.min_armadas - b.min_armadas);
   for (const [i, f] of ranges.entries()) {
@@ -101,6 +123,48 @@ export function sanitizePublicCompetidor(input: { id: string; nome: string; apel
   return publicCompetidorDTOSchema.parse({ id: input.id, nomeExibicao: formatPublicDisplayName(input.nome, input.apelido_cancha, input.isMenor, input.mascarar_nome_publico === 1), entidadeNome: input.entidadeNome, cidadeUf: input.cidadeUf });
 }
 
+export function calculateAgeOnDate(nascimento: string, dataCivil: string): number {
+  const birth = dateCivilSchema.parse(nascimento);
+  const date = dateCivilSchema.parse(dataCivil);
+  if (birth > date) throw new RangeError("Nascimento posterior ao rodeio.");
+  const years = Number(date.slice(0, 4)) - Number(birth.slice(0, 4));
+  return years - (date.slice(5) < birth.slice(5) ? 1 : 0);
+}
+
+export function validarLgpdMenor(input: {
+  dataNascimento: string | null;
+  dataInicioRodeio: string;
+  consentimento?: unknown;
+  categoriaExigeNascimento: boolean;
+  categoriaExigeResponsavel: boolean;
+  permiteTurboSimplificado: boolean;
+}) {
+  const dataRodeio = dateCivilSchema.safeParse(input.dataInicioRodeio);
+  if (!dataRodeio.success) {
+    return { valido: false, campo: "data_inicio", motivo: "Data de início do rodeio inválida." } as const;
+  }
+
+  if (input.dataNascimento === null) {
+    if (input.permiteTurboSimplificado && !input.categoriaExigeNascimento && !input.categoriaExigeResponsavel) {
+      return { valido: true, idade: null } as const;
+    }
+    return { valido: false, campo: "data_nascimento", motivo: "Informe a data de nascimento." } as const;
+  }
+
+  const nascimento = dateCivilSchema.safeParse(input.dataNascimento);
+  if (!nascimento.success) {
+    return { valido: false, campo: "data_nascimento", motivo: "Data de nascimento inválida para o rodeio." } as const;
+  }
+  if (nascimento.data > dataRodeio.data) {
+    return { valido: false, campo: "data_nascimento", motivo: "Nascimento posterior ao rodeio." } as const;
+  }
+  const idade = calculateAgeOnDate(nascimento.data, dataRodeio.data);
+  if ((idade < 18 || input.categoriaExigeResponsavel) && !consentimentoLgpdSchema.safeParse(input.consentimento).success) {
+    return { valido: false, campo: "consentimento", motivo: "Informe CPF válido e aceite datado do responsável legal." } as const;
+  }
+  return { valido: true, idade } as const;
+}
+
 // Context is server-owned; never accept the event date or age requirement from an untrusted request.
 export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdade: boolean; exigeResponsavel: boolean; tamanhoEquipe: number; permiteTurboSimplificado: boolean }) {
   const date = dateCivilSchema.parse(context.dataInicio);
@@ -111,14 +175,15 @@ export function membrosParaRodeioSchema(context: { dataInicio: string; exigeIdad
       const add = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, path], message });
       if (cpfs.has(member.cpf)) add("cpf", "Competidor duplicado na equipe.");
       cpfs.add(member.cpf);
-      if (!member.data_nascimento) {
-        if (context.exigeIdade || context.exigeResponsavel || !context.permiteTurboSimplificado) add("data_nascimento", "Informe a data de nascimento.");
-        continue;
-      }
-      if (member.data_nascimento > date) { add("data_nascimento", "Nascimento posterior ao rodeio."); continue; }
-      const years = Number(date.slice(0, 4)) - Number(member.data_nascimento.slice(0, 4));
-      const age = years - (date.slice(5) < member.data_nascimento.slice(5) ? 1 : 0);
-      if ((age < 18 || context.exigeResponsavel) && !member.consentimento) add("consentimento", "Menor de idade exige consentimento do responsável legal.");
+      const lgpd = validarLgpdMenor({
+        dataNascimento: member.data_nascimento ?? null,
+        dataInicioRodeio: date,
+        consentimento: member.consentimento,
+        categoriaExigeNascimento: context.exigeIdade,
+        categoriaExigeResponsavel: context.exigeResponsavel,
+        permiteTurboSimplificado: context.permiteTurboSimplificado,
+      });
+      if (!lgpd.valido) add(lgpd.campo, lgpd.motivo);
     }
   });
 }

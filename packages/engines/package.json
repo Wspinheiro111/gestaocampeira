@@ -2,5 +2,20 @@
   "name": "@gestao-campeira/engines",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "vitest": "4.1.12",
+    "@types/node": "22.15.30"
+  },
+  "dependencies": {
+    "@gestao-campeira/contracts": "workspace:*"
+  }
 }

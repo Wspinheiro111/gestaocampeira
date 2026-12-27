@@ -1,0 +1,130 @@
+import extenso from "extenso";
+import { centavosInteiros, formatarReais, renderizarDocumento } from "./documento.js";
+import type { LinhaImpressa, PerfilBobina } from "./documento.js";
+
+export type { PerfilBobina } from "./documento.js";
+
+type IdentidadeRodeio = { entidade: string; evento: string };
+type Pagamento = "DINHEIRO" | "PIX" | "CARTÃO" | "CRÉDITO";
+const separador = { elemento: "separador" } as const;
+const texto = (texto: string): LinhaImpressa => ({ texto });
+
+function cabecalho(rodeio: IdentidadeRodeio, titulo: string): LinhaImpressa[] {
+  return [
+    { texto: rodeio.entidade, centro: true },
+    { texto: rodeio.evento, centro: true },
+    { texto: titulo, centro: true },
+    separador,
+  ];
+}
+
+function valorPago(valorEmCentavos: number): bigint {
+  const valor = centavosInteiros(valorEmCentavos);
+  if (valor < 0n) throw new RangeError("O valor do comprovante deve ser não negativo.");
+  return valor;
+}
+
+function horaDeBrasilia(iso: string): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    dateStyle: "short",
+    timeStyle: "medium",
+  }).format(new Date(iso));
+}
+
+export function imprimirInscricao(perfil: PerfilBobina, inscricao: IdentidadeRodeio & {
+  codigo: string;
+  modalidade: string;
+  integrantes: readonly string[];
+  posicao: number;
+  valorCentavos: number;
+  pagamento: Pagamento;
+  origemPortal: string;
+  slug: string;
+  turbo?: boolean;
+}): Uint8Array {
+  if (!Number.isSafeInteger(inscricao.posicao) || inscricao.posicao < 1) throw new RangeError("Posição de chamada inválida.");
+  const portal = new URL(inscricao.origemPortal);
+  if (!["https:", "http:"].includes(portal.protocol) || portal.username || portal.password) throw new RangeError("Endereço do portal inválido.");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(inscricao.slug)) throw new RangeError("Identificador do rodeio inválido.");
+  return renderizarDocumento(perfil, [
+    ...cabecalho(inscricao, inscricao.turbo ? "INSCRIÇÃO DE BALCÃO TURBO" : "COMPROVANTE DE INSCRIÇÃO"),
+    { texto: inscricao.codigo, destaque: true, centro: true },
+    texto(inscricao.modalidade),
+    ...inscricao.integrantes.map((nome, indice) => texto(`${indice + 1}. ${nome}`)),
+    texto(`Posição na fila: ${inscricao.posicao}`),
+    texto(`Valor: ${formatarReais(valorPago(inscricao.valorCentavos))}`),
+    texto(`Pagamento: ${inscricao.pagamento}`),
+    separador,
+    { elemento: "qr", destino: new URL(`/r/${inscricao.slug}`, portal).href },
+  ]);
+}
+
+export function imprimirPremiacao(perfil: PerfilBobina, premio: IdentidadeRodeio & {
+  codigo: string;
+  modalidade: string;
+  forca: string;
+  colocacao: number | "RACHA";
+  valorCentavos: number;
+  diretor: string;
+  homologadoEm: string;
+}): Uint8Array {
+  if (premio.colocacao !== "RACHA" && (!Number.isSafeInteger(premio.colocacao) || premio.colocacao < 1)) {
+    throw new RangeError("Colocação do prêmio inválida.");
+  }
+  const valor = valorPago(premio.valorCentavos);
+  const decimalExato = `${valor / 100n}.${String(valor % 100n).padStart(2, "0")}`;
+  return renderizarDocumento(perfil, [
+    ...cabecalho(premio, "RECIBO DE PREMIAÇÃO"),
+    texto(`Recibo: ${premio.codigo}`),
+    texto(`${premio.modalidade} · Força ${premio.forca}`),
+    texto(premio.colocacao === "RACHA" ? "ACORDO DE RACHA" : `Colocação: ${premio.colocacao}`),
+    texto(formatarReais(valor)),
+    texto(extenso(decimalExato, { mode: "currency", currency: { code: "BRL" } })),
+    separador,
+    texto("HOMOLOGAÇÃO"),
+    texto(premio.diretor),
+    texto(`${horaDeBrasilia(premio.homologadoEm)} (Brasília)`),
+    texto(""),
+    texto("________________________"),
+    texto("Assinatura do premiado"),
+    texto(""),
+    texto("________________________"),
+    texto("Assinatura da organização"),
+  ]);
+}
+
+export function imprimirCaixa(perfil: PerfilBobina, turno: IdentidadeRodeio & {
+  operador: string;
+  totaisCentavos: Record<"DINHEIRO" | "PIX" | "CARTAO", number>;
+  esperadoCentavos: number;
+  declaradoCentavos: number;
+}): Uint8Array {
+  const esperado = valorPago(turno.esperadoCentavos);
+  const declarado = valorPago(turno.declaradoCentavos);
+  return renderizarDocumento(perfil, [
+    ...cabecalho(turno, "FECHAMENTO DE TURNO"),
+    texto(`Operador: ${turno.operador}`),
+    texto(`Dinheiro: ${formatarReais(centavosInteiros(turno.totaisCentavos.DINHEIRO))}`),
+    texto(`Pix: ${formatarReais(centavosInteiros(turno.totaisCentavos.PIX))}`),
+    texto(`Cartão: ${formatarReais(centavosInteiros(turno.totaisCentavos.CARTAO))}`),
+    separador,
+    texto(`Esperado: ${formatarReais(esperado)}`),
+    texto(`Declarado: ${formatarReais(declarado)}`),
+    texto(`Diferença: ${formatarReais(declarado - esperado)}`),
+  ]);
+}
+
+export function imprimirPreVoo(perfil: PerfilBobina, teste: IdentidadeRodeio & {
+  referencia: string;
+  solicitadoEm: string;
+}): Uint8Array {
+  return renderizarDocumento(perfil, [
+    ...cabecalho(teste, "TICKET DE TESTE PRÉ-VOO"),
+    texto(`Referência: ${teste.referencia}`),
+    texto(`Bobina: ${perfil.larguraMm} mm · ${perfil.codificacao.toUpperCase()}`),
+    texto(`${horaDeBrasilia(teste.solicitadoEm)} (Brasília)`),
+    texto("Confira os acentos: inscrição, laço, premiação."),
+    texto("Confirme a impressão no painel."),
+  ]);
+}

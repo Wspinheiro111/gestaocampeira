@@ -9,6 +9,7 @@ import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { exigirPrazoDeInscricao } from "../inscricoes/balcao.js";
 import { conferirEquipe, ErroInscricao, exigirModalidadeAberta } from "../inscricoes/equipe.js";
+import { registrarAceiteDoResponsavel } from "../inscricoes/portal.js";
 import { reservarCodigo } from "./codigo.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -73,8 +74,8 @@ export function registrarPreFilaPublica(api: FastifyInstance, banco: Banco): voi
       if (entrada.data.termo_aceite_versao !== TERMO_INSCRICAO.versao) throw new ErroInscricao(409, "O termo de inscrição foi atualizado. Leia e aceite a versão atual.");
       const { modalidade, categoria } = await exigirModalidadeAberta(tx, { tenant_id: rodeio.tenantId, rodeio_id: rodeio.id, modalidade_id, categoria_id: categoria_id ?? null });
       await exigirPrazoDeInscricao(tx, modalidade);
-      const equipe = await conferirEquipe(tx, { membros, modalidade, categoria, dataInicio: rodeio.inicio, permiteTurboSimplificado: false });
       const agora = new Date();
+      const equipe = registrarAceiteDoResponsavel(await conferirEquipe(tx, { membros, modalidade, categoria, dataInicio: rodeio.inicio, permiteTurboSimplificado: false }), agora.toISOString());
       const dados = await reservarCodigo(tx, { tenant_id: rodeio.tenantId, rodeio_id: rodeio.id, modalidade_id, categoria_id: categoria_id ?? null, membros: equipe, termo_aceite_versao: entrada.data.termo_aceite_versao, termo_aceite_ip: request.ip }, agora);
       await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: rodeio.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: agora.toISOString() });
       return { status: 201, dados } as const;

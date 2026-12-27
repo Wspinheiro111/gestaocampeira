@@ -1,5 +1,5 @@
-import { and, eq } from "drizzle-orm";
-import { buscaEntidadesSchema, cobrancaPublicaSchema, rodeioPublicoSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
+import { and, eq, ne } from "drizzle-orm";
+import { buscaEntidadesSchema, cobrancaPublicaSchema, rodeioPublicoSchema, TERMO_INSCRICAO, TERMO_RESPONSAVEL } from "@gestao-campeira/contracts";
 import { competidores, cobrancas_online, entidades_tradicionalistas, hub_authorities, inscricao_membros, inscricoes, modalidades, mutation_receipts, openDatabase, rodeios, tenants, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
@@ -162,6 +162,71 @@ it("exige consentimento do responsável por menor e não troca cadastro existent
   expect(divergente.statusCode).toBe(422);
   expect(divergente.body).not.toContain("cadastr");
   expect((await banco.db.select().from(competidores).where(eq(competidores.cpf, "52998224725")))[0]).toEqual(gravado?.pessoa);
+});
+
+it("não inscreve outra pessoa quando o primeiro nome não é o do CPF", async () => {
+  const { inscricao_id } = await criar({ membros: [pessoa("52998224725", "João Batista Prestes")] });
+  const antes = await banco.db.select().from(competidores).where(eq(competidores.cpf, "52998224725"));
+  const trocado = await comprar(pedido({ membros: [pessoa("52998224725", "Pedro Prestes")] }));
+  expect(trocado.statusCode, trocado.body).toBe(422);
+  // A resposta é a de um dado inválido qualquer: não conta que o CPF existe, nem de quem é.
+  expect(trocado.body).not.toMatch(/cadastr|jo[aã]o|batista/i);
+  expect(await banco.db.select().from(competidores).where(eq(competidores.cpf, "52998224725"))).toEqual(antes);
+  expect(await banco.db.select({ id: inscricao_membros.inscricao_id }).from(inscricao_membros).where(eq(inscricao_membros.competidor_id, antes[0]?.id ?? ""))).toEqual([{ id: inscricao_id }]);
+  // Acento, caixa e sobrenome a mais ou a menos não são outra pessoa.
+  await criar({ membros: [pessoa("52998224725", "JOAO  Prestes")] });
+});
+
+it("solta o cadastro que só tem inscrição online vencida e nunca paga", async () => {
+  const cpf = "52998224725", dono = { membros: [pessoa(cpf, "João Batista", { data_nascimento: "1985-03-20" })] };
+  const cadastro = async () => { const [linha] = await banco.db.select().from(competidores).where(eq(competidores.cpf, cpf)); if (!linha) throw new Error("Cadastro ausente."); return linha; };
+  const vencer = (inscricaoId: string) => banco.db.update(cobrancas_online).set({ vence_em: "2026-01-01" }).where(eq(cobrancas_online.inscricao_id, inscricaoId));
+  // Alguém digitou o CPF errado, ou o de outra pessoa, e não pagou.
+  const errada = await criar({ membros: [pessoa(cpf, "Pedro Prestes")] });
+  const primeiro = await cadastro();
+  // Enquanto aquela cobrança pode ser paga, os dados dela valem.
+  expect((await comprar(pedido(dono))).statusCode).toBe(422);
+  expect(await cadastro()).toEqual(primeiro);
+  await vencer(errada.inscricao_id);
+  const certa = await criar(dono);
+  expect(await cadastro()).toMatchObject({ id: primeiro.id, nome: "João Batista", data_nascimento: "1985-03-20", created_at: primeiro.created_at });
+  // Nada foi apagado: a inscrição antiga continua lá, sem pagamento.
+  expect((await estado(errada.inscricao_id)).inscricao).toMatchObject({ status_pagamento: "PENDENTE", valor_pago_centavos: 0 });
+  // Com uma inscrição paga, mesmo depois do vencimento, o cadastro não muda mais pelo portal.
+  await vencer(certa.inscricao_id);
+  const { original } = await estado(certa.inscricao_id);
+  expect(await situacao(aviso(original.id, certa.valor_total_centavos))).toEqual({ recebido: true, situacao: "APLICADO" });
+  const confirmado = await cadastro();
+  expect((await comprar(pedido({ membros: [pessoa(cpf, "Pedro Prestes")] }))).statusCode).toBe(422);
+  expect(await cadastro()).toEqual(confirmado);
+});
+
+it("não solta o cadastro que a secretaria já usou", async () => {
+  const { inscricao_id } = await criar({ membros: [pessoa("52998224725", "João Batista")] });
+  await banco.db.update(cobrancas_online).set({ vence_em: "2026-01-01" }).where(eq(cobrancas_online.inscricao_id, inscricao_id));
+  await banco.db.update(inscricoes).set({ check_in_cancha_em: new Date().toISOString() }).where(eq(inscricoes.id, inscricao_id));
+  expect((await comprar(pedido({ membros: [pessoa("52998224725", "Pedro Prestes")] }))).statusCode).toBe(422);
+  // Quem veio do balcão ou de antes não tem cobrança online: vale o que está registrado.
+  const [conhecido] = await banco.db.select({ pessoa: competidores }).from(inscricao_membros).innerJoin(competidores, eq(competidores.id, inscricao_membros.competidor_id)).innerJoin(inscricoes, eq(inscricoes.id, inscricao_membros.inscricao_id)).where(ne(inscricoes.id, inscricao_id)).limit(1);
+  if (!conhecido) throw new Error("Demonstração sem inscrição anterior.");
+  expect((await comprar(pedido({ membros: [pessoa(conhecido.pessoa.cpf, "Outra Pessoa")] }))).statusCode).toBe(422);
+  expect((await banco.db.select().from(competidores).where(eq(competidores.id, conhecido.pessoa.id)))[0]).toEqual(conhecido.pessoa);
+});
+
+it("registra a hora do servidor no aceite do responsável e só aceita o termo que está no ar", async () => {
+  const crianca = pessoa("52998224725", "Piá da Vaca", { data_nascimento: `${new Date().getUTCFullYear() - 9}-01-15` });
+  const consentimento = { responsavel_legal_nome: "Mãe do Piá", responsavel_legal_cpf: "11144477735", consentimento_lgpd_em: "2020-01-01T00:00:00.000Z", consentimento_lgpd_versao: TERMO_RESPONSAVEL.versao };
+  const comprarVaca = (aceite: object) => comprar(pedido({ modalidade_id: vacaId, categoria_id: catVaca, membros: [{ ...crianca, consentimento: aceite }] }));
+  const antigo = await comprarVaca({ ...consentimento, consentimento_lgpd_versao: "0" });
+  expect(antigo.statusCode, antigo.body).toBe(409);
+  expect(antigo.json().erro).toContain("autorização do responsável");
+  expect(await banco.db.select().from(competidores).where(eq(competidores.cpf, "52998224725"))).toEqual([]);
+  const inicio = new Date().toISOString();
+  expect((await comprarVaca(consentimento)).statusCode).toBe(201);
+  const [gravado] = await banco.db.select().from(competidores).where(eq(competidores.cpf, "52998224725"));
+  expect(gravado).toMatchObject({ consentimento_lgpd_versao: TERMO_RESPONSAVEL.versao });
+  expect(gravado?.consentimento_lgpd_em).toBe(gravado?.created_at);
+  expect((gravado?.consentimento_lgpd_em ?? "") >= inicio).toBe(true);
 });
 
 it("recebe o mesmo aviso de Pix três vezes e registra um pagamento", async () => {

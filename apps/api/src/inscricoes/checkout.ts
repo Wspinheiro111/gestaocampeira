@@ -12,8 +12,9 @@ import { FalhaProvedor } from "../adapters/pagamento.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { podeReceber, RESERVA_MS } from "../financeiro/recebimento.js";
 import { jsonCanonico } from "../prefila/rotas.js";
-import { conferirEquipe, ErroInscricao, exigirModalidadeAberta, gravarCadastro, localizarPorCpf, proximoCodigo, reconciliarCadastro } from "./equipe.js";
+import { conferirEquipe, ErroInscricao, exigirModalidadeAberta, gravarCadastro, proximoCodigo } from "./equipe.js";
 import type { Categoria, Modalidade, Transacao } from "./equipe.js";
+import { cadastrosDoPortal, registrarAceiteDoResponsavel } from "./portal.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Rodeio = typeof rodeios.$inferSelect;
@@ -174,7 +175,7 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
         const janela = validatePaymentMethodWindow(rodeio.data_inicio, registrado_em, rodeio.aceitar_cartao_online === 1, rodeio.cartao_cutoff_dias_antes);
         if (entrada.metodo === "CARTAO_CREDITO" && !janela.cartaoPermitido) throw new ErroInscricao(409, janela.motivoBloqueioCartao ?? "O pagamento com cartão está encerrado. Utilize Pix.");
         const { modalidade, categoria } = await exigirModalidadeAberta(tx, { ...escopo, modalidade_id: entrada.modalidade_id, categoria_id: entrada.categoria_id ?? null });
-        const membros = await conferirEquipe(tx, { membros: entrada.membros, modalidade, categoria, dataInicio: rodeio.data_inicio, permiteTurboSimplificado: false });
+        const membros = registrarAceiteDoResponsavel(await conferirEquipe(tx, { membros: entrada.membros, modalidade, categoria, dataInicio: rodeio.data_inicio, permiteTurboSimplificado: false }), registrado_em);
         if (entrada.entidade_representada_id) {
           const [representada] = await tx.select({ id: entidades_tradicionalistas.id }).from(entidades_tradicionalistas).where(eq(entidades_tradicionalistas.id, entrada.entidade_representada_id));
           if (!representada) throw new ErroInscricao(422, "Entidade tradicionalista inválida.");
@@ -183,13 +184,7 @@ export function registrarCheckout(api: FastifyInstance, banco: Banco, pagamentos
         if (base === 0) throw new ErroInscricao(409, "Esta modalidade não tem cobrança online. Procure a secretaria.");
         const preco = calcularPreco(pagamentos.taxas, entidade, rodeio, base, entrada.metodo);
         if (!preco) throw new ErroInscricao(409, "O valor desta modalidade não cobre as taxas do pagamento online. Procure a secretaria.");
-        const cadastrados = await localizarPorCpf(tx, membros.map(({ cpf }) => cpf));
-        const equipe = membros.map((membro) => {
-          const cadastro = reconciliarCadastro(cadastrados.get(membro.cpf), membro, registrado_em);
-          // Mesma resposta de um dado inválido: o portal não confirma o que existe no cadastro de um CPF.
-          if ("conflitos" in cadastro) throw new ErroInscricao(422, "Confira a equipe, a idade e o consentimento do responsável. Se estiver tudo certo, procure a secretaria.");
-          return { membro, cadastro };
-        });
+        const equipe = await cadastrosDoPortal(tx, membros, registrado_em);
         const existentes = await tx.select({ codigo: inscricoes.codigo_formacao }).from(inscricoes).where(and(eq(inscricoes.tenant_id, entidade.id), eq(inscricoes.rodeio_id, rodeio.id)));
         const inscricao_id = v7(), transacao_id = v7();
         for (const { cadastro } of equipe) await gravarCadastro(tx, cadastro);

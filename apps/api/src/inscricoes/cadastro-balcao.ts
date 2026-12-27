@@ -7,6 +7,7 @@ import type { CadastroConferido, Competidor, Membro, Transacao } from "./equipe.
 /** Compara textos digitados por pessoas diferentes: sem acento, caixa ou espaço sobrando. */
 export const simplificarTexto = (texto: string): string => texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 const primeiroNome = (nome: string) => simplificarTexto(nome).split(" ")[0];
+export const mesmoPrimeiroNome = (um: string, outro: string): boolean => primeiroNome(um) === primeiroNome(outro);
 
 /** Os dados do responsável andam juntos: misturar nome de um e CPF de outro criaria um consentimento que ninguém deu. */
 export const semResponsavel = { responsavel_legal_nome: null, responsavel_legal_cpf: null, responsavel_legal_telefone: null, consentimento_lgpd_em: null, consentimento_lgpd_versao: null } as const;
@@ -29,7 +30,7 @@ export type CadastroPendente = { membro: Membro; competidor: Competidor; situaca
 /** Campos em que o informado contradiz o registrado. O primeiro nome diferente costuma ser CPF digitado errado, que inscreveria outra pessoa. */
 function conflitosDoCadastro(existente: Competidor, membro: Membro, agora: string): CampoCadastro[] {
   const inicial = reconciliarCadastro(existente, membro, agora);
-  return [...(primeiroNome(existente.nome) !== primeiroNome(membro.nome) ? ["nome" as const] : []), ...("conflitos" in inicial ? inicial.conflitos : [])];
+  return [...(!mesmoPrimeiroNome(existente.nome, membro.nome) ? ["nome" as const] : []), ...("conflitos" in inicial ? inicial.conflitos : [])];
 }
 
 /** Completa o que estava em branco. Dos campos em conflito, troca só os de `usarInformado`; os outros ficam como estavam e voltam em `mantidos`. */

@@ -399,7 +399,7 @@ CREATE TABLE audit_logs (
 );
 --> statement-breakpoint
 CREATE TABLE local_event_store (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  seq INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
   tenant_id TEXT NOT NULL REFERENCES tenants(id),
   device_id TEXT NOT NULL,
   actor_user_id TEXT NOT NULL REFERENCES usuarios(id),

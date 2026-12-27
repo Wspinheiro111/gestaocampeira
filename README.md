@@ -4,9 +4,9 @@ Fundação do projeto. Leia primeiro `SPEC_GESTAO_CAMPEIRA_v2.1.md` e `AGENTS.md
 
 ## Situação da entrega
 
-**Não aprovada no gate de aceitação.** O código foi preparado localmente, mas o ambiente não resolveu `registry.npmjs.org` (EAI_AGAIN) e não conseguiu obter o pnpm. As tentativas reais estão em `validation/gate-terminal.log` e `validation/gate-terminal-r2.log`. Não há lockfile nem snapshot de Drizzle Kit gerados. A migration inicial SQL foi derivada do DDL da SPEC, com journal para o migrator Drizzle e triggers de integridade. Antes de gerar uma segunda migration, materialize e valide o snapshot inicial com Drizzle Kit no ambiente habilitado, reconciliando nomes de constraints e preservando os triggers. Não rode `drizzle-kit generate` contra uma pasta sem baseline como se já houvesse snapshot.
+A retomada R4 foi validada localmente com Node 22 e pnpm 9.15.9. O baseline gerado pelo Drizzle Kit confere com a migration e os triggers de proteção. O lockfile e o snapshot estão versionados. A validação usa bancos descartáveis e não realiza deploy.
 
-SQLite nativo foi validado independentemente (`python3 validation/sqlite_check.py`): 33 verificações e 139 instruções SQL executadas na revisão 2. Uma transpilação sintática independente com TypeScript 5.8.3 também foi realizada. Isso não comprova typecheck semântico, funcionamento do driver LibSQL, Zod, execução do seed, paridade com a nuvem, infra ou os testes Vitest escritos.
+As revisões abaixo registram as limitações e evidências dos ambientes anteriores à retomada.
 
 ## Ambiente local
 
@@ -14,7 +14,7 @@ Requer Node 22 e acesso ao registro npm. Na raiz:
 
 ```sh
 corepack enable
-pnpm install
+pnpm install --frozen-lockfile
 pnpm --filter @gestao-campeira/db db:migrate
 pnpm --filter @gestao-campeira/db db:seed
 pnpm typecheck

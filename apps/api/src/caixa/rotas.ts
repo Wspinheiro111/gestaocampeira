@@ -3,7 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { centavosSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { centavosSchema, turnoCaixaSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { local_event_store, mutation_receipts, openDatabase, rodeios, sessoes_caixa } from "@gestao-campeira/db";
 import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
@@ -41,10 +41,10 @@ export function registrarCaixa(api: FastifyInstance, banco: Banco, perfil: Perfi
     if (!params.success) return reply.code(422).send({ erro: "Turno de caixa inválido." });
     const { turno, conferencia } = await abrirTurno(request, params.data.id);
     reply.header("cache-control", "no-store");
-    return {
+    return turnoCaixaSchema.parse({
       sessao_id: turno.id, operador_id: turno.operador_id, aberto_em: turno.aberto_em, fechado_em: turno.fechado_em,
       saldo_inicial_centavos: turno.saldo_inicial_centavos, ...conferencia,
-    };
+    });
   });
 
   api.get("/api/v1/financeiro/caixa/:id/comprovante", async (request, reply) => {

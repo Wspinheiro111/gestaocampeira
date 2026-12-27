@@ -24,7 +24,8 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     ".next/types/**/*.ts",
-    "test/**/*.ts"
+    "test/**/*.ts",
+    "public/pre-fila.js"
   ],
   "exclude": [
     "node_modules"

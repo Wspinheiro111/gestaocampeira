@@ -32,6 +32,9 @@ describe("Contratos da Etapa 1", () => {
     }
     const menor = { ...pessoa, data_nascimento: "2008-12-15" };
     expect(membrosParaRodeioSchema(contexto).safeParse([menor]).error?.issues).toMatchObject([{ path: [0, "consentimento"] }]);
+    const consentimento = { responsavel_legal_nome: "Responsável de teste", responsavel_legal_cpf: pessoa.cpf, consentimento_lgpd_em: "2026-12-04T00:00:00.000Z", consentimento_lgpd_versao: "1" };
+    expect(membrosParaRodeioSchema(contexto).safeParse([{ ...menor, consentimento }]).error?.issues).toMatchObject([{ path: [0, "consentimento"], message: "O responsável legal precisa ser outra pessoa." }]);
+    expect(membrosParaRodeioSchema(contexto).safeParse([{ ...menor, consentimento: { ...consentimento, responsavel_legal_cpf: "11144477735" } }]).success).toBe(true);
   });
   it("só permite campos públicos por allowlist e mascara nome", () => {
     const input = { id, nome: "Pedro Henrique Silva", apelido_cancha: null, isMenor: true, mascarar_nome_publico: 1 as const, entidadeNome: "CTG", cidadeUf: "Santo Ângelo/RS", cpf: "52998224725", responsavel_legal_cpf: "11144477735", telefone_whatsapp: "000", email: "demo@example.invalid", data_nascimento: "2016-01-01" };

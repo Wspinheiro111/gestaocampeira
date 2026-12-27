@@ -7,7 +7,10 @@ A tela `/narrador/{canchaId}?rodeio={rodeioId}` atende à seção 9.4 da SPEC: b
 - **Chamar:** só a primeira equipe aguardando, e apenas com a brete livre. O pedido leva a equipe que estava na tela; se a fila mudou, o Hub recusa com 409 em vez de chamar outra. Para chamar uma equipe de trás, é preciso pular as da frente.
 - **Pular:** exige motivo, gera `INSCRICAO_PULADA_FILA` e registro em `audit_logs`. Não cria julgamento nem W.O. Uma equipe com armada ativa não pode ser pulada.
 - **Rechamar:** exige motivo e gera `INSCRICAO_RECHAMADA_FILA`. A equipe volta à posição do sorteio, ou direto à brete se ninguém mais aguarda. A SPEC não descreve esse retorno: é uma extensão deste projeto.
-- **Pendência:** equipe pulada impede a homologação e a próxima volta até ser rechamada e concluir. A SPEC não define o destino de quem nunca volta; essa é uma decisão esportiva em aberto, e o sistema não a presume.
+- **Equipe que não volta:** a equipe pulada impede a homologação até a comissão decidir, caso a caso. Ou ela é rechamada e conclui, ou o juiz chefe ou o diretor de campo assina o W.O. com PIN e motivo de pelo menos dez letras. A SPEC não define esse destino; a regra foi decidida pelo responsável do projeto em 22/12/2026. Pular continua não sendo W.O., e nada acontece sozinho com o tempo.
+- **O que o W.O. faz:** `POST /canchas/:id/declarar-wo` registra `WO` em todas as armadas da equipe naquela volta, encerra a equipe e grava `INSCRICAO_WO_PIN`, auditoria com PIN e recibo na mesma transação. A pontuação e a eliminação saem do motor da modalidade, como em qualquer volta zerada. A brete e o restante da fila não se movem.
+- **Limites do W.O.:** só vale para equipe pulada e sem armada ativa. O jurado não consegue desfazê-lo. Assinado por engano, a comissão revisa cada armada com PIN; a equipe não volta para a brete, e por isso `REPETICAO` é recusada. Uma armada lançada offline para essa equipe que chegue depois do W.O. entra como conflito para a comissão decidir.
+- **Quem rechama:** narrador, juiz, diretor de campo e juiz chefe. Chamar e pular continuam sem o juiz chefe, como na SPEC.
 - **Descanso curto:** aparece como alerta e não bloqueia a chamada.
 
 Podem chamar, pular e rechamar: narrador, juiz da cancha e diretor campeiro. O Hub confere papel, entidade, rodeio e cancha em cada pedido.

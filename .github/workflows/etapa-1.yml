@@ -11,7 +11,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,6 +19,12 @@ jobs:
           node-version: '22.16.0'
       - name: Habilitar Corepack
         run: corepack enable
+      - name: Instalar o restic das cópias de segurança
+        run: |
+          recipiente=$(docker create restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a)
+          sudo docker cp "$recipiente:/usr/bin/restic" /usr/local/bin/restic
+          docker rm "$recipiente"
+          restic version
       - name: Gate obrigatório (banco descartável)
         shell: bash
         env:
@@ -35,7 +41,7 @@ jobs:
           set -o pipefail
           pnpm --filter @gestao-campeira/api exec vitest run test/contingencia-carga.test.ts 2>&1 | tee validation/ci-contingencia.log
       - name: Compilar interface web
-        run: pnpm --filter @gestao-campeira/web build
+        run: pnpm build
       - name: Conferir baseline Drizzle e gerar candidato
         shell: bash
         run: |
@@ -70,5 +76,142 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:jurado
       - name: Validar cockpit do narrador com Hub real
         run: pnpm --filter @gestao-campeira/web test:e2e:narrador
+      - name: Validar balcão da secretaria com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:secretaria
       - name: Validar pré-voo com nuvem, Hub e HTTPS reais
         run: pnpm --filter @gestao-campeira/web test:e2e:prevoo
+  telas-publicas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar telão e transmissão com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:midia
+      - name: Validar página pública do rodeio com nuvem e Hub reais
+        run: pnpm --filter @gestao-campeira/web test:e2e:portal
+      - name: Validar pré-fila do celular, com o peso da página
+        run: pnpm --filter @gestao-campeira/web test:e2e:prefila
+  painel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar painel do rodeio com nuvem e Hub reais
+        run: pnpm --filter @gestao-campeira/web test:e2e:painel
+      - name: Validar painel de antes do rodeio, do cadastro à página pública
+        run: pnpm --filter @gestao-campeira/web test:e2e:cadastro
+      - name: Validar cadastro de CTG, convite do patrão e troca de senha
+        run: pnpm --filter @gestao-campeira/web test:e2e:plataforma
+      - name: Validar a ligação com o GestãoCTG, do cadastro ao balcão
+        run: pnpm --filter @gestao-campeira/web test:e2e:gestaoctg
+      - name: Validar a conta de recebimento do CTG, da abertura ao Pix da inscrição
+        run: pnpm --filter @gestao-campeira/web test:e2e:recebimento
+  fluxos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar duas canchas ao mesmo tempo, com queda de rede e telas públicas
+        run: pnpm --filter @gestao-campeira/web test:e2e:simultanea
+      - name: Validar revisão, forças, racha, botão de pânico e fechamento com piso
+        run: pnpm --filter @gestao-campeira/web test:e2e:comissao
+      - name: Validar troca do computador do parque no meio do rodeio
+        run: pnpm --filter @gestao-campeira/web test:e2e:troca
+  computador-do-parque:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright e o cofre de certificados
+        run: |
+          pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Validar a tela dos computadores do parque
+        run: pnpm --filter @gestao-campeira/web test:e2e:computadores
+      - name: Instalar com um comando em máquinas vazias, com queda de internet, de luz e troca de computador
+        run: pnpm --filter @gestao-campeira/web test:e2e:instalacao
+  nuvem-publicada:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright e o cofre de certificados
+        run: |
+          pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      # O comando `nuvem` só roda como administrador, como numa hospedagem.
+      - name: Publicar num servidor vazio, trocar e desfazer versão, voltar cópia e recuperar em outro servidor
+        run: sudo -E env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" node apps/web/test/e2e/nuvem.mjs
+      - name: Do servidor vazio ao computador do parque, com um CTG criado pela tela
+        run: sudo -E env "PATH=$PATH" "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" node apps/web/test/e2e/do-zero.mjs
+  nuvem-vizinha:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+      - name: Instalar ao lado de outro sistema, atrás do Traefik que já atende o servidor
+        run: sudo -E env "PATH=$PATH" node apps/web/test/e2e/nuvem-vizinha.mjs
+  caos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Simular 300 inscrições, 1.200 armadas e 10 quedas de internet com sorteio novo
+        run: pnpm test:chaos

@@ -28,7 +28,7 @@ it("envia ticket por TCP real uma única vez e preserva o recibo após reiniciar
     await once(impressora, "listening");
     const endereco = impressora.address();
     if (!endereco || typeof endereco === "string") throw new Error("Porta de teste indisponível.");
-    const opcoes = { databaseUrl, jwtSecret: "segredo-exclusivo-de-impressao-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", hubSyncToken: token, hubDeviceId: device,
+    const opcoes = { databaseUrl, jwtSecret: "segredo-exclusivo-de-impressao-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example", hubSyncToken: token, hubDeviceId: device,
       perfilTermico: { larguraMm: 58 as const, codificacao: "cp860" as const }, destinoTermico: { modo: "TCP" as const, host: "127.0.0.1", porta: endereco.port } };
     hub = await criarHub(opcoes);
     const corpo = { client_mutation_id: mutation, rodeio_id: rodeio, entidade: "CTG de teste", evento: "Rodeio de teste" };
@@ -59,6 +59,14 @@ it("envia ticket por TCP real uma única vez e preserva o recibo após reiniciar
     expect(await (await solicitar(corpo)).json()).toEqual(resultado);
     expect((await solicitar({ ...corpo, client_mutation_id: v7() })).statusCode).toBe(503);
     expect(conexoes).toBe(1);
+    // Sem o endereço que vai no comprovante, o teste do pré-voo não passa: nada é impresso e o ticket antigo continua consultável.
+    await hub.close();
+    const { portalUrl: _portal, ...semPortal } = opcoes;
+    hub = await criarHub(semPortal);
+    expect(await (await solicitar(corpo)).json()).toEqual(resultado);
+    const recusado = await solicitar({ ...corpo, client_mutation_id: v7() });
+    expect([recusado.statusCode, recusado.json().erro]).toEqual([503, expect.stringContaining("endereço público do portal")]);
+    expect(conexoes).toBe(1);
     const { client, db } = await openDatabase({ url: databaseUrl });
     try {
       const [registro] = await db.select().from(preflight_impressoes).where(eq(preflight_impressoes.client_mutation_id, mutation));
@@ -79,7 +87,7 @@ it("não declara impressão física quando somente existe pré-visualização", 
   let hub: Awaited<ReturnType<typeof criarHub>> | undefined;
   try {
     execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], { cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)), env: { ...process.env, NODE_ENV: "test", DATABASE_URL: databaseUrl } });
-    hub = await criarHub({ databaseUrl, jwtSecret: "segredo-exclusivo-de-previsualizacao-com-32-bytes", webOrigin: "http://localhost:3000", hubSyncToken: token, hubDeviceId: v7(), destinoTermico: { modo: "PREVIEW_ONLY" } });
+    hub = await criarHub({ databaseUrl, jwtSecret: "segredo-exclusivo-de-previsualizacao-com-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example", hubSyncToken: token, hubDeviceId: v7(), destinoTermico: { modo: "PREVIEW_ONLY" } });
     const resposta = await hub.inject({ method: "POST", url: "/api/v1/preflight/impressora/enviar", headers: { authorization: `Bearer ${token}` }, payload: { client_mutation_id: v7(), rodeio_id: v7(), entidade: "Entidade de teste", evento: "Rodeio de teste" } });
     expect(resposta.statusCode).toBe(200);
     expect(resposta.json()).toMatchObject({ estado: "PREVIA", prova: null, comprovada_fisicamente: false, aprova_preflight: false });
@@ -101,7 +109,7 @@ it("não reenvia automaticamente quando o resultado do transporte é incerto", a
     const endereco = portaTemporaria.address();
     if (!endereco || typeof endereco === "string") throw new Error("Porta de teste indisponível.");
     await new Promise<void>((resolve) => portaTemporaria.close(() => resolve()));
-    const opcoes = { databaseUrl, jwtSecret: "segredo-exclusivo-de-incerteza-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", hubSyncToken: token, hubDeviceId: deviceId,
+    const opcoes = { databaseUrl, jwtSecret: "segredo-exclusivo-de-incerteza-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example", hubSyncToken: token, hubDeviceId: deviceId,
       destinoTermico: { modo: "TCP" as const, host: "127.0.0.1", porta: endereco.port } };
     hub = await criarHub(opcoes);
     const payload = { client_mutation_id: mutationId, rodeio_id: rodeioId, entidade: "CTG de teste", evento: "Rodeio de teste" };

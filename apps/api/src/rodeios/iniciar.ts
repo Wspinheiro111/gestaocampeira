@@ -66,6 +66,11 @@ export function registrarInicioRodeio(api: FastifyInstance, banco: Banco, segred
             audit_log_id: auditoriaId, acao: "OVERRIDE_PREFLIGHT", verificado_em: agora,
           });
         }
+        // Com o pré-voo aprovado não há PIN, mas quem começou o rodeio também fica registrado.
+        if (preVooAprovado) await tx.insert(audit_logs).values({
+          id: v7(), tenant_id: sessao.tenantId, rodeio_id: id, entidade_alvo: "rodeios", registro_id: id, acao: "INICIAR_OPERACAO", usuario_id: sessao.actorId, pin_verificado: 0,
+          valor_anterior_json: JSON.stringify({ status: rodeio.status }), valor_novo_json: JSON.stringify({ status: "EM_ANDAMENTO" }), motivo: "Início do rodeio com o pré-voo aprovado.", device_id: null, created_at: agora,
+        });
         await tx.update(rodeios).set({ status: "EM_ANDAMENTO", updated_at: agora })
           .where(and(eq(rodeios.id, id), eq(rodeios.tenant_id, sessao.tenantId)));
         const dados = { status: "EM_ANDAMENTO" as const };

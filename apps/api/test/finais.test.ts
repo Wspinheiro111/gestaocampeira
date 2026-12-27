@@ -110,14 +110,18 @@ it("resolve a força com uma equipe só, sem laçar e com outra força em andame
   // Com duas equipes, a final precisa ser disputada: não há decisão que a encerre antes.
   expect((await homologar(forcaA, { decisao_comissao: "DECLARAR_CAMPEA" })).json()).toEqual({ erro: "A volta não está disponível para homologação nesta cancha." });
   await sortear(INDIVIDUAL, forcaA);
-  expect((await previa(forcaB)).desfecho_sugerido).toEqual({ situacao: "EQUIPE_UNICA", inscricoes: [c], decisoes: ["DECLARAR_CAMPEA"] });
+  // Sem sorteio não há resultado, mas quem assina precisa ver o nome de quem vai declarar campeã.
+  const semLacar = await previa(forcaB), [equipeC] = await local.db.select({ codigo: inscricoes.codigo_formacao }).from(inscricoes).where(eq(inscricoes.id, c));
+  expect(semLacar).toMatchObject({ desfecho_sugerido: { situacao: "EQUIPE_UNICA", inscricoes: [c], decisoes: ["DECLARAR_CAMPEA"] }, resultados: [], equipes: [{ inscricao_id: c, codigo_formacao: equipeC?.codigo }] });
+  expect(semLacar.equipes[0].integrantes).toEqual([expect.any(String)]);
+  expect((await previa(forcaA)).equipes.map(({ inscricao_id }: { inscricao_id: string }) => inscricao_id).sort()).toEqual([a, b].sort());
   expect((await homologar(forcaB)).statusCode).toBe(409);
   const unica = await homologar(forcaB, { decisao_comissao: "DECLARAR_CAMPEA" });
   expect(unica.statusCode, unica.body).toBe(200);
   expect(unica.json()).toMatchObject({ campeao_inscricao_id: c });
   expect(await voltaDe(forcaB)).toMatchObject({ status: "HOMOLOGADA", encerrado_por_acordo_racha: 0 });
   expect(await local.db.select().from(julgamentos).where(eq(julgamentos.volta_id, forcaB))).toHaveLength(0);
-  expect((await previa(forcaB)).resultado_homologado).toMatchObject({ campeao_inscricao_id: c, forca: "B" });
+  expect(await previa(forcaB)).toMatchObject({ resultado_homologado: { campeao_inscricao_id: c, forca: "B" }, equipes: semLacar.equipes });
   // A Força A segue na cancha como estava.
   await correrVolta(forcaA, positivas(a));
   expect((await homologar(forcaA)).json()).toMatchObject({ campeao_inscricao_id: a });

@@ -53,6 +53,9 @@ it("entrega eventos apenas à cancha autorizada e rejeita assinaturas fora do ro
     await new Promise<void>((resolve, reject) => { midia.once("connect", resolve); midia.once("connect_error", reject); });
     expect(await midia.timeout(2000).emitWithAck("cancha:entrar", cancha1)).toEqual({ ok: true });
     expect(await c1.timeout(2000).emitWithAck("cancha:entrar", "018f7f11-0000-7000-8000-000000000099")).toEqual({ ok: false });
+    // O terceiro dado vem de fora e pode não ser uma função. Uma tela com defeito não pode derrubar o servidor de todas.
+    for (const evento of ["cancha:entrar", "rodeio:entrar"]) for (const alvo of ["nada", cancha1]) c1.emit(evento, alvo, "não é função");
+    expect(await c1.timeout(2000).emitWithAck("cancha:entrar", cancha1)).toEqual({ ok: true });
     const recebida = new Promise<unknown>((resolve) => c1.once("cancha:julgamento_interno", resolve));
     let vazou = false;
     let vazouParaMidia = false;

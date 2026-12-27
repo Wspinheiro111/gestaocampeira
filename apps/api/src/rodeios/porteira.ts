@@ -9,7 +9,7 @@ import { audit_logs, local_event_store, modalidades, mutation_receipts, openData
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "../cancha/apurar.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
-import { PAPEIS_CADASTRO, SITUACOES_CADASTRO, versaoSeguinte } from "./cadastro.js";
+import { PAPEIS_CADASTRO, SITUACOES_CADASTRO, versaoSeguinte } from "./mutacao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];

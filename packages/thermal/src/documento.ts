@@ -1,4 +1,4 @@
-import { EscPosBuilder } from "escpos-builder-ts";
+import { EscPosBuilder, resolveEncoding } from "escpos-builder-ts";
 
 export type PerfilBobina = {
   larguraMm: 58 | 80;
@@ -10,8 +10,17 @@ export type LinhaImpressa =
   | { elemento: "separador" }
   | { elemento: "qr"; destino: string };
 
+const PONTUACAO: Readonly<Record<string, string>> = { "—": "-", "–": "-", "−": "-", "“": "\"", "”": "\"", "„": "\"", "‘": "'", "’": "'", "…": "...", "•": "·" };
+
+/** O que falta na tabela da impressora sairia como "?". Usa a pontuação simples ou a letra sem o sinal, e só onde a tabela não tem o original. */
+function naTabela(texto: string, codificacao: PerfilBobina["codificacao"]): string {
+  const { encode } = resolveEncoding(codificacao);
+  const existe = (trecho: string) => trecho.includes("?") || !encode(trecho).includes(63);
+  return Array.from(texto.normalize("NFC"), (letra) => existe(letra) ? letra : PONTUACAO[letra] ?? letra.normalize("NFD").replace(/\p{M}/gu, "")).join("");
+}
+
 function linhasDeTexto(texto: string, largura: number): string[] {
-  const palavras = texto.normalize("NFC").replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().split(/\s+/u);
+  const palavras = texto.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().split(/\s+/u);
   const linhas: string[] = [];
   let atual = "";
   for (const palavra of palavras) {
@@ -39,7 +48,7 @@ export function renderizarDocumento(perfil: PerfilBobina, documento: readonly Li
     if ("texto" in linha) {
       const tamanho = linha.destaque ? 2 : 1;
       impressora.align(linha.centro ? "center" : "left").size(tamanho, tamanho);
-      for (const texto of linhasDeTexto(linha.texto, colunas / tamanho)) impressora.textLine(texto);
+      for (const texto of linhasDeTexto(naTabela(linha.texto, perfil.codificacao), colunas / tamanho)) impressora.textLine(texto);
       impressora.size(1, 1);
     } else if (linha.elemento === "qr") {
       impressora.align("center").qrcode(linha.destino, { size: 4, errorCorrection: "M" }).newline().align("left");

@@ -167,7 +167,7 @@ export function registrarAcordoRacha(api: FastifyInstance, banco: Banco, segredo
       }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
       // A sala da cancha também atende telas do público: o aviso diz que a final acabou, sem valores nem nomes.
-      if (!resultado.replay) api.salas.to(`cancha:${cancha.id}`).emit("cancha:volta_homologada", { volta_id: resultado.dados.volta_id, acordo_racha: true, homologada_em: resultado.dados.homologada_em });
+      if (!resultado.replay) { api.salas.to(`cancha:${cancha.id}`).emit("cancha:volta_homologada", { volta_id: resultado.dados.volta_id, acordo_racha: true, homologada_em: resultado.dados.homologada_em }); api.midia.avisar(cancha.id); }
       return reply.header("cache-control", "no-store").send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });

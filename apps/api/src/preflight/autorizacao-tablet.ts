@@ -7,6 +7,7 @@ import { canchas, mutation_receipts, openDatabase, preflight_checklists, rodeios
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { evidenciaSchema, hashEvidencia, verificarEvidencia } from "./evidencias.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, prova_id: uuidV7Schema, hub_device_id: uuidV7Schema, cancha_id: uuidV7Schema, codigo_hash: z.string().regex(/^[0-9a-f]{64}$/) });
@@ -24,12 +25,12 @@ export function validarAutorizacaoTablet(entrada: unknown, chave: string, dispos
   const agora = Date.now(), inicio = Date.parse(conteudo.emitida_em), fim = Date.parse(conteudo.expira_em);
   return inicio <= agora + 60_000 && fim > agora && fim > inicio && fim - inicio <= 5 * 60_000 ? conteudo : null;
 }
-export function registrarAutorizacaoTablet(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarAutorizacaoTablet(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/rodeios/:id/preflight/autorizar-verificacao-tablet", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params), pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success || pedido.data.client_mutation_id === pedido.data.prova_id) return reply.code(422).send({ erro: "Confira os dados do tablet." });
     const sessao = await exigirSessao(banco, request, ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"], params.data.id);
-    const credencial = credenciais.find((c) => c.tenantId === sessao.tenantId);
+    const credencial = await credenciais.doComputador(sessao.tenantId, pedido.data.hub_device_id);
     if (!credencial) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const hash = createHash("sha256").update(JSON.stringify(["autorizar-tablet-v1", params.data.id, sessao.actorId, pedido.data.prova_id, pedido.data.hub_device_id, pedido.data.cancha_id, pedido.data.codigo_hash])).digest("hex");
     try {

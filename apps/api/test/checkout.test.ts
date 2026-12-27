@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { cobrancaPublicaSchema, rodeioPublicoSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
-import { competidores, cobrancas_online, hub_authorities, inscricao_membros, inscricoes, modalidades, mutation_receipts, openDatabase, rodeios, tenants, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
+import { buscaEntidadesSchema, cobrancaPublicaSchema, rodeioPublicoSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
+import { competidores, cobrancas_online, entidades_tradicionalistas, hub_authorities, inscricao_membros, inscricoes, modalidades, mutation_receipts, openDatabase, rodeios, tenants, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { assinarSandbox, CABECALHO_SANDBOX } from "../src/adapters/sandbox.js";
@@ -53,6 +53,19 @@ const situacao = async (corpo: string) => {
 };
 const assumirHub = () => banco.db.insert(hub_authorities).values({ rodeio_id: rodeioId, tenant_id: tenantId, device_id: v7(), claimed_at: new Date().toISOString() });
 const chaves = (valor: unknown): string[] => Array.isArray(valor) ? valor.flatMap(chaves) : typeof valor === "object" && valor !== null ? Object.entries(valor).flatMap(([chave, conteudo]) => [chave, ...chaves(conteudo)]) : [];
+
+it("procura CTG por parte do nome ou da cidade, sem acento e sem despejar o diretório", async () => {
+  const buscar = (busca: string) => api.inject({ method: "GET", url: `/api/v1/publico/entidades?${new URLSearchParams({ busca })}` });
+  const missoes = await buscar("missoes");
+  expect(missoes.statusCode, missoes.body).toBe(200);
+  expect(missoes.headers["cache-control"]).toBe("public, max-age=300");
+  expect(buscaEntidadesSchema.parse(missoes.json()).entidades.map(({ nome }) => nome)).toEqual(["CTG Rincão das Missões", "CTG Sentinela das Missões"]);
+  expect(buscaEntidadesSchema.parse((await buscar("Piquete giruá")).json()).entidades).toMatchObject([{ nome: "Piquete Porteira do Sul", cidade_uf: "Giruá/RS" }]);
+  expect((await buscar("nenhum com esse nome")).json()).toEqual({ entidades: [] });
+  for (const curta of ["", "ct", "  a  "]) expect((await buscar(curta)).statusCode).toBe(422);
+  await banco.db.insert(entidades_tradicionalistas).values(Array.from({ length: 12 }, (_, i) => ({ id: v7(), nome: `CTG Repetido ${i}`, cidade: "Ijuí", uf: "RS", tipo: "CTG" as const, created_at: new Date().toISOString() })));
+  expect(buscaEntidadesSchema.parse((await buscar("repetido ijui")).json()).entidades).toHaveLength(10);
+});
 
 it("mostra o rodeio com preço completo e sem dado pessoal", async () => {
   await criar();

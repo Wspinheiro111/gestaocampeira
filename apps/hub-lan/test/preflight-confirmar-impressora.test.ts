@@ -20,7 +20,7 @@ it("confirma o código do ticket recebido por TCP, com autorização e auditoria
   const token = "credencial-exclusiva-de-impressao-para-integracao-real";
   const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000003";
   const diretor = "018f7f11-0000-7000-8000-000000000065", juiz = "018f7f11-0000-7000-8000-000000000067", device = v7();
-  const opcoes = { jwtSecret: "segredo-exclusivo-do-teste-de-impressora-32-bytes", webOrigin: "http://localhost:3000" };
+  const opcoes = { jwtSecret: "segredo-exclusivo-do-teste-de-impressora-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example" };
   const pacotes: Buffer[] = [];
   let conexoes = 0;
   let notificar: (() => void) | undefined;

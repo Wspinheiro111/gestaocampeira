@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, asc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -9,31 +8,11 @@ import {
   modalidadeRodeioSchema, tiroDeLacoConfigSchema, uuidV7Schema,
 } from "@gestao-campeira/contracts";
 import type { CategoriaCadastro, ModalidadeCadastro, ModalidadeRodeio } from "@gestao-campeira/contracts";
-import { audit_logs, canchas, categorias, inscricoes, modalidades, mutation_receipts, openDatabase, pre_inscricoes_fila, premiacoes_homologadas, rodeios, voltas_baterias } from "@gestao-campeira/db";
+import { canchas, categorias, inscricoes, modalidades, pre_inscricoes_fila, premiacoes_homologadas, voltas_baterias } from "@gestao-campeira/db";
 import { FONTE_MODELOS, MODELOS_MODALIDADE } from "@gestao-campeira/engines";
 import { exigirSessao } from "../auth/sessao.js";
-import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
-import { jsonCanonico } from "../prefila/rotas.js";
-
-type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
-type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
-type Leitor = Pick<Banco, "select">;
-type Campo = { caminho: string; mensagem: string };
-type Contexto = { tx: Transacao; tenantId: string; rodeioId: string; actorId: string; alvoId: string; agora: string };
-
-export const PAPEIS_CADASTRO = ["PATRAO", "DIRETOR_CAMPEIRO"] as const;
-/** Antes do início, o cadastro é da nuvem. Depois do início, o Hub já recebeu a cópia e é a única autoridade. */
-export const SITUACOES_CADASTRO: readonly string[] = ["RASCUNHO", "INSCRICOES_ABERTAS"];
-
-export class ErroCadastro extends Error {
-  constructor(readonly status: 404 | 409 | 422, mensagem: string, readonly campos: Campo[] = []) { super(mensagem); }
-}
-const campo = (caminho: string, mensagem: string) => new ErroCadastro(422, "Confira os dados do cadastro.", [{ caminho, mensagem }]);
-
-/** A data de alteração é a versão do registro: precisa sempre avançar, mesmo com o relógio parado ou atrasado. */
-export function versaoSeguinte(anterior: string, agora: string): string {
-  return agora > anterior ? agora : new Date(new Date(anterior).getTime() + 1).toISOString();
-}
+import { auditar, campo, ErroCadastro, PAPEIS_CADASTRO, registrarMutacao, versaoSeguinte } from "./mutacao.js";
+import type { Banco, Contexto, Leitor } from "./mutacao.js";
 
 export async function lerModalidades(banco: Leitor, escopo: { tenantId: string; rodeioId: string }, modalidadeId?: string): Promise<ModalidadeRodeio[]> {
   const linhas = await banco.select().from(modalidades).where(and(eq(modalidades.tenant_id, escopo.tenantId), eq(modalidades.rodeio_id, escopo.rodeioId),
@@ -57,13 +36,6 @@ async function exigirModalidade({ tx, tenantId, rodeioId, alvoId }: Contexto, ve
   if (!atual) throw new ErroCadastro(404, "Modalidade não encontrada.");
   if (atual.updated_at !== versaoEsperada) throw new ErroCadastro(409, "A modalidade foi alterada por outra pessoa. Recarregue antes de salvar.");
   return atual;
-}
-
-async function auditar({ tx, tenantId, rodeioId, actorId, agora }: Contexto, registro: { entidade: "canchas" | "modalidades"; id: string; acao: string; motivo: string; anterior: unknown; novo: unknown }): Promise<void> {
-  await tx.insert(audit_logs).values({
-    id: v7(), tenant_id: tenantId, rodeio_id: rodeioId, entidade_alvo: registro.entidade, registro_id: registro.id, acao: registro.acao, usuario_id: actorId, pin_verificado: 0,
-    valor_anterior_json: registro.anterior === null ? null : JSON.stringify(registro.anterior), valor_novo_json: JSON.stringify(registro.novo), motivo: registro.motivo, device_id: null, created_at: agora,
-  });
 }
 
 async function conferirCodigo({ tx, rodeioId, alvoId }: Contexto, codigo: string): Promise<void> {
@@ -208,45 +180,5 @@ export function registrarConsultaModalidades(api: FastifyInstance, banco: Banco)
     const sessao = await exigirSessao(banco, request, [...PAPEIS_CADASTRO, "SECRETARIA", "TESOUREIRO"], params.data.id);
     const itens = await lerModalidades(banco, { tenantId: sessao.tenantId, rodeioId: params.data.id });
     return reply.header("cache-control", "no-store").send({ modalidades: itens });
-  });
-}
-
-type Rota<E, R> = {
-  caminho: string; acao: string; codigo: 200 | 201; corpo: z.ZodType<E>; resultado: z.ZodType<R>;
-  aplicar: (contexto: Contexto, entrada: E) => Promise<R>;
-};
-function registrarMutacao<E extends { client_mutation_id: string }, R>(api: FastifyInstance, banco: Banco, rota: Rota<E, R>): void {
-  api.post(`/api/v1/rodeios/:id/${rota.caminho}`, async (request, reply) => {
-    const params = z.strictObject({ id: uuidV7Schema, alvoId: uuidV7Schema.optional() }).safeParse(request.params);
-    if (!params.success) return reply.code(422).send({ erro: "Confira o endereço da solicitação." });
-    const { id: rodeioId } = params.data;
-    const sessao = await exigirSessao(banco, request, PAPEIS_CADASTRO, rodeioId);
-    const corpo = rota.corpo.safeParse(request.body, { error: () => "Valor ausente ou inválido." });
-    if (!corpo.success) return reply.code(422).send({ erro: "Confira os dados do cadastro.", campos: corpo.error.issues.map(({ path, message }) => ({ caminho: path.join("."), mensagem: message })) });
-    const { client_mutation_id } = corpo.data;
-    const hash = createHash("sha256").update(jsonCanonico([rota.acao, rodeioId, params.data.alvoId ?? null, sessao.actorId, corpo.data])).digest("hex");
-    try {
-      const dados = await repetirTransacao(() => banco.transaction(async (tx) => {
-        const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
-        if (recibo) {
-          if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) throw new ErroCadastro(409, "Identificador da solicitação já utilizado.");
-          return rota.resultado.parse(JSON.parse(recibo.result_json));
-        }
-        const [rodeio] = await tx.select({ status: rodeios.status }).from(rodeios).where(and(eq(rodeios.id, rodeioId), eq(rodeios.tenant_id, sessao.tenantId)));
-        if (!rodeio) throw new ErroCadastro(404, "Rodeio não encontrado.");
-        if (!SITUACOES_CADASTRO.includes(rodeio.status)) {
-          throw new ErroCadastro(409, rodeio.status === "EM_ANDAMENTO" ? "O rodeio já começou: canchas e modalidades não mudam mais durante a operação." : "O rodeio está encerrado e o cadastro não pode mais mudar.");
-        }
-        const agora = new Date().toISOString();
-        const resultado = await rota.aplicar({ tx, tenantId: sessao.tenantId, rodeioId, actorId: sessao.actorId, alvoId: params.data.alvoId ?? v7(), agora }, corpo.data);
-        await tx.insert(mutation_receipts).values({ client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(resultado), created_at: agora });
-        return resultado;
-      }));
-      return reply.header("cache-control", "no-store").code(rota.codigo).send(dados);
-    } catch (erro) {
-      if (erro instanceof ErroCadastro) return reply.code(erro.status).send({ erro: erro.message, ...(erro.campos.length ? { campos: erro.campos } : {}) });
-      if (erro instanceof BancoOcupado) return reply.header("retry-after", "1").code(503).send({ erro: "Banco ocupado; tente novamente." });
-      throw erro;
-    }
   });
 }

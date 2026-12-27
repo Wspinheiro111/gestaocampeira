@@ -1,6 +1,6 @@
 # Balcão da secretaria e recompra
 
-Com o rodeio em `EM_ANDAMENTO`, só o Hub recebe inscrição presencial, porque só ele conhece a fila que está correndo na cancha. A nuvem recebe o evento depois e refaz a mesma conta. As telas da secretaria ficam para a Etapa 4; aqui está a API que elas usam.
+Com o rodeio em `EM_ANDAMENTO`, só o Hub recebe inscrição presencial, porque só ele conhece a fila que está correndo na cancha. A nuvem recebe o evento depois e refaz a mesma conta. Aqui está a API; a tela que a usa está em [Tela da secretaria](secretaria.md).
 
 ## Rotas (prefixo `/api/v1`, papel `SECRETARIA`, só no Hub)
 
@@ -9,9 +9,13 @@ Com o rodeio em `EM_ANDAMENTO`, só o Hub recebe inscrição presencial, porque 
 | `POST /rodeios/:id/inscricoes/turbo` | Recebe o pagamento e inscreve. Aceita o código da pré-fila ou a equipe digitada (CPF e nome), nunca os dois. |
 | `POST /rodeios/:id/inscricoes/:inscId/recompra` | Vende a segunda chance a uma equipe eliminada. |
 | `POST /rodeios/:id/inscricoes/previa-balcao` | Mostra valor, posição na fila, equipes na frente e pendências de cadastro. Não grava nem reserva lugar. |
+| `GET /rodeios/:id/balcao` | O que a tela precisa ao abrir: rodeio, operador, turno de caixa aberto, entidades e se há impressora. |
+| `POST /rodeios/:id/inscricoes/busca` | Acha inscrições por código, CPF completo ou nome. Sem busca, as últimas do próprio operador. A resposta não traz CPF. |
 | `POST /rodeios/:id/competidores/busca` | Procura por CPF completo ou por três letras do nome, sem diferenciar acento. Até 10 pessoas. É `POST` para o CPF não ficar em endereço e histórico. |
 
 Toda inscrição de balcão nasce paga, ligada ao caixa aberto do próprio operador, com código `SEC-0001` e comprovante térmico na resposta. Para o papel sair na impressora do Hub, ou em PDF, use as rotas de [Impressão](impressao.md). A mesma solicitação repetida devolve a mesma resposta e não cobra de novo. Uma recusa não deixa nada gravado pela metade.
+
+O pedido pode levar `valor_previsto_centavos`, o valor que a tela mostrou. Se o preço mudou no Hub, a resposta é 409 e nada é cobrado.
 
 ## Quando a inscrição é aceita
 
@@ -27,11 +31,13 @@ O encaixe não mexe em quem já laçou, em quem está na brete, em quem foi pula
 
 Se nenhuma posição respeita o descanso, a API recusa e a prévia avisa com `descanso_reduzido`. A secretaria pode reenviar com `aceitar_descanso_reduzido: true`; a equipe vai para o fim da fila e a decisão fica em `audit_logs` (`ENCAIXE_DESCANSO_REDUZIDO`).
 
+`cavalos_compartilhados` liga dois laçadores ao mesmo cavalo pelo CPF. O segundo pode ser da mesma equipe ou já estar inscrito na modalidade. O vínculo vale só naquela modalidade, passa a contar no descanso da fila que está correndo e não troca um cavalo já declarado.
+
 ## Cadastro
 
 - **CPF novo em prova adulta sem limite de idade:** CPF e nome bastam (`cadastro_simplificado_turbo = 1`).
-- **Prova com faixa etária, ou competidor menor de 18:** nascimento e responsável legal são obrigatórios. Sem eles, HTTP 422.
-- **CPF já cadastrado:** o que faltava é completado. Se primeiro nome, nascimento, gênero ou responsável contradizem o cadastro, a API responde 409 com os campos de cada pessoa. A secretaria decide por integrante: `MANTER_CADASTRO` ou `USAR_INFORMADO`. A decisão vai para a auditoria só com o nome dos campos, sem os valores.
+- **Prova com faixa etária, ou competidor menor de 18:** nascimento e responsável legal são obrigatórios. Sem eles, HTTP 422. O responsável precisa ter CPF diferente do menor.
+- **CPF já cadastrado:** o que faltava é completado. Se primeiro nome, nascimento, gênero ou responsável contradizem o cadastro, a API responde 409 com os campos de cada pessoa. A secretaria decide por integrante: `MANTER_CADASTRO` ou `USAR_INFORMADO`. A decisão vai para a auditoria só com o nome dos campos, sem os valores. A prévia aceita as mesmas decisões, para conferir idade e categoria antes de a equipe pagar.
 
 O primeiro nome entra na conferência porque, no balcão, o erro mais provável é um dígito de CPF trocado, que inscreveria outra pessoa.
 
@@ -88,4 +94,6 @@ O formato do evento `PRE_FILA_RESGATADA` e a versão da prévia de homologação
 
 `apps/api/test/balcao.test.ts` roda nuvem e Hub reais, com bancos LibSQL em arquivo, e compara inscrições, integrantes, fila, pagamentos, pré-filas e auditoria dos dois lados. Cobre inscrição sem pré-fila, menor de idade, encaixe com porteira aberta, descanso reduzido, eliminação, recompra, conferência de cadastro, pessoa cadastrada nos dois lados e busca.
 
-**Ainda não comprovado:** impressão em bobina física, e a meta de 20 segundos por inscrição, que depende da tela.
+`apps/api/test/balcao-cavalo.test.ts` cobre o cavalo compartilhado e a busca de inscrições. A tela tem teste próprio, descrito em [Tela da secretaria](secretaria.md).
+
+**Ainda não comprovado:** impressão em bobina física.

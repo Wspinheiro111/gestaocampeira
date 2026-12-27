@@ -5,6 +5,7 @@ import type { Armada } from "@gestao-campeira/engines";
 import { inscricao_membros, inscricoes, julgamentos, openDatabase, ordem_chamada } from "@gestao-campeira/db";
 import { ErroApuracao } from "./apurar.js";
 import { filaAvancouDesde } from "./fila.js";
+import { ordensComWo } from "./wo-assinado.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -16,6 +17,7 @@ export async function recalcularRevisao(tx: Transacao, entrada: Entrada): Promis
   const { ativo } = entrada;
   const [fila] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, ativo.volta_id), eq(ordem_chamada.inscricao_id, ativo.inscricao_id)));
   if (!fila) throw new ErroApuracao("Inscrição fora da ordem desta volta.");
+  if ((await ordensComWo(tx, ativo.volta_id)).has(fila.id)) throw new ErroApuracao("Esta equipe saiu por W.O. e não volta para a brete. Registre o resultado de cada armada em vez de pedir repetição.");
   const membros = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, ativo.inscricao_id)).orderBy(asc(inscricao_membros.ordem_na_equipe));
   const registros = await tx.select().from(julgamentos).where(and(eq(julgamentos.volta_id, ativo.volta_id), eq(julgamentos.inscricao_id, ativo.inscricao_id), eq(julgamentos.is_superseded, 0)));
   const indiceAlvo = membros.findIndex((m) => m.competidor_id === ativo.competidor_id);

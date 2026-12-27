@@ -19,10 +19,16 @@ function percorrer(valor: unknown, trocar: (id: string) => string): unknown {
   return Object.fromEntries(Object.entries(valor).map(([chave, item]) => [chave, typeof item === "string" && idDeCompetidor(chave) ? trocar(item) : percorrer(item, trocar)]));
 }
 
-/** Troca o identificador que o Hub deu a uma pessoa pelo do cadastro da nuvem, em qualquer evento. */
-export async function traduzirCompetidores(tx: Transacao, tenantId: string, payload: unknown): Promise<unknown> {
+/** Identificadores de pessoas que aparecem em um evento, como o Hub os escreveu. */
+export function competidoresCitados(payload: unknown): Set<string> {
   const ids = new Set<string>();
   percorrer(payload, (id) => { ids.add(id); return id; });
+  return ids;
+}
+
+/** Troca o identificador que o Hub deu a uma pessoa pelo do cadastro da nuvem, em qualquer evento. */
+export async function traduzirCompetidores(tx: Transacao, tenantId: string, payload: unknown): Promise<unknown> {
+  const ids = competidoresCitados(payload);
   if (!ids.size) return payload;
   const vinculos = await tx.select().from(competidores_vinculos_hub).where(and(eq(competidores_vinculos_hub.tenant_id, tenantId), inArray(competidores_vinculos_hub.competidor_hub_id, [...ids])));
   if (!vinculos.length) return payload;
@@ -78,4 +84,15 @@ export async function comCadastrosDoHub<T>(tx: Transacao, escopo: Escopo, cadast
       valor_novo_json, motivo: "Cadastro da nuvem diferente do conferido no Hub", device_id: escopo.device_id, created_at: escopo.quando });
   }
   return resultado;
+}
+
+/** O computador que substitui outro guarda a pessoa como o anterior guardava: mesmo identificador e os dados que a secretaria conferiu. */
+export async function comCadastrosDesteHub<T>(tx: Transacao, _escopo: Escopo, cadastros: readonly CadastroEvento[], registrar: (competidorIds: string[]) => Promise<T>): Promise<T> {
+  for (const { competidor } of cadastros) {
+    const [atual] = await tx.select().from(competidores).where(eq(competidores.id, competidor.id));
+    if (!atual) await tx.insert(competidores).values(competidor);
+    else if (atual.cpf !== competidor.cpf) throw new ErroCadastro("O cadastro recebido usa o identificador de outra pessoa.");
+    else if (!isDeepStrictEqual(atual, competidor)) await gravar(tx, competidor);
+  }
+  return registrar(cadastros.map(({ competidor }) => competidor.id));
 }

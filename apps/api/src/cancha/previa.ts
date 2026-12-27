@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { jsonValueSchema, resultadoBinarioSchema, tiroDeLacoConfigSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import type { JsonValue } from "@gestao-campeira/contracts";
+import { jsonValueSchema, previaHomologacaoSchema, resultadoBinarioSchema, tiroDeLacoConfigSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import type { JsonValue, PreviaHomologacao } from "@gestao-campeira/contracts";
 import { avaliarMataMata, TiroDeLacoEngine, VacaParadaEngine } from "@gestao-campeira/engines";
 import type { Armada, AvaliacaoVolta } from "@gestao-campeira/engines";
-import { canchas, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
+import { canchas, competidores, inscricao_membros, inscricoes, julgamentos, modalidades, openDatabase, ordem_chamada, voltas_baterias } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { obterHomologacao, possuiHomologacao } from "../voltas/evidencia.js";
 import { calcularDesfecho } from "./desfecho.js";
@@ -115,6 +115,19 @@ export async function calcularPrevia(tx: Transacao, contexto: ContextoPrevia) {
   return { status: 200, dados: { ...dados, apuracao_final_sugerida: apuracaoFinal, resultado_homologado: resultadoHomologado, versao } } as const;
 }
 
+/** Nomes de quem aparece na conferência. Na final que ainda não foi sorteada só o desfecho diz quais são as equipes. */
+async function nomearEquipes(tx: Transacao, ids: readonly string[], tenantId: string): Promise<PreviaHomologacao["equipes"]> {
+  const linhas = await tx.select({ id: inscricoes.id, codigo: inscricoes.codigo_formacao, nome: competidores.nome }).from(inscricoes)
+    .innerJoin(inscricao_membros, eq(inscricao_membros.inscricao_id, inscricoes.id)).innerJoin(competidores, eq(competidores.id, inscricao_membros.competidor_id))
+    .where(and(inArray(inscricoes.id, [...ids]), eq(inscricoes.tenant_id, tenantId))).orderBy(asc(inscricoes.codigo_formacao), asc(inscricao_membros.ordem_na_equipe));
+  const equipes = new Map<string, PreviaHomologacao["equipes"][number]>();
+  for (const { id, codigo, nome } of linhas) {
+    const equipe = equipes.get(id) ?? { inscricao_id: id, codigo_formacao: codigo, integrantes: [] };
+    equipe.integrantes.push(nome); equipes.set(id, equipe);
+  }
+  return [...equipes.values()];
+}
+
 export function registrarPrevia(api: FastifyInstance, banco: Banco): void {
   api.get("/api/v1/canchas/:canchaId/voltas/:voltaId/previa-homologacao", async (request, reply) => {
     const params = z.strictObject({ canchaId: uuidV7Schema, voltaId: uuidV7Schema }).safeParse(request.params);
@@ -130,7 +143,8 @@ export function registrarPrevia(api: FastifyInstance, banco: Banco): void {
       const [linha] = await tx.select({ volta: voltas_baterias, regras: modalidades.config_regras_json }).from(voltas_baterias).innerJoin(modalidades, eq(modalidades.id, voltas_baterias.modalidade_id)).where(eq(voltas_baterias.id, params.data.voltaId));
       // A prévia só chega aqui com a configuração já validada.
       const desfecho = linha ? await calcularDesfecho(tx, linha.volta, tiroDeLacoConfigSchema.parse(JSON.parse(linha.regras)), previa.dados, cancha.rodeio_id) : null;
-      return { status: 200, dados: { ...previa.dados, desfecho_sugerido: desfecho } } as const;
+      const citadas = new Set([...previa.dados.resultados.map(({ inscricao_id }) => inscricao_id), ...(desfecho?.inscricoes ?? []), ...(previa.dados.resultado_homologado ? [previa.dados.resultado_homologado.campeao_inscricao_id] : [])]);
+      return { status: 200, dados: previaHomologacaoSchema.parse({ ...previa.dados, desfecho_sugerido: desfecho, equipes: await nomearEquipes(tx, [...citadas], sessao.tenantId) }) } as const;
     });
     if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
     return reply.header("cache-control", "no-store").send(resultado.dados);

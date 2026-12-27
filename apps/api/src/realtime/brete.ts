@@ -11,6 +11,7 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
  * Lê o banco depois da confirmação: avisos simultâneos sempre descrevem o estado mais novo, nunca um intermediário.
  */
 export async function avisarBrete(api: FastifyInstance, banco: Banco, canchaId: string): Promise<void> {
+  api.midia.avisar(canchaId);
   try {
     const brete = await repetirTransacao(() => banco.transaction(async (tx) => {
       const [volta] = await tx.select({ id: voltas_baterias.id }).from(canchas)

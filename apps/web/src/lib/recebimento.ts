@@ -1,0 +1,86 @@
+import { abrirContaSchema, informarCarteiraSchema } from "@gestao-campeira/contracts";
+import type { CobrancaTeste, ContaRecebimento, DadosConta, ParteConta, Recebimento } from "@gestao-campeira/contracts";
+import { dataBrasileira, reais } from "./balcao-secretaria";
+import { conferir, dinheiro } from "./cadastro";
+import { quando } from "./painel";
+
+export const ENDERECOS_ASAAS = {
+  painel: "https://www.asaas.com/login", termos: "https://central.ajuda.asaas.com/hc/pt-br/articles/32096847160859-Termos-e-Condi%C3%A7%C3%B5es-de-Uso",
+  privacidade: "https://central.ajuda.asaas.com/hc/pt-br/articles/32098003163035-Pol%C3%ADtica-de-Privacidade",
+} as const;
+export const TIPOS: readonly (readonly [DadosConta["tipo_empresa"], string])[] = [["ASSOCIACAO", "Associação sem fins lucrativos"], ["LIMITADA", "Empresa limitada (LTDA)"], ["INDIVIDUAL", "Empresa individual"], ["MEI", "MEI"]];
+
+export type FormularioConta = { tipo: DadosConta["tipo_empresa"]; email: string; celular: string; faturamento: string; cep: string; endereco: string; numero: string; complemento: string; bairro: string; aceite: boolean; senha: string };
+/** O e-mail do pedido que não terminou volta preenchido. O resto não fica guardado neste sistema. */
+export const contaNova = (conta: ContaRecebimento | null): FormularioConta => ({ tipo: "ASSOCIACAO", email: conta?.pedido === "PRONTA" ? "" : conta?.email ?? "", celular: "", faturamento: "", cep: "", endereco: "", numero: "", complemento: "", bairro: "", aceite: false, senha: "" });
+const aberturaSchema = abrirContaSchema.omit({ client_mutation_id: true, motivo: true }), carteiraSchema = informarCarteiraSchema.omit({ client_mutation_id: true, motivo: true });
+export const lerAbertura = ({ tipo, faturamento, complemento, aceite, senha, ...dados }: FormularioConta) => conferir(aberturaSchema, { conta: { ...dados, tipo_empresa: tipo, faturamento_mensal_centavos: dinheiro(faturamento), complemento: complemento.trim() || null }, aceite, senha });
+export type FormularioCarteira = { carteira: string; senha: string };
+export const lerCarteira = (formulario: FormularioCarteira) => conferir(carteiraSchema, formulario);
+
+/** Conta aberta daqui só troca por outra que já exista, a não ser que o provedor a tenha encerrado. */
+export const podeAbrir = (conta: ContaRecebimento | null) => !conta || conta.pedido !== "PRONTA" || conta.origem === "INFORMADA" || conta.situacao === "ENCERRADA";
+export const podeTestar = (conta: ContaRecebimento) => conta.pedido === "PRONTA" && conta.situacao !== "ENCERRADA" && (conta.origem !== "ABERTA" || conta.situacao === "APROVADA");
+/** Ainda há resposta do provedor a caminho: a tela pergunta mais vezes. */
+export function ritmo({ conta, teste }: Recebimento): "AGORA" | "LOGO" | "NORMAL" {
+  if (conta?.pedido === "CRIANDO" || teste?.status === "CRIANDO") return "AGORA";
+  return teste?.status === "ABERTA" || (teste?.status === "PAGA" && teste.repasse === null) ? "LOGO" : "NORMAL";
+}
+
+export type Quadro = { titulo: string; texto: string; tom: "CERTO" | "ESPERA" | "FALHA" };
+/** O que o patrão precisa saber primeiro: se o dinheiro já entra e, se não, o que falta e quem faz. */
+export function quadroDaConta(conta: ContaRecebimento, recebe: boolean): Quadro {
+  const { situacao, origem, confirmacao_anual, email } = conta;
+  if (situacao === "ENCERRADA") return { tom: "FALHA", titulo: "O Asaas encerrou esta conta", texto: "A inscrição pela internet parou de cobrar. Abra outra conta ou informe uma que o CTG já tenha." };
+  if (confirmacao_anual === "VENCIDA") return { tom: "FALHA", titulo: "Os dados da conta venceram no Asaas", texto: "Entre no painel do Asaas e confirme os dados do CTG. Até lá, a inscrição pela internet não cobra. Se você já confirmou, faça uma cobrança de teste: quando o dinheiro cair na conta, a cobrança volta sozinha." };
+  if (recebe) return { tom: "CERTO", titulo: "O CTG já recebe pela internet", texto: "A parte do CTG em cada inscrição paga online vai direto para esta conta do Asaas." };
+  if (situacao === "RECUSADA") return { tom: "FALHA", titulo: "O Asaas recusou a conta", texto: "Entre no painel do Asaas para ver o motivo e mandar de novo o que faltou. Esta tela muda sozinha quando ele aprovar." };
+  if (origem === "ABERTA") return { tom: "ESPERA", titulo: "Falta o Asaas aprovar a conta", texto: `O Asaas mandou um e-mail${email ? ` para ${email}` : ""}. Abra o e-mail, crie a senha da conta e envie os documentos por lá. Esta tela acompanha a aprovação.` };
+  return { tom: "ESPERA", titulo: "Falta provar que o dinheiro chega", texto: "Faça uma cobrança de teste e pague com o Pix do seu banco. Quando a parte do CTG cair nesta conta, a inscrição pela internet é liberada sozinha." };
+}
+const PARTE: Record<ParteConta, string> = { PENDENTE: "falta enviar", EM_ANALISE: "em análise", APROVADA: "aprovado", RECUSADA: "recusado" };
+export type Etapa = { nome: string; situacao: string; tom: Quadro["tom"] };
+/** As partes que o Asaas analisa. Antes do primeiro aviso dele, não há o que mostrar. */
+export function etapasDaConta({ dados_comerciais, conta_bancaria, documentos }: ContaRecebimento): Etapa[] {
+  const partes = [["Dados do CTG", dados_comerciais], ["Conta bancária para saque", conta_bancaria], ["Documentos", documentos]] as const;
+  if (partes.every(([, parte]) => parte === null)) return [];
+  return partes.map(([nome, parte]) => ({ nome, situacao: parte ? PARTE[parte] : "sem aviso ainda", tom: parte === "APROVADA" ? "CERTO" : parte === "RECUSADA" ? "FALHA" : "ESPERA" }));
+}
+/** Avisos que valem mesmo com a conta aprovada. */
+export function lembretesDaConta({ situacao, confirmacao_anual, encerra_em }: ContaRecebimento): string[] {
+  if (situacao === "ENCERRADA") return [];
+  return [...(confirmacao_anual === "VENCENDO" ? ["O Asaas pede que os dados do CTG sejam confirmados uma vez por ano, no painel dele, e o prazo está acabando. Se você já confirmou, pode desconsiderar."] : []),
+    ...(encerra_em ? [`O Asaas marcou o encerramento desta conta para ${dataBrasileira(encerra_em)}. Fale com o Asaas ou ligue outra conta antes disso.`] : [])];
+}
+
+/** Com a cobrança neste estado, a tela oferece gerar outra. */
+export const testeEncerrado = (teste: CobrancaTeste | null) => !teste || !["CRIANDO", "ABERTA"].includes(teste.status);
+export function quadroDoTeste({ status, repasse, valor_centavos: valor, repasse_centavos: parte, liquido_centavos: liquido, vence_em, paga_em }: CobrancaTeste): Quadro {
+  if (status === "CRIANDO") return { tom: "ESPERA", titulo: "Gerando o Pix…", texto: "Pode levar alguns segundos." };
+  if (status === "FALHOU") return { tom: "FALHA", titulo: "O Pix de teste não saiu", texto: "Tente de novo. Nada foi cobrado." };
+  if (status === "CANCELADA") return { tom: "FALHA", titulo: "O teste foi cancelado no Asaas", texto: "Gere outro quando quiser." };
+  if (status === "VENCIDA") return { tom: "FALHA", titulo: "O Pix de teste venceu sem pagamento", texto: "Gere outro quando quiser." };
+  if (status === "ABERTA") return { tom: "ESPERA", titulo: `Pague ${reais(valor)} pelo Pix abaixo`, texto: `Vale até ${dataBrasileira(vence_em)}. Desse valor, ${reais(parte)} vão para a conta do CTG e o resto fica reservado para a taxa do Asaas.` };
+  const pago = `Pago${paga_em ? ` em ${quando(paga_em)}` : ""}.`, taxa = liquido === null ? "" : ` O Asaas ficou com ${reais(valor - liquido)} de taxa.`;
+  if (repasse === "RECUSADO") return { tom: "FALHA", titulo: "O Pix foi pago, mas a parte do CTG não chegou", texto: `${pago} O Asaas não aceitou repassar para esta conta. Avise a administração do sistema: conta que não foi aberta por aqui pode precisar de liberação dela no Asaas.` };
+  if (repasse === "FEITO") return { tom: "CERTO", titulo: "O dinheiro chegou", texto: `${pago} ${reais(parte)} foram para a conta do CTG.${taxa}` };
+  return { tom: "ESPERA", titulo: "Pix pago, esperando o repasse", texto: `${pago} Falta o Asaas confirmar que a parte do CTG caiu na conta.` };
+}
+/** Para a administração: o que foi reservado para a taxa e o que o provedor cobrou de verdade. */
+export function taxaDoTeste({ valor_centavos: valor, repasse_centavos: parte, liquido_centavos: liquido }: CobrancaTeste): { texto: string; faltou: boolean } | null {
+  if (liquido === null) return null;
+  const prevista = valor - parte, real = valor - liquido, faltou = real > prevista;
+  return { faltou, texto: `Taxa do Pix no teste: ${reais(real)}. Reservado na configuração: ${reais(prevista)}.${faltou ? " A diferença sai da parte da plataforma: corrija a taxa configurada antes de vender." : ""}` };
+}
+
+const SITUACAO: Record<ContaRecebimento["situacao"], string> = { PENDENTE: "esperando os documentos", EM_ANALISE: "em análise no Asaas", APROVADA: "aprovada", RECUSADA: "recusada pelo Asaas", ENCERRADA: "encerrada pelo Asaas" };
+const ORIGEM: Record<ContaRecebimento["origem"], string> = { ABERTA: "Conta aberta pelo patrão, por este sistema", ENCONTRADA: "O Asaas já tinha uma conta deste CNPJ, e ela foi aproveitada", INFORMADA: "Conta que o CTG já tinha, informada pelo patrão" };
+/** A mesma conta, contada para quem administra o sistema e não mexe nela. */
+export function resumoDaConta(conta: ContaRecebimento | null): string {
+  if (!conta) return "O patrão ainda não ligou a conta do Asaas. Ele faz isso no painel, em Meu CTG.";
+  if (conta.pedido !== "PRONTA") return conta.pedido === "CRIANDO" ? "O patrão está abrindo a conta agora." : "O pedido de abertura não terminou. O patrão tenta de novo no painel, em Meu CTG.";
+  const { origem, situacao, confirmacao_anual } = conta;
+  // Em conta que não nasceu aqui, o Asaas não avisa a situação: "esperando os documentos" seria invenção.
+  return `${ORIGEM[origem]}: ${confirmacao_anual === "VENCIDA" ? "os dados venceram e o CTG precisa confirmar no Asaas" : origem !== "ABERTA" && situacao === "PENDENTE" ? "falta a cobrança de teste" : SITUACAO[situacao]}.`;
+}
+export const podeConfirmar = ({ situacao, confirmacao_anual }: ContaRecebimento) => situacao !== "ENCERRADA" && (situacao !== "APROVADA" || confirmacao_anual === "VENCIDA");

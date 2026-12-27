@@ -1,0 +1,89 @@
+/* Portal público: celular primeiro, lido no sol e com internet fraca. Sem fonte, imagem ou biblioteca de fora. */
+.portal { min-height: 100vh; display: flex; flex-direction: column; font-size: 17px; }
+.portal h1, .portal h2, .portal h3 { line-height: 1.2; text-wrap: balance; }
+.portal p { text-wrap: pretty; }
+.portal-topo { background: var(--verde); color: #fffaf0; padding: 24px 16px 22px; }
+.portal-topo > * { max-width: 760px; margin-inline: auto; }
+.portal-topo p { margin-block: 0; font-size: 16px; }
+.portal-topo h1 { font-size: clamp(26px, 6.5vw, 38px); letter-spacing: -.02em; margin-block: 4px 8px; }
+.portal-abas { position: sticky; top: 0; z-index: 2; background: var(--verde); display: flex; justify-content: center; padding: 0 16px; }
+.portal-abas a { flex: 1; max-width: 380px; padding: 14px 8px 10px; border-bottom: 4px solid transparent; color: #fffaf0; font-weight: 700; text-align: center; text-decoration: none; }
+.portal-abas a[aria-current] { border-color: #d9b65c; }
+.portal main { flex: 1; width: 100%; max-width: 792px; margin-inline: auto; padding: 20px 16px 40px; display: grid; gap: 16px; align-content: start; }
+.portal .portal-recado { align-content: center; text-align: center; }
+.portal-rodape { padding: 20px 16px 32px; text-align: center; font-size: 15px; color: #465348; }.portal-rodape p { margin: 0 auto; max-width: 60ch; }
+.portal a:focus-visible, .portal textarea:focus-visible, .portal summary:focus-visible { outline: 3px solid #b7933a; outline-offset: 3px; }
+.portal-abas a:focus-visible { outline-offset: -5px; }
+
+.portal .cartao { min-width: 0; margin: 0; background: #fcfaf6; border: 1px solid var(--borda); border-radius: 12px; padding: 20px 18px; }
+.portal .cartao h2 { margin: 0 0 8px; font-size: 23px; color: var(--verde); }
+.portal .cartao h3 { margin: 22px 0 8px; font-size: 18px; }
+.portal .cartao > p:last-child, .portal .cartao > p:first-child { margin-bottom: 0; }
+.portal :is(.nota, .marca-asaas) { margin: 8px 0; font-size: 15px; color: #465348; }
+.portal .aviso { margin: 12px 0; padding: 12px 14px; border-radius: 8px; background: #e5eee2; }.portal .aviso p { margin: 6px 0 0; }.portal .aviso ul { margin: 6px 0 0; padding-left: 20px; }
+.portal .aviso-atencao { background: #fbe9c4; color: #4a3405; }
+.portal .link { display: inline-block; min-height: 44px; padding: 8px 4px; border: 0; background: none; color: #164c2b; font-weight: 700; text-decoration: underline; }
+.portal .principal, .portal .secundario { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; text-align: center; text-decoration: none; }
+.portal .enviar { width: 100%; font-size: 19px; }
+.portal .botoes { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; }
+
+/* Formulário */
+.portal fieldset { min-width: 0; margin: 20px 0 0; padding: 0; border: 0; }
+.portal .semborda { margin: 0; }
+.portal legend { padding: 0; margin-bottom: 8px; font-size: 19px; font-weight: 700; }
+.portal label:not(.opcao, .marcar) { display: grid; gap: 5px; margin-top: 12px; font-weight: 700; font-size: 16px; }
+.portal input:not([type="radio"], [type="checkbox"]), .portal select, .portal textarea { width: 100%; min-width: 0; min-height: 50px; padding: 10px 12px; border: 1px solid #8b7f6d; border-radius: 8px; background: #fff; color: var(--texto); font: inherit; font-size: 17px; font-weight: 400; }
+.portal input[type="radio"], .portal input[type="checkbox"] { width: 24px; height: 24px; flex: none; margin: 0; accent-color: var(--verde); }
+.portal .opcao { display: flex; align-items: center; gap: 12px; min-height: 60px; margin-top: 8px; padding: 10px 14px; border: 1px solid #a99b89; border-radius: 10px; background: #fff; cursor: pointer; }
+.portal .opcao > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }.portal .opcao small { display: block; font-size: 15px; color: #465348; }.portal .opcao > b { text-align: right; font-variant-numeric: tabular-nums; }.portal .opcao > b small { font-weight: 400; }
+.portal .opcao:has(:checked) { border-color: var(--verde); box-shadow: inset 0 0 0 1px var(--verde); background: #edf3ea; }
+.portal .opcao:has(:disabled) { background: #f1ebe0; cursor: not-allowed; }
+.portal .opcao-destaque { border-width: 2px; border-color: var(--verde); }
+.portal .opcao-simples { min-height: 50px; }
+.portal .lacador, .portal .responsavel { border: 1px solid var(--borda); border-radius: 10px; padding: 4px 14px 16px; }
+.portal .lacador > legend { padding: 0 6px; margin-left: -6px; }
+.portal .responsavel { background: #fff; }.portal .responsavel > legend { font-size: 17px; padding: 0 6px; margin-left: -6px; }
+.portal .termo { margin: 14px 0 0; font-size: 16px; }
+.portal .marcar { display: flex; align-items: flex-start; gap: 12px; margin-top: 8px; padding: 8px 0; min-height: 44px; font-weight: 700; cursor: pointer; }
+.portal details { margin-top: 14px; }.portal summary { min-height: 44px; display: list-item; padding: 9px 0; cursor: pointer; color: #164c2b; font-weight: 700; }
+.portal .entidade ul { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid #a99b89; border-radius: 8px; overflow: hidden; }
+.portal .entidade li + li { border-top: 1px solid var(--borda); }.portal .entidade li button { width: 100%; min-height: 50px; padding: 10px 12px; border: 0; background: #fff; color: var(--texto); text-align: left; }
+.portal .entidade li button:focus-visible { outline-offset: -4px; }
+.portal .entidade-escolhida { margin: 16px 0 0; }.portal .entidade-escolhida > span { display: block; font-weight: 700; font-size: 16px; }
+.portal .avisos { outline: none; margin-top: 16px; }.portal .avisos:focus-visible { outline: 3px solid #b7933a; outline-offset: 3px; }
+.portal .guardadas { list-style: none; margin: 0; padding: 0; }.portal .guardadas a { display: block; padding: 10px 0; color: #164c2b; }
+
+/* Pagamento */
+.portal .situacao { border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }.portal .cartao .situacao h2 { margin: 0; color: inherit; }.portal .situacao p { margin: 4px 0 0; }
+.portal .situacao-espera { background: #e9e2d3; }.portal .situacao-certo { background: #1d5a35; color: #fff; }.portal .situacao-atencao { background: #fbe9c4; color: #4a3405; }
+.portal dl { margin: 0; }.portal dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--borda); }.portal dt { color: #465348; }.portal dd { margin: 0; font-weight: 700; text-align: right; }
+.portal .codigo { font-size: 28px; letter-spacing: .03em; }
+.portal .pix textarea { font-size: 15px; overflow-wrap: anywhere; resize: none; }.portal .pix .enviar { margin-top: 12px; }.portal .pix p { min-height: 1.45em; margin: 8px 0; }
+.portal figure { margin: 8px 0 0; text-align: center; }.portal .qr { width: min(280px, 100%); height: auto; border-radius: 8px; }.portal figcaption { font-size: 15px; color: #465348; }
+.portal .codigo-gigante { background: #fff; color: #000; border: 4px solid #000; border-radius: 12px; padding: 20px 16px; text-align: center; outline-offset: 3px; }
+.portal .codigo-gigante strong { display: block; font: 700 clamp(84px, 27vw, 190px)/1.05 ui-monospace, Consolas, "Courier New", monospace; letter-spacing: .02em; }.portal .codigo-gigante p { margin: 6px 0; font-weight: 700; }
+
+/* Placar */
+.portal .volta { margin: 0; }.portal .volta strong { display: block; }
+.portal .integrante { display: block; }.portal .proximas .integrante { display: inline; }.portal .proximas .integrante + .integrante::before { content: " · "; }
+.portal .marcas { display: inline-flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+.portal .marca { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid #8b7f6d; border-radius: 6px; font-style: normal; font-weight: 700; }
+.portal .marca-positiva { background: #1d5a35; border-color: #1d5a35; color: #fff; }.portal .marca-negativa { background: #a23b24; border-color: #a23b24; color: #fff; }
+.portal .na-brete { margin-top: 16px; padding: 14px; border-radius: 10px; background: var(--verde); color: #fffaf0; }.portal .cartao .na-brete h3 { margin: 0 0 6px; }.portal .na-brete h3 small { font-weight: 400; }.portal .na-brete p { margin: 6px 0 0; }
+.portal .na-brete ul { list-style: none; margin: 0; padding: 0; }.portal .na-brete li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }.portal .na-brete li[aria-current] > span:first-child { font-weight: 700; text-decoration: underline; text-decoration-color: #d9b65c; text-decoration-thickness: 3px; text-underline-offset: 5px; }
+.portal .na-brete .marca { border-color: #9db3a3; }.portal .na-brete .marca-positiva { background: #dff3e2; border-color: #dff3e2; color: #12401f; }.portal .na-brete .marca-negativa { background: #f7d3c9; border-color: #f7d3c9; color: #6d1f0e; }
+.portal .proximas ol, .portal .resultado ol { list-style: none; margin: 0; padding: 0; }.portal .proximas li, .portal .resultado li { display: flex; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--borda); }.portal .proximas small { flex: none; color: #465348; }
+.portal .resultado li > b { flex: none; min-width: 2.2em; font-size: 20px; }.portal .resultado small { display: block; color: #465348; }
+.portal .classificacao table { width: 100%; border-collapse: collapse; }.portal .classificacao th { padding: 6px 0; text-align: right; font-size: 15px; color: #465348; }.portal .classificacao th:first-child { text-align: left; }
+.portal .classificacao td { padding: 10px 0 10px 12px; border-top: 1px solid var(--borda); vertical-align: top; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }.portal .classificacao td:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.portal .classificacao td b { font-size: 20px; }.portal .classificacao td small { display: block; color: #465348; }.portal .classificacao td .selo { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 6px; background: #e9e2d3; color: var(--texto); font-weight: 700; }
+.portal .classificacao td .selo-segue, .portal .classificacao td .selo-campea { background: #d9edda; color: #174a25; }
+.portal .classificacao .secundario { width: 100%; margin-top: 14px; }.portal .classificacao .nota .link { margin-right: 10px; }
+.portal .patrocinadores { text-align: center; }.portal .patrocinadores h2 { margin: 8px 0; font-size: 16px; color: #465348; }.portal .patrocinadores ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.portal .patrocinadores li { display: grid; place-items: center; width: 150px; height: 80px; padding: 10px; border: 1px solid var(--borda); border-radius: 10px; background: #fff; }.portal .patrocinadores img { max-width: 100%; max-height: 58px; object-fit: contain; }
+
+@media (min-width: 600px) {
+  .portal .cartao { padding: 26px 28px; }
+  .portal .lacador, .portal .responsavel, .portal .dois-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .portal .lacador > :is(.nota, .responsavel, details), .portal .responsavel > :is(.termo, .marcar) { grid-column: 1 / -1; }
+}

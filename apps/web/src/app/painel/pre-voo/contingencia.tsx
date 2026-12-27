@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { FileText } from "lucide-react";
 import { v7 } from "uuid";
-import { ehRegistro, origem, requisitar } from "../../../lib/api";
+import { ehRegistro, origemDoHub, requisitar } from "../../../lib/api";
 import { salvarArquivo } from "../../../lib/contingencia-narrador";
 
 type Arquivos = { prova: Record<string, unknown>; confirmacao_id: string; pdf: Blob; csv: Blob };
@@ -33,7 +33,7 @@ export function TesteContingencia({ rodeio, token, pronto, aoConfirmar }: Props)
   const gerar = () => executar(async () => {
     if (!crypto.subtle) throw new Error("Use um navegador atualizado em conexão segura para conferir os arquivos.");
     setArquivos(null); setCodigo("");
-    const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+    const hub = origemDoHub();
     const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
     if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
     const provaId = v7();

@@ -87,7 +87,7 @@ it("exige PIN e prévia atual antes de aplicar corte e criar a próxima classifi
       await expect(consulta.execute({ sql: "INSERT INTO voltas_baterias (id, tenant_id, modalidade_id, cancha_id, numero_volta, status, created_at) VALUES (?, ?, ?, ?, 9, 'HOMOLOGADA', ?)", args: [v7(), tenantId, modalidadeId, canchaId, new Date().toISOString()] })).rejects.toThrow();
       expect((await banco.select().from(inscricoes).where(eq(inscricoes.id, primeira.inscricao_id)))[0]?.eliminado).toBe(0);
       expect((await banco.select().from(inscricoes).where(eq(inscricoes.id, segunda.inscricao_id)))[0]?.eliminado).toBe(1);
-      expect(await banco.select().from(audit_logs).where(eq(audit_logs.registro_id, volta_id))).toMatchObject([{ acao: "HOMOLOGAR_VOLTA", pin_verificado: 1, motivo: certo.motivo }]);
+      expect(await banco.select().from(audit_logs).where(eq(audit_logs.registro_id, volta_id)).orderBy(audit_logs.created_at)).toMatchObject([{ acao: "SORTEAR_ORDEM", pin_verificado: 0, valor_novo_json: expect.stringMatching(/^\{"equipes":\d+,"cancha":"Cancha Principal"\}$/) }, { acao: "HOMOLOGAR_VOLTA", pin_verificado: 1, motivo: certo.motivo }]);
       expect(await banco.select().from(homologacao_pin).where(eq(homologacao_pin.client_mutation_id, certo.client_mutation_id))).toMatchObject([{ acao: "HOMOLOGAR_VOLTA", volta_id }]);
       const [evento] = await banco.select().from(local_event_store).where(eq(local_event_store.client_mutation_id, certo.client_mutation_id));
       expect(evento?.event_type).toBe("VOLTA_HOMOLOGADA_PIN");

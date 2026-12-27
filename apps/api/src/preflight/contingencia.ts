@@ -11,6 +11,7 @@ import { repetirTransacao } from "../db/transacao.js";
 import { validarAutorizacaoColeta } from "./autorizacao-coleta.js";
 import { conferirAtor, conferirProvaTecnica, ErroPreVoo, lerEmPreparacao } from "./conferencia.js";
 import { executarEnsaio } from "./ensaio.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const PAPEIS = ["PATRAO", "DIRETOR_CAMPEIRO", "SECRETARIA"] as const;
@@ -51,12 +52,12 @@ export function registrarTesteContingencia(api: FastifyInstance, diretorio: stri
   });
 }
 
-export function registrarConfirmacaoContingencia(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarConfirmacaoContingencia(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/rodeios/:id/preflight/confirmar-contingencia", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params), pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success) return reply.code(422).send({ erro: "Confira o código do arquivo e a solicitação." });
     const sessao = await exigirSessao(banco, request, [...PAPEIS], params.data.id);
-    const emissor = credenciais.find((item) => item.tenantId === sessao.tenantId);
+    const emissor = await credenciais.doComputador(sessao.tenantId, pedido.data.prova.conteudo.device_id);
     if (!emissor) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const { prova, client_mutation_id, codigo_arquivo } = pedido.data, c = prova.conteudo, codigoHash = resumir(codigo_arquivo);
     const hash = resumir(JSON.stringify(["confirmar-contingencia-v1", params.data.id, sessao.actorId, prova, codigoHash]));

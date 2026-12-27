@@ -11,10 +11,15 @@ import { emitirInterno } from "../realtime/salas.js";
 import { aplicarJulgamento, ErroApuracao } from "./apurar.js";
 import { aplicarDesfazer } from "./desfazer.js";
 import { confirmacaoConsultaSchema, montarConfirmacao, recusarHistoricoDivergente } from "./estado-jurado.js";
+import { resumoDoJulgamento } from "./julgamentos.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const entradaSchema = z.strictObject({ julgamento: julgamentoSchema, cancelamento: cancelamentoLocalSchema });
+export const resumoDoDesfazer = (canchaId: string, juizId: string, entrada: z.infer<typeof entradaSchema>) =>
+  createHash("sha256").update(JSON.stringify(["desfazer-offline", canchaId, juizId, entrada])).digest("hex");
 const respostaSchema = z.strictObject({ julgamento_id: uuidV7Schema, julgamento_ativo_id: uuidV7Schema, conflito: z.boolean(), proxima_inscricao_id: uuidV7Schema.nullable(), desfeito: z.boolean() });
+/** A equipe continua a mesma na vez: a armada foi desfeita junto. */
+export const respostaDoDesfazer = (decisao: Awaited<ReturnType<typeof aplicarJulgamento>>, desfeito: boolean) => respostaSchema.parse({ ...decisao, proxima_inscricao_id: null, desfeito });
 
 /** Registra um julgamento e seu desfazer local juntos, sem publicar o resultado na mídia. */
 export function registrarDesfazerOffline(api: FastifyInstance, banco: Banco): void {
@@ -31,8 +36,8 @@ export function registrarDesfazerOffline(api: FastifyInstance, banco: Banco): vo
     if (!cancha) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const sessao = await exigirSessao(banco, request, ["JUIZ", "JUIZ_CHEFE"], cancha.rodeio_id);
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
-    const hashJulgamento = createHash("sha256").update(JSON.stringify(["julgar", cancha.id, sessao.actorId, julgamento])).digest("hex");
-    const hashCancelamento = createHash("sha256").update(JSON.stringify(["desfazer-offline", cancha.id, sessao.actorId, corpo.data])).digest("hex");
+    const hashJulgamento = resumoDoJulgamento(cancha.id, sessao.actorId, julgamento);
+    const hashCancelamento = resumoDoDesfazer(cancha.id, sessao.actorId, corpo.data);
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async tx => {
         const [original] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, julgamento.client_mutation_id));
@@ -56,7 +61,7 @@ export function registrarDesfazerOffline(api: FastifyInstance, banco: Banco): vo
         if (!decisao.conflito) await aplicarDesfazer(tx, { ...desfazer, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: julgamento.device_id });
         const par = { julgamento: evento, desfazer: { ...desfazer, client_mutation_id: cancelamento.client_mutation_id }, decisao, desfeito: !decisao.conflito };
         await tx.insert(local_event_store).values({ tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_user_id: sessao.actorId, device_id: julgamento.device_id, client_mutation_id: julgamento.client_mutation_id, event_type: "JULGAMENTO_OFFLINE_DESFEITO", payload_json: JSON.stringify(par), occurred_at: agora });
-        const dados = respostaSchema.parse({ ...decisao, proxima_inscricao_id: null, desfeito: !decisao.conflito });
+        const dados = respostaDoDesfazer(decisao, !decisao.conflito);
         await tx.insert(mutation_receipts).values({ client_mutation_id: cancelamento.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hashCancelamento, result_json: JSON.stringify(dados), created_at: agora });
         return { status: 201, dados, replay: false } as const;
       }));

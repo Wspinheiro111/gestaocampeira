@@ -1,18 +1,20 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
+import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { cobrancas_online, hub_authorities, inscricoes, openDatabase, rodeios, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
 import type { Pagamentos } from "../adapters/index.js";
+import type { AvisoConta } from "../adapters/contas.js";
 import { AssinaturaInvalida, AvisoIlegivel } from "../adapters/pagamento.js";
 import type { AvisoPagamento } from "../adapters/pagamento.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
 import { anotarEntrada } from "../sync/entradas.js";
+import { aplicarAvisoConta, aplicarAvisoTeste, localizarTeste } from "./recebimento.js";
+import type { Conclusao } from "./recebimento.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
-type Situacao = "APLICADO" | "AGUARDANDO_HUB" | "IGNORADO" | "CONFERIR" | "DESCONHECIDO";
-type Conclusao = { situacao: Situacao; detalhe: string };
 const ESTADO: Readonly<Record<string, string>> = { PENDENTE: "ainda não paga", PAGO: "já paga", CANCELADO: "cancelada", ESTORNADO: "estornada", CONVERTIDO_CREDITO: "convertida em crédito" };
 const estado = (status: string) => ESTADO[status] ?? "em outra situação";
 
@@ -39,6 +41,7 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
   const encerrar = async () => { if (cobranca.status !== "ENCERRADA") await tx.update(cobrancas_online).set({ status: "ENCERRADA", reservada_ate: null, updated_at: recebidoEm }).where(eq(cobrancas_online.transacao_id, transacao.id)); };
   if (aviso.sentido === "INFORMATIVO") return { situacao: "IGNORADO", detalhe: "Aviso sem efeito na inscrição." };
   if (transacao.gateway_payment_id !== null && transacao.gateway_payment_id !== aviso.gateway_payment_id) return { situacao: "CONFERIR", detalhe: "O provedor tem outra cobrança para a mesma inscrição; confira se houve pagamento em dobro." };
+  if (aviso.sentido === "REPASSE") return { situacao: "CONFERIR", detalhe: "O provedor não depositou a parte da entidade como previsto; confira o repasse no painel dele." };
   if (aviso.sentido === "CONFERIR") return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
 
   if (aviso.sentido === "PAGO") {
@@ -89,42 +92,69 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
   return { situacao: "APLICADO", detalhe: "Cobrança cancelada." };
 }
 
+type Resposta = { situacao: Conclusao["situacao"] | "REPETIDO"; tipo: string };
+
 export function registrarWebhooks(api: FastifyInstance, banco: Banco, pagamentos: Pagamentos | undefined): void {
   void api.register(async (rotas) => {
     // A assinatura cobre os bytes recebidos; interpretar antes de conferir mudaria o conteúdo assinado.
     rotas.addContentTypeParser("application/json", { parseAs: "buffer" }, (_request, corpo, pronto) => { pronto(null, corpo); });
-    rotas.post("/api/v1/financeiro/webhooks/:provider", { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
-      const params = z.object({ provider: z.enum(["sandbox", "asaas"]) }).safeParse(request.params);
-      if (!params.success || !pagamentos || pagamentos.adapter.provider.toLowerCase() !== params.data.provider) return reply.code(404).send({ erro: "Provedor de pagamento não configurado." });
+    const opcoes = { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } };
+
+    /** O provedor reenvia o que não teve resposta de sucesso: o mesmo evento não pode valer duas vezes. */
+    const umaVez = (provider: string, evento_id: string, aplicar: (tx: Transacao, recebidoEm: string) => Promise<Conclusao["situacao"]>) => repetirTransacao(() => banco.transaction(async (tx): Promise<Resposta["situacao"]> => {
+      const [anterior] = await tx.select({ id: webhooks_gateway.id }).from(webhooks_gateway).where(and(eq(webhooks_gateway.provider, provider), eq(webhooks_gateway.evento_id, evento_id)));
+      return anterior ? "REPETIDO" : aplicar(tx, new Date().toISOString());
+    }));
+    async function responder(request: FastifyRequest, reply: FastifyReply, receber: (corpo: Buffer) => Promise<Resposta>) {
       if (!Buffer.isBuffer(request.body)) return reply.code(422).send({ erro: "Aviso de pagamento ilegível." });
-      const { adapter } = pagamentos;
-      let aviso: AvisoPagamento;
-      try { aviso = adapter.lerAviso(request.headers, request.body); }
-      catch (erro) {
-        if (erro instanceof AssinaturaInvalida) return reply.code(401).send({ erro: "Aviso de pagamento sem assinatura válida." });
-        if (erro instanceof AvisoIlegivel) { request.log.warn({ id: request.id }, "Aviso de pagamento ilegível"); return reply.code(422).send({ erro: "Aviso de pagamento ilegível." }); }
-        throw erro;
-      }
       try {
-        const situacao = await repetirTransacao(() => banco.transaction(async (tx): Promise<Situacao | "REPETIDO"> => {
-          const [anterior] = await tx.select({ id: webhooks_gateway.id }).from(webhooks_gateway).where(and(eq(webhooks_gateway.provider, adapter.provider), eq(webhooks_gateway.evento_id, aviso.evento_id)));
-          if (anterior) return "REPETIDO";
-          const recebido_em = new Date().toISOString();
-          const localizada = await localizarTransacao(tx, adapter.provider, aviso);
-          const conclusao: Conclusao = localizada ? await aplicarAviso(tx, localizada, aviso, recebido_em)
-            : aviso.gateway_payment_id ? { situacao: "DESCONHECIDO", detalhe: "Cobrança não pertence a este sistema." } : { situacao: "IGNORADO", detalhe: "Aviso sem cobrança." };
-          await tx.insert(webhooks_gateway).values({
-            id: v7(), provider: adapter.provider, evento_id: aviso.evento_id, tipo: aviso.tipo, gateway_payment_id: aviso.gateway_payment_id, transacao_id: localizada?.transacao.id ?? null, tenant_id: localizada?.transacao.tenant_id ?? null,
-            rodeio_id: localizada?.transacao.rodeio_id ?? null, valor_centavos: aviso.valor_centavos, liquido_centavos: aviso.liquido_centavos, ...conclusao, recebido_em,
-          });
-          return conclusao.situacao;
-        }));
-        if (situacao === "CONFERIR" || situacao === "DESCONHECIDO") request.log.warn({ id: request.id, situacao, tipo: aviso.tipo }, "Aviso de pagamento exige conferência");
+        const { situacao, tipo } = await receber(request.body);
+        if (situacao === "CONFERIR" || situacao === "DESCONHECIDO") request.log.warn({ id: request.id, situacao, tipo }, "Aviso de pagamento exige conferência");
         return reply.header("cache-control", "no-store").send({ recebido: true, situacao });
       } catch (erro) {
+        if (erro instanceof AssinaturaInvalida) return reply.code(401).send({ erro: "Aviso de pagamento sem assinatura válida." });
+        if (erro instanceof AvisoIlegivel) { request.log.warn({ id: request.id }, "Aviso de pagamento ilegível"); return reply.code(422).send({ erro: "Aviso de pagamento ilegível." }); }
         if (erro instanceof BancoOcupado) return reply.header("retry-after", "2").code(503).send({ erro: "Banco ocupado; reenvie o aviso." });
         throw erro;
       }
+    }
+
+    rotas.post("/api/v1/financeiro/webhooks/:provider", opcoes, async (request, reply) => {
+      const params = z.object({ provider: z.enum(["sandbox", "asaas"]) }).safeParse(request.params);
+      if (!params.success || !pagamentos || pagamentos.adapter.provider.toLowerCase() !== params.data.provider) return reply.code(404).send({ erro: "Provedor de pagamento não configurado." });
+      const { adapter } = pagamentos;
+      return responder(request, reply, async (corpo) => {
+        const aviso: AvisoPagamento = adapter.lerAviso(request.headers, corpo);
+        const situacao = await umaVez(adapter.provider, aviso.evento_id, async (tx, recebido_em) => {
+          const localizada = await localizarTransacao(tx, adapter.provider, aviso);
+          const teste = localizada ? undefined : await localizarTeste(tx, aviso);
+          const conclusao: Conclusao = localizada ? await aplicarAviso(tx, localizada, aviso, recebido_em) : teste ? await aplicarAvisoTeste(tx, teste, aviso, recebido_em)
+            : aviso.gateway_payment_id ? { situacao: "DESCONHECIDO", detalhe: "Cobrança não pertence a este sistema." } : { situacao: "IGNORADO", detalhe: "Aviso sem cobrança." };
+          await tx.insert(webhooks_gateway).values({
+            id: v7(), provider: adapter.provider, evento_id: aviso.evento_id, tipo: aviso.tipo, gateway_payment_id: aviso.gateway_payment_id, transacao_id: localizada?.transacao.id ?? null, tenant_id: localizada?.transacao.tenant_id ?? null,
+            rodeio_id: localizada?.transacao.rodeio_id ?? null, conta_id: teste?.conta.id ?? null, valor_centavos: aviso.valor_centavos, liquido_centavos: aviso.liquido_centavos, ...conclusao, recebido_em,
+          });
+          return conclusao.situacao;
+        });
+        return { situacao, tipo: aviso.tipo };
+      });
+    });
+
+    // Cada conta de CTG avisa no próprio endereço, com o próprio token. Aqui não passa cobrança.
+    rotas.post("/api/v1/financeiro/webhooks/asaas/contas/:contaId", opcoes, async (request, reply) => {
+      const params = z.strictObject({ contaId: uuidV7Schema }).safeParse(request.params);
+      const contas = pagamentos?.contas;
+      if (!params.success || !contas) return reply.code(404).send({ erro: "Conta de recebimento não encontrada." });
+      const { contaId } = params.data;
+      return responder(request, reply, async (corpo) => {
+        const aviso: AvisoConta = contas.lerAviso(contaId, request.headers, corpo);
+        const situacao = await umaVez("ASAAS", aviso.evento_id, async (tx, recebido_em) => {
+          const conclusao = await aplicarAvisoConta(tx, contaId, aviso, recebido_em);
+          await tx.insert(webhooks_gateway).values({ id: v7(), provider: "ASAAS", evento_id: aviso.evento_id, tipo: aviso.tipo, conta_id: conclusao.situacao === "DESCONHECIDO" ? null : contaId, ...conclusao, recebido_em });
+          return conclusao.situacao;
+        });
+        return { situacao, tipo: aviso.tipo };
+      });
     });
   });
 }

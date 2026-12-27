@@ -1,0 +1,30 @@
+# A porta de entrada da nuvem. O certificado do endereço seguro é pedido e renovado aqui, sem ninguém mexer.
+{
+	admin off
+	email {$EMAIL}
+	servers {
+		protocols h1 h2
+		# Com um Traefik na frente, só se aceita ouvir quem é o visitante de quem entrega os pedidos dele. Sem ele, de ninguém: este endereço é o próprio contêiner.
+		trusted_proxies static {$QUEM_ENTREGA:127.0.0.1/32}
+	}
+}
+
+{$ENDERECO} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+		-X-Powered-By
+	}
+	@api path /api/* /socket.io/* /instalar
+	handle @api {
+		reverse_proxy api:3333
+	}
+	handle {
+		# Há rede de empresa e antivírus que trocam os parênteses do endereço por %28 e %29. O Next não reconhece o arquivo assim, e as páginas públicas ficariam sem o programa delas.
+		uri /_next/static/* replace %28 (
+		uri /_next/static/* replace %29 )
+		reverse_proxy telas:3000
+	}
+}

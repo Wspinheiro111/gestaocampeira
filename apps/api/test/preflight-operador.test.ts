@@ -11,21 +11,28 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { criarApi } from "../src/app.js";
 import { autorizacaoColetaSchema, validarAutorizacaoColeta } from "../src/preflight/autorizacao-coleta.js";
+import { cadastrarComputador, prepararPacote } from "./apoio-parque.js";
 
-it("autoriza operador a executar provas reais no Hub sem divulgar a credencial de serviço", async () => {
+it.each(["à mão", "com código"])("computador configurado %s: autoriza operador a executar provas reais no Hub sem divulgar a credencial de serviço", async (modo) => {
   const pasta = await mkdtemp(join(tmpdir(), "camp-coleta-operador-"));
   const urlCloud = pathToFileURL(join(pasta, "cloud.db")).href, urlHub = pathToFileURL(join(pasta, "hub.db")).href;
-  const token = "credencial-exclusiva-de-servico-para-teste-de-operador";
+  const manual = "credencial-exclusiva-de-servico-para-teste-de-operador";
   const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000003";
-  const patrao = "018f7f11-0000-7000-8000-000000000064", juiz = "018f7f11-0000-7000-8000-000000000067", device = v7();
+  const patrao = "018f7f11-0000-7000-8000-000000000064", juiz = "018f7f11-0000-7000-8000-000000000067";
+  const pacote = await prepararPacote();
+  let token = manual, device = v7();
   const opcoes = { jwtSecret: "segredo-exclusivo-do-teste-do-operador-maior-que-32-bytes", webOrigin: "http://localhost:3000" };
   let cloud: Awaited<ReturnType<typeof criarApi>> | undefined, hub: Awaited<ReturnType<typeof criarApi>> | undefined;
   try {
     for (const url of [urlCloud, urlHub]) execFileSync(process.execPath, ["--import", "tsx", "src/migrate.ts"], { cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)), env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url } });
     execFileSync(process.execPath, ["--import", "tsx", "src/seed.ts"], { cwd: fileURLToPath(new URL("../../../packages/db/", import.meta.url)), env: { ...process.env, NODE_ENV: "test", DATABASE_URL: urlCloud } });
     const { client, db } = await openDatabase({ url: urlCloud });
-    try { await db.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, rodeio)); } finally { client.close(); }
-    cloud = await criarApi({ ...opcoes, databaseUrl: urlCloud, hubSyncCredentials: [{ tenantId: tenant, token }] });
+    try {
+      await db.update(rodeios).set({ status: "INSCRICOES_ABERTAS" }).where(eq(rodeios.id, rodeio));
+      if (modo === "com código") ({ token, device } = await cadastrarComputador(db, tenant));
+    } finally { client.close(); }
+    const nuvem = modo === "com código" ? { instalacao: pacote.config } : { hubSyncCredentials: [{ tenantId: tenant, token }] };
+    cloud = await criarApi({ ...opcoes, databaseUrl: urlCloud, ...nuvem });
     const cloudUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
     hub = await criarApi({ ...opcoes, databaseUrl: urlHub, servico: "HUB", cloudApiUrl: cloudUrl, hubSyncToken: token, hubDeviceId: device });
     const hubUrl = await hub.listen({ host: "127.0.0.1", port: 0 });
@@ -64,5 +71,5 @@ it("autoriza operador a executar provas reais no Hub sem divulgar a credencial d
       expect(await banco.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, pedido.coleta_id))).toHaveLength(1);
       expect(await banco.select().from(hub_authorities).where(eq(hub_authorities.rodeio_id, rodeio))).toHaveLength(0);
     } finally { leitor.close(); }
-  } finally { await hub?.close(); await cloud?.close(); await rm(pasta, { recursive: true, force: true }); }
+  } finally { await hub?.close(); await cloud?.close(); await rm(pasta, { recursive: true, force: true }); await pacote.apagar(); }
 }, 45_000);

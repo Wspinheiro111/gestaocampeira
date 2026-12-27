@@ -9,12 +9,15 @@ type Leitor = Pick<Awaited<ReturnType<typeof openDatabase>>["db"], "select">;
 type Escopo = { tenant_id: string; rodeio_id: string };
 /** O papel pedido não existe ou ainda não pode sair. A API responde com a mensagem daqui. */
 export class ErroDocumento extends Error {
-  constructor(readonly statusCode: 404 | 409 | 503, mensagem: string) { super(mensagem); }
+  constructor(readonly statusCode: 404 | 409, mensagem: string) { super(mensagem); }
 }
+
+/** Falta de configuração é recusa certa, não dúvida: 503 faria a tela dizer que não sabe se gravou. */
+export const SEM_PORTAL = "O Hub está sem o endereço público do portal, que vai no QR Code do comprovante. Nada foi gravado. Peça para configurar PUBLIC_PORTAL_URL.";
 
 /** Lido do banco a cada via: a posição na fila anda e a sobra do crédito pode já ter sido gasta. Papel repetido não mostra número antigo. */
 export async function documentoDaInscricao(banco: Leitor, escopo: Escopo, inscricaoId: string, portalUrl: string | undefined): Promise<LinhaImpressa[]> {
-  if (!portalUrl) throw new ErroDocumento(503, "Configure o endereço público do portal para gerar o comprovante.");
+  if (!portalUrl) throw new ErroDocumento(409, SEM_PORTAL);
   const [linha] = await banco.select({ inscricao: inscricoes, modalidade: modalidades.nome, evento: rodeios.nome, slug: rodeios.slug, entidade: tenants.nome_entidade }).from(inscricoes)
     .innerJoin(modalidades, eq(modalidades.id, inscricoes.modalidade_id)).innerJoin(rodeios, eq(rodeios.id, inscricoes.rodeio_id)).innerJoin(tenants, eq(tenants.id, inscricoes.tenant_id))
     .where(and(eq(inscricoes.id, inscricaoId), eq(inscricoes.tenant_id, escopo.tenant_id), eq(inscricoes.rodeio_id, escopo.rodeio_id)));

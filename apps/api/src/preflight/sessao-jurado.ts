@@ -7,6 +7,7 @@ import { canchas, mutation_receipts, openDatabase, preflight_checklists, rodeios
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { evidenciaSchema, hashEvidencia, verificarEvidencia } from "./evidencias.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, cancha_id: uuidV7Schema });
@@ -28,13 +29,13 @@ export function validarSessaoJurado(entrada: unknown, token: string, deviceId: s
 }
 
 // Sessão efêmera limitada ao pré-voo: não autoriza julgamento nem acesso às salas do rodeio.
-export function registrarSessaoJurado(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
+export function registrarSessaoJurado(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.post("/api/v1/rodeios/:id/preflight/sessao-jurado", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
     const pedido = pedidoSchema.safeParse(request.body);
     if (!params.success || !pedido.success) return reply.code(422).send({ erro: "Confira os dados da cancha." });
     const sessao = await exigirSessao(banco, request, ["JUIZ", "JUIZ_CHEFE"], params.data.id);
-    const emissor = credenciais.find((item) => item.tenantId === sessao.tenantId);
+    const emissor = await credenciais.doPreVoo(sessao.tenantId, params.data.id);
     if (!emissor) return reply.code(503).send({ erro: "Credencial de serviço do Hub não configurada." });
     const hash = createHash("sha256").update(JSON.stringify(["sessao-jurado-preflight-v1", params.data.id, pedido.data.cancha_id, sessao.actorId])).digest("hex");
     try {

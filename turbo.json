@@ -1,6 +1,13 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
+    "build": {
+      "env": [
+        "NEXT_PUBLIC_*"
+      ],
+      "outputs": [],
+      "cache": false
+    },
     "typecheck": {
       "dependsOn": [
         "^typecheck"

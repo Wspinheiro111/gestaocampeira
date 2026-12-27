@@ -46,7 +46,11 @@ it("inscreve no balcão sem pré-fila, com cadastro simplificado, e a nuvem repe
   expect(await pendentes()).toHaveLength(0);
 
   const caixa = await abrirCaixa();
-  const pedido = { ...pagamento(caixa, "PIX"), ...equipe };
+  // A tela diz quanto cobrou. Preço alterado no meio do atendimento não vira cobrança diferente da combinada.
+  const desatualizado = await post(turbo, "SECRETARIA", { ...pagamento(caixa, "PIX"), ...equipe, valor_previsto_centavos: 11000 });
+  expect([desatualizado.statusCode, desatualizado.json()]).toEqual([409, { erro: "O valor da inscrição mudou no Hub. Confira o novo valor antes de receber." }]);
+  expect(await local.db.select().from(transacoes_financeiras)).toHaveLength(0);
+  const pedido = { ...pagamento(caixa, "PIX"), ...equipe, valor_previsto_centavos: 12000 };
   expect((await post(turbo, "JUIZ", pedido)).statusCode).toBe(403);
   expect((await hub.inject({ method: "POST", url: `/api/v1/${turbo}`, payload: pedido })).statusCode).toBe(401);
   // Durante o rodeio só o Hub recebe inscrição presencial.
@@ -82,6 +86,22 @@ it("inscreve no balcão sem pré-fila, com cadastro simplificado, e a nuvem repe
   expect(await retrato(nuvem)).toEqual(await retrato(local));
   expect(await nuvem.db.select().from(competidores).where(eq(competidores.cpf, MARIA.cpf))).toEqual([pessoa]);
 }, 30_000);
+
+it("sem o endereço do portal no Hub, recusa com certeza e aceita o mesmo pedido depois de configurado", async () => {
+  const { abrirCaixa, local, pendentes, post, reabrirHub, tokens } = await iniciar();
+  const pedido = { ...pagamento(await abrirCaixa()), modalidade_id: INDIVIDUAL, membros: [MARIA] }, antes = (await pendentes()).length;
+  const semPortal = await reabrirHub({ portalUrl: undefined });
+  try {
+    const recusa = await semPortal.inject({ method: "POST", url: `/api/v1/${turbo}`, headers: { authorization: `Bearer ${tokens.SECRETARIA}` }, payload: pedido });
+    // Um 503 faria a tela dizer que não sabe se gravou, com o dinheiro já na mão.
+    expect([recusa.statusCode, recusa.json().erro]).toEqual([409, expect.stringContaining("Nada foi gravado")]);
+  } finally { await semPortal.close(); }
+  expect(await local.db.select().from(competidores).where(eq(competidores.cpf, MARIA.cpf))).toHaveLength(0);
+  expect(await local.db.select().from(transacoes_financeiras)).toHaveLength(0);
+  expect(await pendentes()).toHaveLength(antes);
+  const aceita = await post(turbo, "SECRETARIA", pedido);
+  expect(aceita.statusCode, aceita.body).toBe(201);
+}, 60_000);
 
 it("exige responsável legal do menor e nascimento quando a categoria pede idade", async () => {
   const { local, nuvem, post, abrirCaixa, sincronizar, retrato } = await iniciar();
@@ -167,6 +187,32 @@ it("só reduz o descanso com aceite da secretaria, e registra a decisão", async
   expect(await retrato(nuvem)).toEqual(await retrato(local));
 }, 30_000);
 
+it("não usa equipe pulada para completar o descanso de quem é encaixado", async () => {
+  const { local, nuvem, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, sincronizar, retrato } = await iniciar((db) => pagar(db, INDIVIDUAL, 0, 4, { intervalo_minimo_descanso: 0 }));
+  const caixa = await abrirCaixa(), voltaId = await sortear(INDIVIDUAL);
+  await chamarPrimeira();
+  const [primeira, segunda] = await ordem(voltaId);
+  if (!primeira || !segunda) throw new Error("Fila incompleta.");
+  await julgar(voltaId, primeira.inscricao_id, "POSITIVA");
+  const pulo = await post(`canchas/${CANCHA}/pular`, "NARRADOR", { client_mutation_id: v7(), device_id: "narrador", volta_id: voltaId, inscricao_id: segunda.inscricao_id, motivo: "Não apareceu na brete" });
+  expect(pulo.statusCode, pulo.body).toBe(200);
+  const [integrante] = await integrantes(primeira.inscricao_id);
+  const [pessoa] = await local.db.select().from(competidores).where(eq(competidores.id, integrante?.competidor_id ?? ""));
+  if (!pessoa) throw new Error("Competidor ausente.");
+  await sincronizar();
+  for (const { db } of [local, nuvem]) await db.update(modalidades).set({ intervalo_minimo_descanso: 3 }).where(eq(modalidades.id, INDIVIDUAL));
+  // Até o fim da fila há três posições no meio, mas só duas equipes vão correr.
+  const equipe = { modalidade_id: INDIVIDUAL, membros: [{ cpf: pessoa.cpf, nome: pessoa.nome }] };
+  expect((await post(previa, "SECRETARIA", equipe)).json()).toMatchObject({ encaixe: { posicao: 5, equipes_na_frente: 2, descanso_reduzido: true } });
+  expect((await post(turbo, "SECRETARIA", { ...pagamento(caixa), ...equipe })).json()).toEqual({ erro: "Não há posição que respeite o descanso configurado." });
+  // Com mais uma equipe na fila o intervalo se completa, e a nuvem chega ao mesmo lugar.
+  expect((await post(turbo, "SECRETARIA", { ...pagamento(caixa), modalidade_id: INDIVIDUAL, membros: [MARIA] })).statusCode).toBe(201);
+  const aceita = await post(turbo, "SECRETARIA", { ...pagamento(caixa), ...equipe });
+  expect([aceita.statusCode, aceita.json().posicao]).toEqual([201, 6]);
+  await sincronizar();
+  expect(await retrato(nuvem)).toEqual(await retrato(local));
+}, 30_000);
+
 it("elimina na hora, vende uma recompra dentro da volta de corte e recusa a segunda", async () => {
   const { local, nuvem, post, abrirCaixa, sortear, chamarPrimeira, ordem, integrantes, julgar, sincronizar, retrato } = await iniciar((db) => pagar(db, DUELO, 0, 3, { intervalo_minimo_descanso: 0 }));
   const caixa = await abrirCaixa(), voltaId = await sortear(DUELO);
@@ -247,6 +293,11 @@ it("pede conferência quando o CPF contradiz o cadastro e registra só o nome do
   expect(pendencia.statusCode).toBe(409);
   expect(pendencia.json()).toEqual({ erro: "Confira o cadastro dos integrantes antes de receber o pagamento.", conferir: [{ cpf: pessoa.cpf, nome: pessoa.nome, campos: ["nome", "data_nascimento"] }] });
   expect((await post(previa, "SECRETARIA", { modalidade_id: INDIVIDUAL, membros: [informado] })).json()).toMatchObject({ integrantes: [{ nome: pessoa.nome, situacao: "CONFERIR", conferir: ["nome", "data_nascimento"] }] });
+  // Decidida a divergência, a prévia já confere a idade que vai valer: a recusa aparece antes de a equipe pagar.
+  const comDecisao = async (data_nascimento: string, decisao: string) => (await post(previa, "SECRETARIA", { modalidade_id: INDIVIDUAL, membros: [{ ...informado, data_nascimento }], conferencias: [{ cpf: pessoa.cpf, decisao }] })).json();
+  expect(await comDecisao(informado.data_nascimento, "USAR_INFORMADO")).toMatchObject({ integrantes: [{ nome: informado.nome, situacao: "COMPLETADO", conferir: [] }] });
+  expect(await comDecisao(anosAtras(12), "USAR_INFORMADO")).toEqual({ erro: "Confira a equipe, a idade e o consentimento do responsável." });
+  expect(await comDecisao(anosAtras(12), "MANTER_CADASTRO")).toMatchObject({ integrantes: [{ nome: pessoa.nome, situacao: "IGUAL" }] });
 
   const mantida = await inscrever(INDIVIDUAL, [{ cpf: pessoa.cpf, decisao: "MANTER_CADASTRO" }]);
   expect(mantida.statusCode, mantida.body).toBe(201);
@@ -307,7 +358,7 @@ it("completa o cadastro pelo CPF ou nome, com quem já participou de outros rode
     await db.insert(inscricao_membros).values({ id: v7(), inscricao_id: inscricao, competidor_id: antiga.id, ordem_na_equipe: 1 });
   });
   const buscar = (busca: string) => post(`rodeios/${RODEIO}/competidores/busca`, "SECRETARIA", { busca });
-  const esperado = { competidores: [{ cpf: antiga.cpf, nome: antiga.nome, data_nascimento: antiga.data_nascimento, genero: null, entidade_padrao_id: null, responsavel_registrado: false }] };
+  const esperado = { competidores: [{ cpf: antiga.cpf, nome: antiga.nome, data_nascimento: antiga.data_nascimento, genero: null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: false }] };
   const porNome = await buscar("conceicao av");
   expect(porNome.statusCode, porNome.body).toBe(200);
   expect(porNome.headers["cache-control"]).toBe("no-store");

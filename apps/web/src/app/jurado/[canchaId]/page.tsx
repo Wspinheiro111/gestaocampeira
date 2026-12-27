@@ -6,9 +6,10 @@ import { useParams, useSearchParams } from "next/navigation";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { v7, validate, version } from "uuid";
-import { ehRegistro, origem, requisitar } from "../../../lib/api";
+import { ehRegistro, origemDoHub, requisitar } from "../../../lib/api";
 import { medirAmbiente } from "../../../lib/ambiente-jurado";
 import type { AmbienteJurado } from "../../../lib/ambiente-jurado";
+import { SoNoParque } from "../../so-no-parque";
 
 const medidas: { campo: keyof AmbienteJurado; titulo: string }[] = [
   { campo: "contexto_seguro", titulo: "Conexão segura" }, { campo: "service_worker", titulo: "Service Worker" }, { campo: "armazenamento_local", titulo: "Armazenamento do aparelho" },
@@ -28,7 +29,7 @@ function TelaConexao() {
     if (timer.current) clearTimeout(timer.current); timer.current = null; socketAtual.current?.disconnect(); socketAtual.current = null;
     try {
       if (!uuid(rodeio) || !uuid(canchaId)) throw new Error("O endereço da cancha está incompleto. Peça à organização um novo link.");
-      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const hub = origemDoHub();
       const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
       if (!ativa.current) return;
       if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
@@ -65,7 +66,7 @@ function TelaConexao() {
     <p className="jurado-aviso">Esta tela só testa o aparelho; ela não registra armadas.</p>
     {uuid(canchaId) && uuid(rodeio) && <p><a href={`/jurado/${encodeURIComponent(canchaId)}/operacao?rodeio=${encodeURIComponent(rodeio)}`}>Abrir terminal do jurado</a></p>}
     {conectado ? <section className="jurado-codigo" aria-live="polite"><h2>Conectado ao Hub</h2><p>Mostre este código à organização:</p><strong>{codigo}</strong><p>Mantenha esta tela aberta e confirme em menos de um minuto. Após a expiração, conecte novamente.</p><button onClick={() => { if (timer.current) clearTimeout(timer.current); timer.current = null; socketAtual.current?.disconnect(); socketAtual.current = null; setConectado(false); setCodigo(""); setErro(""); }}>Encerrar conexão</button></section> :
-      <form onSubmit={conectar}><label>PIN do jurado<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} required /></label><button disabled={ocupado}>{ocupado ? "Conectando…" : "Conectar ao Hub"}</button></form>}
+      <SoNoParque><form onSubmit={conectar}><label>PIN do jurado<input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ""))} required /></label><button disabled={ocupado}>{ocupado ? "Conectando…" : "Conectar ao Hub"}</button></form></SoNoParque>}
     {ambiente && <section aria-label="Testes deste aparelho"><h2>Testes deste aparelho</h2><ul>{medidas.map(({ campo, titulo }) => <li key={campo}>{titulo}: <strong>{ambiente[campo] ? "funcionando" : "não funcionou"}</strong></li>)}</ul>
       {!Object.values(ambiente).every(Boolean) && <p>Sem os três itens o aparelho não lança armadas com a rede fora do ar. Abra o link pelo endereço HTTPS do rodeio, em um navegador atualizado e fora da navegação anônima.</p>}</section>}
     {erro && <p className="jurado-erro" role="alert">{erro}</p>}

@@ -38,3 +38,6 @@ export async function encerrar(servico) {
   if (timer) clearTimeout(timer);
   if (processo.exitCode === null) { try { if (process.platform === "win32") processo.kill("SIGKILL"); else process.kill(-processo.pid, "SIGKILL"); } catch { /* o grupo de teste já terminou */ } }
 }
+
+/** O que a pessoa estava vendo quando o roteiro parou: endereço, títulos e avisos. Sem o que ela digitou. */
+export const naTela = async pagina => pagina.isClosed() ? "página fechada" : pagina.evaluate(() => `${location.pathname} (${document.visibilityState})\n${[...document.querySelectorAll("h1, h2, [role=alert], [role=status], dialog[open]")].map(item => item.textContent.trim()).filter(Boolean).join(" | ").slice(0, 600)}`).catch(erro => `sem resposta da página: ${erro.message}`);

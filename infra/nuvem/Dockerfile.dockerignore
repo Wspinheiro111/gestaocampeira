@@ -1,0 +1,17 @@
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!.env.example
+data
+**/*.db
+**/*.db-wal
+**/*.db-shm
+validation/generated-baseline
+.git/logs
+.git/FETCH_HEAD
+.git/ORIG_HEAD

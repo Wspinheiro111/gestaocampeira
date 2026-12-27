@@ -4,13 +4,13 @@ import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
-import type { CanchaEventType } from "@gestao-campeira/contracts";
+import type { CanchaEventType, roleSchema } from "@gestao-campeira/contracts";
 import { canchas, local_event_store, mutation_receipts, openDatabase } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { avisarBrete } from "../realtime/brete.js";
 import { ErroApuracao } from "./apurar.js";
-import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, motivoFilaSchema, PAPEIS_FILA, puloEventoSchema, rechamadaEventoSchema } from "./fila.js";
+import { aplicarChamada, aplicarPulo, aplicarRechamada, chamadaEventoSchema, motivoFilaSchema, PAPEIS_FILA, PAPEIS_RECHAMADA, puloEventoSchema, rechamadaEventoSchema } from "./fila.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -22,16 +22,16 @@ const chamadaSchema = baseSchema.extend({ esperada: alvoSchema.optional() });
 const decisaoSchema = baseSchema.extend({ ...alvoSchema.shape, motivo: motivoFilaSchema });
 
 type Rota<E extends Pedido, R> = {
-  caminho: string; acao: string; evento: CanchaEventType; corpo: z.ZodType<E>; resultado: z.ZodType<R>;
+  caminho: string; acao: string; papeis: readonly z.infer<typeof roleSchema>[]; evento: CanchaEventType; corpo: z.ZodType<E>; resultado: z.ZodType<R>;
   aplicar: (tx: Transacao, contexto: Contexto, entrada: E) => Promise<R>;
 };
 
 export function registrarChamada(api: FastifyInstance, banco: Banco): void {
-  registrarRotaFila(api, banco, { caminho: "chamar-proximo", acao: "chamar-proximo", evento: "BRETE_PONTEIRO_ATUALIZADO", corpo: chamadaSchema, resultado: chamadaEventoSchema,
+  registrarRotaFila(api, banco, { caminho: "chamar-proximo", acao: "chamar-proximo", papeis: PAPEIS_FILA, evento: "BRETE_PONTEIRO_ATUALIZADO", corpo: chamadaSchema, resultado: chamadaEventoSchema,
     aplicar: (tx, { agora, ...escopo }, { esperada }) => aplicarChamada(tx, { ...escopo, chamado_em: agora, esperada }) });
-  registrarRotaFila(api, banco, { caminho: "pular", acao: "pular", evento: "INSCRICAO_PULADA_FILA", corpo: decisaoSchema, resultado: puloEventoSchema,
+  registrarRotaFila(api, banco, { caminho: "pular", acao: "pular", papeis: PAPEIS_FILA, evento: "INSCRICAO_PULADA_FILA", corpo: decisaoSchema, resultado: puloEventoSchema,
     aplicar: (tx, { agora, ...escopo }, { volta_id, inscricao_id, motivo }) => aplicarPulo(tx, { ...escopo, volta_id, inscricao_id, motivo, audit_id: v7(), pulado_em: agora }) });
-  registrarRotaFila(api, banco, { caminho: "rechamar", acao: "rechamar", evento: "INSCRICAO_RECHAMADA_FILA", corpo: decisaoSchema, resultado: rechamadaEventoSchema,
+  registrarRotaFila(api, banco, { caminho: "rechamar", acao: "rechamar", papeis: PAPEIS_RECHAMADA, evento: "INSCRICAO_RECHAMADA_FILA", corpo: decisaoSchema, resultado: rechamadaEventoSchema,
     aplicar: (tx, { agora, ...escopo }, { volta_id, inscricao_id, motivo }) => aplicarRechamada(tx, { ...escopo, volta_id, inscricao_id, motivo, audit_id: v7(), rechamada_em: agora }) });
 }
 
@@ -44,7 +44,7 @@ function registrarRotaFila<E extends Pedido, R>(api: FastifyInstance, banco: Ban
     try { await request.jwtVerify(); } catch { return reply.code(401).send({ erro: "Sessão inválida ou expirada." }); }
     const [cancha] = await banco.select().from(canchas).where(eq(canchas.id, params.data.canchaId));
     if (!cancha) return reply.code(404).send({ erro: "Cancha não encontrada." });
-    const sessao = await exigirSessao(banco, request, PAPEIS_FILA, cancha.rodeio_id);
+    const sessao = await exigirSessao(banco, request, rota.papeis, cancha.rodeio_id);
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const entrada = corpo.data;
     const hash = createHash("sha256").update(JSON.stringify([rota.acao, cancha.id, sessao.actorId, entrada])).digest("hex");

@@ -9,11 +9,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { encode } from "uqr";
 import { v7 } from "uuid";
 import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Cenário 13 da SPEC pelas telas reais: nuvem, processo do Hub e web atrás de HTTPS, com certificado e impressora TCP só deste teste.
 const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000003", cancha = v7(), device = v7();
+const desenhoQr = conteudo => encode(conteudo, { ecc: "M", border: 4 }).data.flatMap((linha, y) => linha.flatMap((escuro, x) => escuro ? [`M${x} ${y}h1v1h-1z`] : [])).join("");
 const capturas = process.env.CAPTURAS, credencial = "credencial-exclusiva-do-pre-voo-em-navegador", segredo = "chave-exclusiva-do-teste-e2e-sem-dados-reais";
 
 /** Mesmo papel do Caddy na rede do rodeio: termina o TLS e separa Hub e web pelo caminho. */
@@ -53,7 +55,7 @@ try {
   const origemWeb = `https://localhost:${portaPublica}`, origemApi = `https://localhost:${portaApi}`;
   const comBanco = (tarefa, url) => exec("pnpm", ["--filter", "@gestao-campeira/db", tarefa], { cwd: raiz, env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url }, timeout: 120_000 });
   await comBanco("db:migrate", urlNuvem); await comBanco("db:seed", urlNuvem); await comBanco("db:migrate", urlHub);
-  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
+  const consultar = (sql, ...valores) => { const leitura = new DatabaseSync(arquivo, { readOnly: true, timeout: 5000 }); try { return leitura.prepare(sql).all(...valores).map(linha => ({ ...linha })); } finally { leitura.close(); } };
   const db = new DatabaseSync(arquivo);
   try {
     db.prepare("update rodeios set status = 'INSCRICOES_ABERTAS' where id = ?").run(rodeio);
@@ -62,7 +64,7 @@ try {
   await exec("pnpm", ["--filter", "@gestao-campeira/web", "build"], { cwd: raiz, env: { ...process.env, NEXT_PUBLIC_HUB_API_URL: origemWeb, NEXT_PUBLIC_CLOUD_API_URL: origemApi }, timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
   impressora.listen(0, "127.0.0.1"); await once(impressora, "listening");
   nuvem = iniciar(["--filter", "@gestao-campeira/api", "start"], { DATABASE_URL: urlNuvem, PORT: String(portaNuvem), WEB_ORIGIN: origemWeb, JWT_SECRET: segredo, HUB_SYNC_CREDENTIALS: JSON.stringify([{ tenantId: tenant, token: credencial }]) });
-  hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { HUB_DATABASE_URL: urlHub, HUB_PORT: String(portaHub), WEB_ORIGIN: origemWeb, JWT_SECRET: segredo, CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, PRINTER_MODE: "TCP", PRINTER_TCP_HOST: "127.0.0.1", PRINTER_TCP_PORT: String(impressora.address().port) });
+  hub = iniciar(["--filter", "@gestao-campeira/hub-lan", "start"], { HUB_DATABASE_URL: urlHub, HUB_PORT: String(portaHub), WEB_ORIGIN: origemWeb, JWT_SECRET: segredo, CLOUD_API_URL: `http://127.0.0.1:${portaNuvem}`, HUB_SYNC_TOKEN: credencial, HUB_DEVICE_ID: device, PUBLIC_PORTAL_URL: "https://portal.exemplo.test", PRINTER_MODE: "TCP", PRINTER_TCP_HOST: "127.0.0.1", PRINTER_TCP_PORT: String(impressora.address().port) });
   web = iniciar(["--filter", "@gestao-campeira/web", "exec", "next", "start", "--port", String(portaWeb)], {});
   await Promise.all([aguardar(`http://127.0.0.1:${portaNuvem}/`, nuvem.processo), aguardar(`http://127.0.0.1:${portaHub}/`, hub.processo), aguardar(`http://127.0.0.1:${portaWeb}/`, web.processo)]);
   proxies.push(await proxyTls(certificado, portaPublica, url => /^\/(api|socket\.io)\//u.test(url) ? portaHub : portaWeb), await proxyTls(certificado, portaApi, () => portaNuvem));
@@ -84,6 +86,16 @@ try {
   await esperarSituacao("Banco de dados", "Pendente"); await capturar("1-sem-testes");
   assert.equal(await botao("Liberar rodeio para operação").isDisabled(), true);
   assert.equal(await botao("Gerar arquivos de contingência").isDisabled(), true);
+  // A trava é do serviço, não do botão: sem pré-voo, nem o patrão libera ou inicia o rodeio por fora da tela.
+  const pedirDireto = async (caminho, dados, token) => {
+    const resposta = await fetch(`http://127.0.0.1:${portaNuvem}/api/v1${caminho}`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(dados) });
+    return { status: resposta.status, corpo: await resposta.json() };
+  };
+  const { corpo: { token: doPatrao } } = await pedirDireto("/auth/login", { email: "patrao@sentinela.com.br", senha: "campeira123" });
+  const inicioNegado = await pedirDireto(`/rodeios/${rodeio}/iniciar-operacao`, { client_mutation_id: v7() }, doPatrao);
+  assert.deepEqual(inicioNegado, { status: 409, corpo: { erro: "O pré-voo precisa ser aprovado antes do início." } });
+  assert.equal((await pedirDireto(`/rodeios/${rodeio}/preflight`, { client_mutation_id: v7() }, doPatrao)).status, 409);
+  assert.deepEqual(consultar("select status, preflight_aprovado_em from rodeios where id = ?", rodeio), [{ status: "INSCRICOES_ABERTAS", preflight_aprovado_em: null }]);
   const testarBanco = async () => { await botao("Testar banco e ensaio").click(); await painel.getByText("Banco e ensaio conferidos e registrados na nuvem.", { exact: false }).waitFor(); await esperarSituacao("Ensaio de cinco armadas", "Registrado"); };
   await testarBanco();
 
@@ -98,6 +110,11 @@ try {
   const codigoTicket = Buffer.concat(pacotes).toString("latin1").match(/PV-[0-9A-F]{16}/)?.[0]; assert.ok(codigoTicket);
   await painel.getByLabel("Código impresso").fill(codigoTicket); await botao("Confirmar ticket").click();
   await esperarSituacao("Impressora térmica", "Registrado");
+
+  // Sem internet no tablet não há como mandar o link copiado: o código na tela leva ao mesmo endereço.
+  await painel.getByRole("combobox", { name: "Cancha", exact: true }).selectOption(cancha);
+  const codigoTela = painel.getByRole("img", { name: "QR Code do teste do tablet" }); await codigoTela.waitFor(); await capturar("2-codigo-do-tablet");
+  assert.equal(await codigoTela.locator("path").getAttribute("d"), desenhoQr(`${origemWeb}/jurado/${cancha}?rodeio=${rodeio}`));
 
   const testarTablet = async (opcoes, nome) => {
     const aparelho = await browser.newContext({ viewport: { width: 1024, height: 768 }, ...opcoes }); aparelho.setDefaultTimeout(30_000);
@@ -147,11 +164,11 @@ try {
 
   assert.equal(await botao("Iniciar operação").isDisabled(), true);
   await liberacao.getByRole("checkbox").check(); await botao("Iniciar operação").click();
-  await liberacao.getByRole("heading", { name: "Rodeio em andamento" }).waitFor(); await capturar("7-em-andamento");
+  await liberacao.getByRole("heading", { name: "Rodeio em andamento" }).waitFor(); assert.equal(await liberacao.getByRole("link", { name: "Ver o comando e se ele já assumiu" }).getAttribute("href"), `/painel/cadastro?rodeio=${rodeio}&area=computador`); await capturar("7-em-andamento");
   assert.equal(await botao("Reabrir pré-voo").count(), 0);
   assert.equal(consultar("select status from rodeios where id = ?", rodeio)[0].status, "EM_ANDAMENTO");
   const acoes = consultar("select acao, count(*) as total from audit_logs where rodeio_id = ? group by acao", rodeio);
-  assert.deepEqual(Object.fromEntries(acoes.map(({ acao, total }) => [acao, total])), { CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: 2, CONFIRMAR_CONTINGENCIA_PREFLIGHT: 1, CONFIRMAR_IMPRESSORA_PREFLIGHT: 1, LIBERAR_PREFLIGHT: 1, REABRIR_PREFLIGHT: 1 });
+  assert.deepEqual(Object.fromEntries(acoes.map(({ acao, total }) => [acao, total])), { CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: 2, CONFIRMAR_CONTINGENCIA_PREFLIGHT: 1, CONFIRMAR_IMPRESSORA_PREFLIGHT: 1, INICIAR_OPERACAO: 1, LIBERAR_PREFLIGHT: 1, REABRIR_PREFLIGHT: 1 });
   const guardado = await painel.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
   assert.ok(!guardado.includes("eyJ"), "A sessão não pode ficar gravada no navegador."); assert.ok(!guardado.includes(credencial));
   assert.deepEqual(errosPagina, []);

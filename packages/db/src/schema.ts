@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { sqliteTable, sqliteView, text, integer, real, check, index, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { sqliteTable, sqliteView, text, integer, real, check, index, primaryKey, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 export const tenants = sqliteTable("tenants", {
   id: text("id").primaryKey().notNull(),
@@ -525,6 +525,42 @@ export const hub_authorities = sqliteTable("hub_authorities", {
   claimed_at: text("claimed_at").notNull(),
 });
 
+// Material de recuperação: a carga que o Hub recebeu ao assumir o rodeio e os eventos como ele mandou. Com os dois, outro computador chega ao mesmo banco.
+// São cópias com dados pessoais, e por isso saem quando o rodeio termina. O histórico protegido continua nos recibos, na auditoria e nas tabelas de cada assunto.
+export const hub_cargas = sqliteTable("hub_cargas", {
+  rodeio_id: text("rodeio_id").primaryKey().notNull().references((): AnySQLiteColumn => rodeios.id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  device_id: text("device_id").notNull(),
+  snapshot_json: text("snapshot_json").notNull(),
+  gerada_em: text("gerada_em").notNull(),
+});
+
+export const hub_eventos = sqliteTable("hub_eventos", {
+  client_mutation_id: text("client_mutation_id").primaryKey().notNull().references((): AnySQLiteColumn => hub_sync_receipts.client_mutation_id),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  hub_seq: integer("hub_seq").notNull(),
+  evento_json: text("evento_json").notNull(),
+}, (t) => [unique("uq_hub_eventos_rodeio_id_hub_seq").on(t.rodeio_id, t.hub_seq)]);
+
+// Troca do computador do parque. Existe igual na nuvem e no Hub novo; o Hub antigo guarda a sua quando descobre que foi trocado, por isso a auditoria não é chave estrangeira.
+export const hub_substituicoes = sqliteTable("hub_substituicoes", {
+  device_novo: text("device_novo").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  rodeio_id: text("rodeio_id").notNull().references((): AnySQLiteColumn => rodeios.id),
+  device_anterior: text("device_anterior").notNull(),
+  // Último registro do Hub antigo que chegou à nuvem. O novo continua daqui.
+  ultima_seq: integer("ultima_seq").notNull(),
+  // Os códigos SEC- do Hub novo começam depois deste número, para não repetir um comprovante impresso que não chegou à nuvem.
+  piso_codigo: integer("piso_codigo").notNull(),
+  audit_log_id: text("audit_log_id").notNull().unique(),
+  criado_em: text("criado_em").notNull(),
+}, (t) => [
+  check("ck_hub_substituicoes_distintos", sql`device_novo <> device_anterior`),
+  check("ck_hub_substituicoes_numeros", sql`ultima_seq >= 0 AND piso_codigo >= 0`),
+  unique("uq_hub_substituicoes_rodeio_id_device_anterior").on(t.rodeio_id, t.device_anterior),
+]);
+
 export const homologacao_pin = sqliteTable("homologacao_pin", {
   id: text("id").primaryKey().notNull(),
   client_mutation_id: text("client_mutation_id").notNull().unique(),
@@ -622,12 +658,78 @@ export const webhooks_gateway = sqliteTable("webhooks_gateway", {
   situacao: text("situacao").notNull(),
   detalhe: text("detalhe").notNull(),
   recebido_em: text("recebido_em").notNull(),
+  // Preenchida quando o aviso fala da conta de recebimento ou da cobrança de teste dela, e não de uma inscrição.
+  conta_id: text("conta_id").references((): AnySQLiteColumn => contas_recebimento.id),
 }, (t) => [
   check("ck_webhooks_gateway_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
   check("ck_webhooks_gateway_situacao", sql`situacao IN ('APLICADO', 'AGUARDANDO_HUB', 'IGNORADO', 'CONFERIR', 'DESCONHECIDO')`),
   unique("uq_webhooks_gateway_provider_evento").on(t.provider, t.evento_id),
   index("idx_webhooks_gateway_rodeio").on(t.rodeio_id, t.situacao),
   index("idx_webhooks_gateway_transacao").on(t.transacao_id),
+]);
+
+// Conta da entidade no provedor de pagamento, para onde vai a parte dela de cada inscrição. Trocar de conta aposenta a linha antiga e abre outra.
+// A chave de acesso à conta nunca é guardada, nem o endereço, o telefone e o faturamento que o provedor pede para abrir.
+export const contas_recebimento = sqliteTable("contas_recebimento", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  provider: text("provider").notNull(),
+  origem: text("origem").notNull(),
+  pedido: text("pedido").notNull(),
+  tentativas: integer("tentativas").notNull().default(0),
+  reservada_ate: text("reservada_ate"),
+  conta_externa_id: text("conta_externa_id"),
+  carteira: text("carteira"),
+  email: text("email"),
+  situacao: text("situacao").notNull().default("PENDENTE"),
+  dados_comerciais: text("dados_comerciais"),
+  conta_bancaria: text("conta_bancaria"),
+  documentos: text("documentos"),
+  confirmacao_anual: text("confirmacao_anual"),
+  encerra_em: text("encerra_em"),
+  // Horário do provedor no último aviso aplicado: aviso mais antigo não desfaz um mais novo.
+  avisada_em: text("avisada_em"),
+  vigente: integer("vigente").notNull().default(1),
+  criada_por: text("criada_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_contas_recebimento_provider", sql`provider IN ('ASAAS')`),
+  check("ck_contas_recebimento_origem", sql`origem IN ('ABERTA', 'ENCONTRADA', 'INFORMADA')`),
+  check("ck_contas_recebimento_pedido", sql`pedido IN ('CRIANDO', 'FALHOU', 'PRONTA') AND (pedido = 'PRONTA') = (carteira IS NOT NULL) AND (pedido = 'CRIANDO' OR reservada_ate IS NULL)`),
+  check("ck_contas_recebimento_externa", sql`conta_externa_id IS NULL OR (origem <> 'INFORMADA' AND pedido = 'PRONTA')`),
+  check("ck_contas_recebimento_situacao", sql`situacao IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA', 'ENCERRADA')`),
+  check("ck_contas_recebimento_partes", sql`(dados_comerciais IS NULL OR dados_comerciais IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA')) AND (conta_bancaria IS NULL OR conta_bancaria IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA')) AND (documentos IS NULL OR documentos IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA'))`),
+  check("ck_contas_recebimento_confirmacao", sql`confirmacao_anual IS NULL OR confirmacao_anual IN ('VENCENDO', 'VENCIDA')`),
+  check("ck_contas_recebimento_vigente", sql`vigente IN (0, 1)`),
+  uniqueIndex("uq_contas_recebimento_vigente").on(t.tenant_id).where(sql`vigente = 1`),
+  uniqueIndex("uq_contas_recebimento_carteira").on(t.provider, t.carteira).where(sql`vigente = 1 AND carteira IS NOT NULL`),
+]);
+
+// Pix de valor baixo, pago pelo próprio CTG, para provar que o dinheiro chega na conta dele. Não é inscrição e não entra no fechamento de rodeio nenhum.
+export const cobrancas_teste = sqliteTable("cobrancas_teste", {
+  id: text("id").primaryKey().notNull(),
+  conta_id: text("conta_id").notNull().references((): AnySQLiteColumn => contas_recebimento.id),
+  status: text("status").notNull().default("CRIANDO"),
+  tentativas: integer("tentativas").notNull().default(0),
+  reservada_ate: text("reservada_ate"),
+  valor_centavos: integer("valor_centavos").notNull(),
+  repasse_centavos: integer("repasse_centavos").notNull(),
+  liquido_centavos: integer("liquido_centavos"),
+  gateway_payment_id: text("gateway_payment_id"),
+  pix_copia_e_cola: text("pix_copia_e_cola"),
+  vence_em: text("vence_em").notNull(),
+  paga_em: text("paga_em"),
+  repasse: text("repasse"),
+  criada_por: text("criada_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, (t) => [
+  check("ck_cobrancas_teste_status", sql`status IN ('CRIANDO', 'FALHOU', 'ABERTA', 'PAGA', 'CANCELADA') AND (status = 'PAGA') = (paga_em IS NOT NULL)`),
+  check("ck_cobrancas_teste_valores", sql`typeof(valor_centavos) = 'integer' AND typeof(repasse_centavos) = 'integer' AND repasse_centavos > 0 AND repasse_centavos <= valor_centavos`),
+  check("ck_cobrancas_teste_repasse", sql`repasse IS NULL OR repasse IN ('FEITO', 'RECUSADO')`),
+  uniqueIndex("uq_cobrancas_teste_pagamento").on(t.gateway_payment_id),
+  index("idx_cobrancas_teste_conta").on(t.conta_id, t.created_at),
 ]);
 
 // Dois Hubs podem cadastrar a mesma pessoa sem se enxergar. A nuvem mantém um único cadastro por CPF e guarda de qual identificador do Hub ele veio.
@@ -661,6 +763,128 @@ export const entradas_hub_cursores = sqliteTable("entradas_hub_cursores", {
   seq: integer("seq").notNull(),
   atualizado_em: text("atualizado_em").notNull(),
 });
+
+// Link de uso único para a pessoa criar a própria senha. O código do link não fica no banco: é calculado a partir do identificador com o segredo do servidor.
+export const links_acesso = sqliteTable("links_acesso", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  usuario_id: text("usuario_id").notNull().references((): AnySQLiteColumn => usuarios.id),
+  tipo: text("tipo").notNull(),
+  // Nulo quando a própria pessoa pediu ou quando o link saiu da linha de comando.
+  criado_por: text("criado_por").references((): AnySQLiteColumn => usuarios.id),
+  expira_em: text("expira_em").notNull(),
+  usado_em: text("usado_em"),
+  cancelado_em: text("cancelado_em"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_links_acesso_tipo", sql`tipo IN ('CONVITE', 'REDEFINIR_SENHA')`),
+  check("ck_links_acesso_validade", sql`expira_em > created_at`),
+  check("ck_links_acesso_desfecho", sql`usado_em IS NULL OR cancelado_em IS NULL`),
+  index("idx_links_acesso_usuario").on(t.usuario_id, t.usado_em),
+]);
+
+// Auditoria do que acontece com a entidade fora de um rodeio: cadastro, acesso das pessoas e conta de recebimento.
+export const auditoria_entidades = sqliteTable("auditoria_entidades", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  origem: text("origem").notNull(),
+  // Nulo quando ninguém com sessão aberta fez a mudança: linha de comando, aviso do provedor ou a própria pessoa pelo link.
+  usuario_id: text("usuario_id").references((): AnySQLiteColumn => usuarios.id),
+  entidade_alvo: text("entidade_alvo").notNull(),
+  registro_id: text("registro_id").notNull(),
+  acao: text("acao").notNull(),
+  valor_anterior_json: text("valor_anterior_json"),
+  valor_novo_json: text("valor_novo_json"),
+  motivo: text("motivo").notNull(),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_auditoria_entidades_origem", sql`origem IN ('ADMINISTRACAO', 'ENTIDADE', 'PROPRIA_PESSOA', 'COMANDO', 'PROVEDOR')`),
+  check("ck_auditoria_entidades_autor", sql`(origem IN ('ADMINISTRACAO', 'ENTIDADE')) = (usuario_id IS NOT NULL)`),
+  index("idx_auditoria_entidades_tenant").on(t.tenant_id, t.created_at),
+]);
+
+// Entidade ligada ao CTG correspondente no GestãoCTG. Os laçadores só vêm depois que o patrão autoriza, e a busca roda fora do pedido dele.
+export const ligacoes_gestaoctg = sqliteTable("ligacoes_gestaoctg", {
+  tenant_id: text("tenant_id").primaryKey().notNull().references((): AnySQLiteColumn => tenants.id),
+  ctg_id: text("ctg_id").notNull().unique("uq_ligacoes_gestaoctg_ctg"),
+  ctg_nome: text("ctg_nome").notNull(),
+  ligado_por: text("ligado_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  ligado_em: text("ligado_em").notNull(),
+  lacadores_autorizado_por: text("lacadores_autorizado_por").references((): AnySQLiteColumn => usuarios.id),
+  lacadores_autorizado_em: text("lacadores_autorizado_em"),
+  lacadores_pedido_em: text("lacadores_pedido_em"),
+  // Início da última busca, com ou sem sucesso. Anterior ao pedido: ainda falta buscar.
+  lacadores_tentado_em: text("lacadores_tentado_em"),
+  // Última busca que chegou inteira.
+  lacadores_em: text("lacadores_em"),
+  lacadores_total: integer("lacadores_total").notNull().default(0),
+  lacadores_sem_cpf: integer("lacadores_sem_cpf").notNull().default(0),
+  lacadores_falha: text("lacadores_falha"),
+  // Quantos o GestãoCTG contou e não enviou por falta de maioridade confirmada. Quem preenche é a secretaria.
+  lacadores_sem_maioridade: integer("lacadores_sem_maioridade").notNull().default(0),
+  // Desde quando o GestãoCTG recusa a consulta por falta da autorização do patrão do lado de lá. Com ela preenchida não há cópia nenhuma, e quem garante é o gatilho.
+  lacadores_recusado_em: text("lacadores_recusado_em"),
+}, () => [
+  check("ck_ligacoes_gestaoctg_autorizacao", sql`(lacadores_autorizado_por IS NULL) = (lacadores_autorizado_em IS NULL) AND (lacadores_autorizado_em IS NULL) = (lacadores_pedido_em IS NULL)`),
+  check("ck_ligacoes_gestaoctg_sem_autorizacao", sql`lacadores_autorizado_em IS NOT NULL OR (lacadores_tentado_em IS NULL AND lacadores_em IS NULL AND lacadores_total = 0 AND lacadores_sem_cpf = 0 AND lacadores_falha IS NULL)`),
+  check("ck_ligacoes_gestaoctg_contagem", sql`lacadores_total >= 0 AND lacadores_sem_cpf >= 0`),
+]);
+
+// Cópia do quadro social para o balcão completar o cadastro. É refeita a cada busca e apagada quando o patrão retira: não é cadastro deste sistema.
+export const lacadores_entidade = sqliteTable("lacadores_entidade", {
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  cpf: text("cpf").notNull(),
+  nome: text("nome").notNull(),
+  data_nascimento: text("data_nascimento"),
+  genero: text("genero"),
+}, (t) => [
+  primaryKey({ name: "pk_lacadores_entidade", columns: [t.tenant_id, t.cpf] }),
+  check("ck_lacadores_entidade_cpf", sql`length(cpf) = 11 AND cpf NOT GLOB '*[^0-9]*'`),
+  check("ck_lacadores_entidade_genero", sql`genero IS NULL OR genero IN ('M', 'F')`),
+]);
+
+// Pedido de instalação do computador do parque. O código que se digita na máquina não fica no banco: sai do identificador com o segredo do servidor, e aqui fica só a impressão dele, para achar o pedido.
+export const codigos_instalacao = sqliteTable("codigos_instalacao", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  nome: text("nome").notNull(),
+  // A identidade nasce com o pedido. Numa troca, é a mesma que a direção já registrou para o computador que vai entrar.
+  device_id: text("device_id").notNull(),
+  codigo_hash: text("codigo_hash").notNull().unique("uq_codigos_instalacao_codigo"),
+  criado_por: text("criado_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  expira_em: text("expira_em").notNull(),
+  usado_em: text("usado_em"),
+  cancelado_em: text("cancelado_em"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  check("ck_codigos_instalacao_validade", sql`expira_em > created_at`),
+  check("ck_codigos_instalacao_desfecho", sql`usado_em IS NULL OR cancelado_em IS NULL`),
+  uniqueIndex("uq_codigos_instalacao_device").on(t.device_id).where(sql`cancelado_em IS NULL`),
+  index("idx_codigos_instalacao_tenant").on(t.tenant_id, t.created_at),
+]);
+
+// Computador que se instalou com um código. A senha dele com a nuvem é calculada, nunca gravada, e deixa de valer quando a direção o retira.
+export const computadores_parque = sqliteTable("computadores_parque", {
+  device_id: text("device_id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  codigo_id: text("codigo_id").notNull().unique("uq_computadores_parque_codigo").references((): AnySQLiteColumn => codigos_instalacao.id),
+  nome: text("nome").notNull(),
+  maquina: text("maquina").notNull(),
+  versao: text("versao").notNull(),
+  // Endereço dele na rede do parque e a parte pública do certificado que os aparelhos precisam aceitar.
+  endereco: text("endereco"),
+  certificado_pem: text("certificado_pem"),
+  conferencia_json: text("conferencia_json"),
+  conferido_em: text("conferido_em"),
+  instalado_em: text("instalado_em").notNull(),
+  retirado_em: text("retirado_em"),
+  retirado_por: text("retirado_por").references((): AnySQLiteColumn => usuarios.id),
+}, (t) => [
+  check("ck_computadores_parque_retirada", sql`(retirado_em IS NULL) = (retirado_por IS NULL)`),
+  check("ck_computadores_parque_conferencia", sql`(conferencia_json IS NULL) = (conferido_em IS NULL)`),
+  check("ck_computadores_parque_endereco", sql`endereco IS NULL OR endereco GLOB 'https://[0-9]*'`),
+  index("idx_computadores_parque_tenant").on(t.tenant_id, t.instalado_em),
+]);
 
 export const prefila_balcao = sqliteView("prefila_balcao").as((qb) => qb.select().from(pre_inscricoes_fila));
 export const sync_outbox = sqliteView("sync_outbox").as((qb) => qb.select().from(local_event_store));

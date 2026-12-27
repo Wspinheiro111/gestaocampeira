@@ -1,0 +1,13 @@
+#!/bin/sh
+# Programa do computador do parque. Usa o Node que veio neste pacote, e não o que houver na máquina.
+set -eu
+raiz=$(dirname "$(readlink -f "$0")")
+export NODE_ENV=production
+if [ "$(id -u)" -eq 0 ]; then
+  # O que o tsx já traduziu fica aqui, numa pasta que só o root lê: o vigia passa a cada minuto e não pode traduzir tudo de novo.
+  mkdir -p /run/campeira
+  chmod 700 /run/campeira
+  export TMPDIR=/run/campeira
+fi
+cd "$raiz/app/apps/hub-lan"
+exec "$raiz/node/bin/node" --import tsx src/parque/index.ts "$@"

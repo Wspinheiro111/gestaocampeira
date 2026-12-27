@@ -106,12 +106,13 @@ try {
   await pagina.getByRole("button", { name: "Desfazer última armada" }).click();
   await pagina.getByText("Desfazer guardado neste aparelho", { exact: false }).waitFor();
   await lancar("POSITIVA (1/P)", 6);
-  await pagina.reload(); await pagina.getByText("Retrato local recuperado nesta aba", { exact: false }).waitFor();
-  await pagina.getByRole("button", { name: "Abrir lançamentos" }).click();
+  // Recarregar sem rede no meio da prova devolve o jurado aos lançamentos, sem tocar em nada.
+  const reabertos = () => pagina.getByText("Lançamentos reabertos depois da recarga.", { exact: false }).waitFor();
+  await pagina.reload(); await pagina.getByText("Retrato local recuperado nesta aba", { exact: false }).waitFor(); await reabertos();
+  assert.equal(await pagina.getByRole("button", { name: "Abrir lançamentos" }).count(), 0);
   await lancar("POSITIVA (1/P)", 7); await lancar("REPETIÇÃO (3/R)", 8); await lancar("NEGATIVA (2/N)", 9); await lancar("POSITIVA (1/P)", 10);
   await pagina.reload(); await pagina.getByText("Retrato local recuperado nesta aba", { exact: false }).waitFor();
-  await pagina.getByText("10 armada(s) preservada(s) neste aparelho.").waitFor();
-  await pagina.getByRole("button", { name: "Abrir lançamentos" }).click();
+  await pagina.getByText("10 armada(s) preservada(s) neste aparelho.").waitFor(); await reabertos();
   let primeira = true; const pares = [];
   await contexto.route(/\/julgamentos-desfeitos-offline\?/, async rota => {
     pares.push(rota.request().postDataJSON());
@@ -128,7 +129,7 @@ try {
     assert.deepEqual({ ...resumo }, { total: 10, desfeitos: 2, ativos: 8 });
   } finally { verificar.close(); }
   assert.deepEqual(errosPagina, []);
-  console.log("Jurado E2E: oito armadas, desfazer durante falha do Hub, F5 offline, trava, perda de resposta e sincronização sem duplicação verificados.");
+  console.log("Jurado E2E: oito armadas, desfazer durante falha do Hub, F5 offline que volta sozinho aos lançamentos, trava, perda de resposta e sincronização sem duplicação verificados.");
 } catch (erro) {
   if (hub) console.error("Hub de teste:", hub.saida());
   if (web) console.error("Web de teste:", web.saida());

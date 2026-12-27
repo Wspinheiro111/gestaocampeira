@@ -60,11 +60,16 @@ Na revisão de segurança, a operação composta foi corrigida para não criar u
 
 **Consulta automática.** O terminal consulta o Hub a cada quatro segundos e a cada aviso em tempo real, e diz se o Hub está respondendo. Se a brete mudar no instante do toque, nada é lançado.
 
-**O que foi testado.** `test:e2e:jurado` também executa `jurado-continuidade.mjs`, com Hub, banco e Chromium reais: o Hub é derrubado logo após confirmar a única armada, com as demais consultas bloqueadas, e o jurado lança mais duas; o Hub volta de uma cópia sem a última armada, o aparelho detecta, reenvia e o banco termina com os mesmos identificadores, sem duplicação; e uma equipe é pulada enquanto o aparelho está sem rede, a armada é recusada, o PIN do jurado não basta para descartá-la e o do juiz chefe conclui a decisão.
+**Volta sozinha depois da recarga.** A aba lembra que os lançamentos estavam abertos. Se a página recarregar, a tela confere de novo HTTPS, sessão, trava entre abas, retrato e fila, reabre os lançamentos sem toque e avisa o jurado para conferir quem está na brete. Com o retrato guardado perdido ou ilegível, ela pergunta ao Hub até ele responder, sem pedir o PIN outra vez. A volta automática não acontece se houver armada em conferência, histórico divergente ou outra aba lançando: nesses casos a decisão continua sendo do jurado. Sair apaga a lembrança.
+
+**Envio sem tocar em nada.** A fila é enviada com ou sem os lançamentos abertos. Quem fechou a aba e entrou de novo com o PIN vê as armadas guardadas seguirem para o Hub sozinhas. Se outra aba da mesma cancha estiver aberta, ela cuida do envio e esta espera.
+
+**O que foi testado.** `test:e2e:jurado` também executa `jurado-continuidade.mjs`, com Hub, banco e Chromium reais: o Hub é derrubado logo após confirmar a única armada, com as demais consultas bloqueadas, e o jurado lança mais duas; o Hub volta de uma cópia sem a última armada, o aparelho detecta, reenvia e o banco termina com os mesmos identificadores, sem duplicação; e uma equipe é pulada enquanto o aparelho está sem rede, a armada é recusada, o PIN do jurado não basta para descartá-la e o do juiz chefe conclui a decisão. O mesmo teste recarrega a página com o retrato apagado e o Hub desligado e espera a volta aos lançamentos quando ele religa; recarrega uma segunda aba enquanto a primeira lança; e sai com uma armada guardada para conferir que ela é enviada logo após o novo PIN.
 
 **Limites que permanecem.**
 
 - Se a confirmação chegar sem retrato e o Hub cair, os lançamentos esperam o Hub.
+- A credencial fica só na aba. Fechar a aba ou o navegador exige o PIN e o Hub de novo; as armadas continuam guardadas e são enviadas depois do acesso.
 - Se só o aparelho perder a rede, a cancha pode seguir sem ele; as armadas que não couberem na nova ordem serão recusadas e irão para conferência.
 - Um Hub restaurado também precisa ser conferido com a nuvem: o espelho recusa um identificador já usado com outro conteúdo e a sincronização para até essa conferência.
 - Uma decisão de não aproveitar armada que se perca com a troca do Hub fica apenas no arquivo do aparelho e na nuvem, se já tiver sincronizado.

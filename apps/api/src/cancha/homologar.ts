@@ -164,7 +164,7 @@ export function registrarHomologacao(api: FastifyInstance, banco: Banco, segredo
         return { status: 200, dados, replay: false } as const;
       }));
       if ("erro" in resultado) return reply.code(resultado.status).send({ erro: resultado.erro });
-      if (!resultado.replay) api.salas.to(`cancha:${cancha.id}`).emit("cancha:volta_homologada", resultado.dados);
+      if (!resultado.replay) { api.salas.to(`cancha:${cancha.id}`).emit("cancha:volta_homologada", resultado.dados); api.midia.avisar(cancha.id); }
       return reply.header("cache-control", "no-store").code(resultado.status).send(resultado.dados);
     } catch (erro) {
       if (erro instanceof ErroApuracao) return reply.code(409).send({ erro: erro.message });

@@ -5,9 +5,12 @@ import type { FormEvent } from "react";
 import { ClipboardCheck, Database, FileText, LockKeyhole, Printer, RefreshCw, Tablet, Target, LogOut } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { v7, validate as uuidValido, version as uuidVersao } from "uuid";
-import { ehRegistro, origem, requisitar } from "../../../lib/api";
+import { ehRegistro, origemDoHub, requisitar, TEM_HUB } from "../../../lib/api";
 import { TesteContingencia } from "./contingencia";
 import { Liberacao } from "./liberacao";
+import { NoParque } from "./no-parque";
+import { QuandoPronta } from "../../quando-pronta";
+import { Qr } from "../../qr";
 
 type Rodeio = { id: string; nome: string; data_inicio: string; status: string };
 type Checklist = { check_banco_wal_ok: number; check_https_lan_ok: number; check_impressora_ok: number; check_tablet_jurado_ok: number; check_ensaio_5_armadas_ok: number; check_contingencia_pdf_ok: number };
@@ -77,7 +80,9 @@ export default function PreVoo() {
       const login = await requisitar("/api/v1/auth/login", undefined, { email, senha, ...(entidade.trim() ? { tenant_slug: entidade.trim() } : {}) });
       if (!ehRegistro(login) || typeof login.token !== "string") throw new Error("Resposta de acesso inválida.");
       const lista = lerLista(await requisitar("/api/v1/rodeios", login.token));
-      setSenha(""); setRodeios(lista); setId(lista[0]?.id ?? ""); tokenAtual.current = login.token; setToken(login.token);
+      // Link que veio com o rodeio marcado abre nele. Se ele não é desta entidade, a pessoa escolhe: outro rodeio no lugar enganaria.
+      const pedido = new URLSearchParams(window.location.search).get("rodeio");
+      setSenha(""); setRodeios(lista); setId((pedido ? lista.find((item) => item.id === pedido) : lista[0])?.id ?? ""); tokenAtual.current = login.token; setToken(login.token);
     } catch (e) { setSenha(""); setErro(e instanceof Error ? e.message : "Não foi possível entrar."); }
     finally { setOcupado(false); }
   }
@@ -115,7 +120,7 @@ export default function PreVoo() {
     const credencial = token, rodeio = id, chave = `gestaocampeira:coleta:${id}`;
     setErro(""); setMensagem(""); setOcupado(true);
     try {
-      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const hub = origemDoHub();
       const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
       if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
       const coletaId = localStorage.getItem(chave) ?? v7();
@@ -135,7 +140,7 @@ export default function PreVoo() {
     setErro(""); setMensagem(""); setOcupado(true); setProva(null);
     try {
       await comTravaImpressora(rodeio, async () => {
-      const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+      const hub = origemDoHub();
       const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
       if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
       const guardado = lerTicket(chave);
@@ -192,7 +197,7 @@ export default function PreVoo() {
           pendente = null;
         }
         if (!pendente || !pendente.prova) {
-          const hub = origem(process.env.NEXT_PUBLIC_HUB_API_URL, true);
+          const hub = origemDoHub();
           const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
           if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
           if (pendente && pendente.hub_device_id !== identidade.hub_device_id) throw new Error("A confirmação pendente pertence a outro Hub.");
@@ -246,13 +251,14 @@ export default function PreVoo() {
   return <><header className="topo"><div className="marca"><strong>Gestão Campeira</strong><span>Organização de rodeios</span></div>{token && <button className="sair" onClick={sair}><LogOut size={19} aria-hidden /> Sair</button>}</header>
     <div className="estrutura"><aside className="lateral"><div className="nav-ativo"><ClipboardCheck size={21} aria-hidden /> Pré-voo do rodeio</div></aside><main>
       <div className="titulo"><ClipboardCheck aria-hidden size={44} /><div><h1>Pré-voo do rodeio</h1><p>Checklist técnico antes da abertura do evento.</p></div></div>
-      {!token ? <section className="entrada" aria-labelledby="acesso"><h2 id="acesso">Acesso da organização</h2><p>Entre com seu e-mail e senha para consultar os rodeios da sua entidade.</p><form onSubmit={entrar}><label>E-mail<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required /></label><label>Identificador da entidade (opcional)<input value={entidade} onChange={e => setEntidade(e.target.value)} autoComplete="organization" /></label><label>Senha<input type="password" autoComplete="current-password" value={senha} onChange={e => setSenha(e.target.value)} required /></label><button className="principal" disabled={ocupado}>{ocupado ? "Entrando…" : "Entrar"}</button></form></section> : <>
+      {!token ? <section className="entrada" aria-labelledby="acesso"><h2 id="acesso">Acesso da organização</h2><p>Entre com seu e-mail e senha para consultar os rodeios da sua entidade.</p><QuandoPronta><form onSubmit={entrar}><label>E-mail<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required /></label><label>Identificador da entidade (opcional)<input value={entidade} onChange={e => setEntidade(e.target.value)} autoComplete="organization" /></label><label>Senha<input type="password" autoComplete="current-password" value={senha} onChange={e => setSenha(e.target.value)} required /></label><button className="principal" disabled={ocupado}>{ocupado ? "Entrando…" : "Entrar"}</button></form></QuandoPronta></section> : <>
       <div className="seletor"><label htmlFor="rodeio">Rodeio:</label><select id="rodeio" value={id} onChange={e => { setEstado(null); setMensagem(""); setId(e.target.value); }} disabled={!rodeios.length || ocupado}><option value="">Selecione um rodeio</option>{rodeios.map(r => <option key={r.id} value={r.id}>{r.nome}</option>)}</select><button className="secundario" disabled={!id || ocupado} onClick={() => setRevisao(n => n + 1)}><RefreshCw size={19} aria-hidden /> Atualizar checklist</button></div>
-      {id && <div className="acoes"><button className="principal" disabled={!estado || estado.aprovado || ocupado} onClick={() => void coletar()}>{ocupado ? "Aguarde…" : "Testar banco e ensaio"}</button><p>Executa cinco armadas em banco isolado e confere a exportação de contingência.</p></div>}
+      {id && TEM_HUB && <div className="acoes"><button className="principal" disabled={!estado || estado.aprovado || ocupado} onClick={() => void coletar()}>{ocupado ? "Aguarde…" : "Testar banco e ensaio"}</button><p>Executa cinco armadas em banco isolado e confere a exportação de contingência.</p></div>}
       {mensagem && <p className="sucesso" role="status">{mensagem}</p>}
       {!rodeios.length && <p className="vazio">Nenhum rodeio encontrado para sua entidade.</p>}
       {id && <section className="lista" aria-label="Verificações do pré-voo">{itens.map(({ campo, titulo, descricao, Icone }) => { const status = estado ? (estado.checklist?.[campo] === 1 ? "Registrado" : "Pendente") : "Aguardando consulta"; return <div className="linha" key={campo}><span className="icone"><Icone size={26} aria-hidden /></span><div className="texto"><h2>{titulo}</h2><p>{descricao}</p></div><span className={`status ${status === "Registrado" ? "ok" : "pendente"}`}>{status}</span></div>; })}</section>}
-      {id && <section className="impressora"><h2>Teste da impressora</h2><p>Envie um ticket de teste e confirme o código que aparecer no papel.</p>
+      {id && !TEM_HUB && <NoParque key={`no-parque-${id}`} rodeio={id} token={token} />}
+      {id && TEM_HUB && <section className="impressora"><h2>Teste da impressora</h2><p>Envie um ticket de teste e confirme o código que aparecer no papel.</p>
         <button className="secundario" disabled={!estado || estado.aprovado || ocupado || ticketInvalido || estado.checklist?.check_banco_wal_ok !== 1 || estado.checklist?.check_ensaio_5_armadas_ok !== 1} onClick={() => void testarImpressora()}><Printer size={19} aria-hidden /> {ticket ? "Consultar envio do ticket" : "Imprimir ticket de teste"}</button>
         {envio === "ENVIADO" && <p>O Hub enviou o ticket. Confira a impressão e informe o código abaixo.</p>}
         {envio === "PREVIA" && <p>O Hub está em pré-visualização; nenhuma impressão física foi comprovada.</p>}
@@ -260,16 +266,17 @@ export default function PreVoo() {
         {envio === "ENVIADO" && prova && <form onSubmit={confirmarImpressora} className="confirmar"><label>Código impresso<input value={codigo} onChange={e => setCodigo(e.target.value.toUpperCase())} pattern="PV-[0-9A-Fa-f]{16}" placeholder="PV-0000000000000000" required /></label><button className="principal" disabled={ocupado}>Confirmar ticket</button></form>}
         {ticket && <div className="novo-ticket"><label><input type="checkbox" checked={conferiu} onChange={e => setConferiu(e.target.checked)} /> Conferi a impressora e quero preparar outro teste.</label><button className="secundario" disabled={!conferiu || ocupado} onClick={() => void novoTicket()}>Preparar novo teste</button></div>}
       </section>}
-      {id && <section className="impressora"><h2>Teste do tablet do jurado</h2><p>Escolha a cancha e abra o link no tablet do jurado. Ele deve entrar com seu PIN e informar o código exibido.</p>
+      {id && TEM_HUB && <section className="impressora"><h2>Teste do tablet do jurado</h2><p>Escolha a cancha e abra o link no tablet do jurado. Ele deve entrar com seu PIN e informar o código exibido.</p>
         <label className="campo-cancha">Cancha<select value={cancha} onChange={e => setCancha(e.target.value)} disabled={ocupado || !canchas.length}><option value="">Selecione uma cancha</option>{canchas.map(c => <option key={c.id} value={c.id}>{c.nome} ({c.codigo})</option>)}</select></label>
         {cancha && <p><a href={`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">Abrir teste do jurado</a>{" · "}<button className="link-botao" onClick={() => { if (!navigator.clipboard) { setErro("A cópia de link não está disponível neste navegador."); return; } void navigator.clipboard.writeText(new URL(`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`, window.location.origin).href).then(() => setMensagem("Link copiado. Abra-o no tablet do jurado."), () => setErro("Não foi possível copiar o link neste navegador.")); }}>Copiar link para o tablet</button></p>}
+        {cancha && <figure className="qr-tablet"><Qr conteudo={new URL(`/jurado/${encodeURIComponent(cancha)}?rodeio=${encodeURIComponent(id)}`, window.location.origin).href} rotulo="QR Code do teste do tablet" /><figcaption>Ou aponte a câmera do tablet para este código.</figcaption></figure>}
         {!canchas.length && <p>Não há canchas ativas disponíveis neste rodeio.</p>}
         <form onSubmit={confirmarTablet} className="confirmar"><label>Código do tablet<input value={codigoTablet} onChange={e => setCodigoTablet(e.target.value.toUpperCase())} pattern="TC-[0-9A-Fa-f]{16}" placeholder="TC-0000000000000000" required /></label><button className="principal" disabled={!cancha || !estado || estado.aprovado || ocupado || estado.checklist?.check_banco_wal_ok !== 1 || estado.checklist?.check_ensaio_5_armadas_ok !== 1}>Confirmar conexão</button></form>
         {confirmacaoTabletPendente && <p><button className="secundario" disabled={ocupado} onClick={() => void recuperarTablet()}>Recuperar confirmação anterior</button></p>}
         <p>O mesmo teste confere a conexão segura, o Service Worker e o armazenamento do aparelho, que valem para o item de HTTPS.</p>
         <details><summary>Problemas com uma confirmação anterior?</summary><p>Descartar remove a prova pendente apenas deste navegador. Isso não desfaz uma confirmação que já tenha sido registrada na nuvem.</p><button className="secundario" disabled={ocupado} onClick={() => void descartarTablet()}>Descartar confirmação pendente neste navegador</button></details>
       </section>}
-      {id && <TesteContingencia key={`contingencia-${id}`} rodeio={id} token={token} pronto={!!estado && !estado.aprovado && !ocupado && estado.checklist?.check_banco_wal_ok === 1 && estado.checklist.check_ensaio_5_armadas_ok === 1} aoConfirmar={registrarMudanca} />}
+      {id && TEM_HUB && <TesteContingencia key={`contingencia-${id}`} rodeio={id} token={token} pronto={!!estado && !estado.aprovado && !ocupado && estado.checklist?.check_banco_wal_ok === 1 && estado.checklist.check_ensaio_5_armadas_ok === 1} aoConfirmar={registrarMudanca} />}
       {id && <Liberacao key={`liberacao-${id}`} rodeio={id} token={token} situacao={rodeios.find(r => r.id === id)?.status ?? ""} aprovado={estado?.aprovado ?? null} completo={itens.every(({ campo }) => estado?.checklist?.[campo] === 1)} comTestes={itens.some(({ campo }) => estado?.checklist?.[campo] === 1)} aoMudar={registrarMudanca} />}
       </>}
       {erro && <p className="erro" role="alert">{erro}</p>}

@@ -2,6 +2,8 @@
 
 Patrão e diretor campeiro cadastram canchas e modalidades na nuvem, enquanto o rodeio está em `RASCUNHO` ou `INSCRICOES_ABERTAS`. Quando a operação começa, o Hub recebe a cópia e passa a ser a única autoridade: a nuvem recusa qualquer mudança de cadastro com HTTP 409.
 
+A tela é **Preparar o rodeio**, descrita em [Painel](painel.md), junto com o cadastro do rodeio, dos patrocinadores e da equipe.
+
 ## Rotas (prefixo `/api/v1`)
 
 | Rota | Onde | Regra |

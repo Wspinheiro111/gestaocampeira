@@ -3,30 +3,30 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, inscricaoRecebidaSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { CampoCadastro, DecisaoCadastro, PreviaBalcao } from "@gestao-campeira/contracts";
-import { competidores, inscricoes, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
+import { competidores, inscricoes, lacadores_entidade, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
 import { renderizarDocumento } from "@gestao-campeira/thermal";
 import type { PerfilBobina } from "@gestao-campeira/thermal";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
-import { documentoDaInscricao } from "../impressoes/documentos.js";
+import { documentoDaInscricao, SEM_PORTAL } from "../impressoes/documentos.js";
 import { jsonCanonico } from "../prefila/rotas.js";
 import { avisarBrete } from "../realtime/brete.js";
 import { aplicarInscricaoBalcao, conferirElegibilidade, creditosDaEquipe, integrantesDe, planejarInscricao, tipoEventoBalcao } from "./balcao.js";
 import type { ComandoBalcao } from "./balcao.js";
 import { consentimentoDe, membroDoCadastro, resolverEquipe, simplificarTexto } from "./cadastro-balcao.js";
 import type { CadastroBalcao, CadastroPendente } from "./cadastro-balcao.js";
+import { vincularCavalos } from "./cavalo.js";
 import { ErroInscricao, gravarCadastro } from "./equipe.js";
 import type { Transacao } from "./equipe.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Escopo = { tenant_id: string; rodeio_id: string };
 type Pedido = z.infer<typeof consultaBalcaoSchema>;
-type Montagem = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id"> & { integrantes: Omit<ComandoBalcao["integrantes"][number], "id">[]; cadastros: (CadastroBalcao | CadastroPendente)[] };
+type Montagem = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id" | "cavalos_vinculados"> & { integrantes: Omit<ComandoBalcao["integrantes"][number], "id">[]; cadastros: (CadastroBalcao | CadastroPendente)[] };
 const rodeioSchema = z.strictObject({ id: uuidV7Schema });
 const recompraSchema = rodeioSchema.extend({ inscId: uuidV7Schema });
-const resultadoSchema = z.strictObject({ inscricao_id: uuidV7Schema, codigo_formacao: z.string(), posicao: z.number().int().positive().nullable(), comprovante_base64: z.string().optional() });
 const pendente = (cadastro: CadastroBalcao | CadastroPendente): cadastro is CadastroPendente => cadastro.situacao === "CONFERIR";
 
 /** O cadastro do CPF contradiz o que foi informado. A tela mostra os campos e a secretaria decide pessoa por pessoa. */
@@ -43,7 +43,7 @@ async function montarRecompra(tx: Transacao, escopo: Escopo, inscricaoId: string
   const membros = await integrantesDe(tx, origem);
   const pessoas = new Map((await tx.select().from(competidores).where(inArray(competidores.id, membros.map(({ competidor_id }) => competidor_id)))).map((pessoa) => [pessoa.id, pessoa]));
   return {
-    modalidade_id: escolhida.modalidade_id, categoria_id: escolhida.categoria_id, prefila_id: prefilaId, inscricao_origem_id: origem,
+    modalidade_id: escolhida.modalidade_id, categoria_id: escolhida.categoria_id, prefila_id: prefilaId, inscricao_origem_id: origem, cavalos_vinculados: [],
     integrantes: membros.map(({ competidor_id, nome_cavalo_opcional, chave_cavalo_compartilhado }) => ({ competidor_id, nome_cavalo_opcional, chave_cavalo_compartilhado })),
     cadastros: membros.map(({ competidor_id }) => {
       const competidor = pessoas.get(competidor_id);
@@ -61,7 +61,10 @@ async function montar(tx: Transacao, escopo: Escopo, pedido: Pedido, conferencia
     const [prefila] = await tx.select().from(pre_inscricoes_fila).where(and(eq(pre_inscricoes_fila.tenant_id, escopo.tenant_id), eq(pre_inscricoes_fila.rodeio_id, escopo.rodeio_id),
       eq(pre_inscricoes_fila.codigo_curto, pedido.codigo_curto), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO")));
     if (!prefila || prefila.expira_em <= agora) throw new ErroInscricao(404, "Código de pré-fila indisponível.");
-    if (prefila.inscricao_origem_id) return montarRecompra(tx, escopo, prefila.inscricao_origem_id, prefila.id);
+    if (prefila.inscricao_origem_id) {
+      if (pedido.cavalos_compartilhados) throw new ErroInscricao(409, "A recompra repete a equipe e os cavalos da primeira inscrição.");
+      return montarRecompra(tx, escopo, prefila.inscricao_origem_id, prefila.id);
+    }
     equipe = { modalidade_id: prefila.modalidade_id, categoria_id: prefila.categoria_id, prefila_id: prefila.id };
     membros = z.array(membroInscricaoSchema).parse(JSON.parse(prefila.payload_membros_json));
   } else {
@@ -69,8 +72,9 @@ async function montar(tx: Transacao, escopo: Escopo, pedido: Pedido, conferencia
     membros = pedido.membros;
   }
   const cadastros = await resolverEquipe(tx, membros, conferencias, agora);
-  return { ...equipe, inscricao_origem_id: null, cadastros, integrantes: cadastros.map(({ competidor, membro }) => ({
-    competidor_id: competidor.id, nome_cavalo_opcional: membro.nome_cavalo_opcional ?? null, chave_cavalo_compartilhado: membro.chave_cavalo_compartilhado ?? null })) };
+  const { chaves, vinculados } = await vincularCavalos(tx, { ...escopo, modalidade_id: equipe.modalidade_id }, cadastros.map(({ competidor, membro }) => ({ cpf: competidor.cpf, nome: competidor.nome, chave: membro.chave_cavalo_compartilhado ?? null })), pedido.cavalos_compartilhados ?? []);
+  return { ...equipe, inscricao_origem_id: null, cadastros, cavalos_vinculados: vinculados,
+    integrantes: cadastros.map(({ competidor, membro }, i) => ({ competidor_id: competidor.id, nome_cavalo_opcional: membro.nome_cavalo_opcional ?? null, chave_cavalo_compartilhado: chaves[i] ?? null })) };
 }
 
 export function responderErro(reply: FastifyReply, erro: unknown): FastifyReply {
@@ -92,9 +96,9 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) throw new ErroInscricao(409, "Identificador da solicitação já utilizado.");
-          return { dados: resultadoSchema.parse(JSON.parse(recibo.result_json)), canchaId: null };
+          return { dados: inscricaoRecebidaSchema.parse(JSON.parse(recibo.result_json)), canchaId: null };
         }
-        if (!portalUrl) throw new ErroInscricao(503, "Configure o endereço público do portal para gerar o comprovante.");
+        if (!portalUrl) throw new ErroInscricao(409, SEM_PORTAL);
         const agora = new Date().toISOString();
         const { cadastros: conferidos, integrantes, ...equipe } = await montar(tx, escopo, pedido, entrada.conferencias ?? [], agora);
         const divergentes = conferidos.filter(pendente);
@@ -106,6 +110,7 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
           transacao_id: v7(), transacao_mutation_id: v7(), ordem_id: v7(), descanso_reduzido_audit_id: entrada.aceitar_descanso_reduzido ? v7() : null, registrado_em: agora };
         for (const cadastro of resolvidos) await gravarCadastro(tx, cadastro);
         const { derivados } = await aplicarInscricaoBalcao(tx, { ...escopo, actor_id: sessao.actorId, device_id, client_mutation_id }, comando, cadastros);
+        if (entrada.valor_previsto_centavos !== undefined && entrada.valor_previsto_centavos !== derivados.valor_centavos) throw new ErroInscricao(409, "O valor da inscrição mudou no Hub. Confira o novo valor antes de receber.");
 
         const comprovante = renderizarDocumento(perfil, await documentoDaInscricao(tx, escopo, comando.inscricao_id, portalUrl));
         const dados = { inscricao_id: comando.inscricao_id, codigo_formacao: derivados.codigo_formacao, posicao: derivados.encaixe?.posicao ?? null, comprovante_base64: Buffer.from(comprovante).toString("base64") };
@@ -126,11 +131,11 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Confira os dados da inscrição." });
     const { conferencias, ...dados } = corpo.data;
     if ("codigo_curto" in dados) {
-      const { codigo_curto, ...pagamento } = dados;
-      return receber(request, reply, params.data.id, "inscricao-turbo", { codigo_curto }, { ...pagamento, conferencias });
+      const { codigo_curto, cavalos_compartilhados, ...pagamento } = dados;
+      return receber(request, reply, params.data.id, "inscricao-turbo", { codigo_curto, cavalos_compartilhados }, { ...pagamento, conferencias });
     }
-    const { modalidade_id, categoria_id, membros, ...pagamento } = dados;
-    return receber(request, reply, params.data.id, "inscricao-turbo", { modalidade_id, categoria_id, membros }, { ...pagamento, conferencias });
+    const { modalidade_id, categoria_id, membros, cavalos_compartilhados, ...pagamento } = dados;
+    return receber(request, reply, params.data.id, "inscricao-turbo", { modalidade_id, categoria_id, membros, cavalos_compartilhados }, { ...pagamento, conferencias });
   });
 
   api.post("/api/v1/rodeios/:id/inscricoes/:inscId/recompra", async (request, reply) => {
@@ -150,7 +155,7 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     try {
       const previa = await repetirTransacao(() => banco.transaction(async (tx): Promise<PreviaBalcao> => {
         const quando = new Date().toISOString();
-        const equipe = await montar(tx, escopo, corpo.data, [], quando);
+        const equipe = await montar(tx, escopo, corpo.data, "inscricao_id" in corpo.data ? [] : corpo.data.conferencias ?? [], quando);
         const plano = await planejarInscricao(tx, escopo, { ...equipe, quando });
         // Com divergência ainda não se sabe qual dado vale para idade e categoria: a conferência vem primeiro.
         if (!equipe.cadastros.some(pendente)) await conferirElegibilidade(tx, equipe.cadastros, plano);
@@ -175,12 +180,16 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     const cpf = digitado.replace(/[.\-\s]/g, "");
     const porCpf = /^\d{11}$/.test(cpf);
     if (!params.success || !corpo.success || (!porCpf && !/\p{L}.*\p{L}.*\p{L}/u.test(digitado))) return reply.code(422).send({ erro: "Digite o CPF ou pelo menos três letras do nome." });
-    await exigirSessao(banco, request, ["SECRETARIA"], params.data.id);
-    const pessoas = await banco.select().from(competidores).where(porCpf ? eq(competidores.cpf, cpf) : undefined).orderBy(competidores.nome);
-    const termo = simplificarTexto(digitado);
-    const encontradas = (porCpf ? pessoas : pessoas.filter(({ nome }) => simplificarTexto(nome).includes(termo))).slice(0, 10);
-    return reply.header("cache-control", "no-store").send({ competidores: encontradas.map((pessoa) => ({
-      cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: pessoa.entidade_padrao_id,
-      responsavel_registrado: consentimentoDe(pessoa) !== undefined })) });
+    const { tenantId } = await exigirSessao(banco, request, ["SECRETARIA"], params.data.id);
+    const termo = simplificarTexto(digitado), procurar = <T extends { nome: string }>(pessoas: T[]) => porCpf ? pessoas : pessoas.filter(({ nome }) => simplificarTexto(nome).includes(termo));
+    const cadastrados = await banco.select().from(competidores).where(porCpf ? eq(competidores.cpf, cpf) : undefined).orderBy(competidores.nome);
+    const doQuadro = await banco.select().from(lacadores_entidade).where(and(eq(lacadores_entidade.tenant_id, tenantId), porCpf ? eq(lacadores_entidade.cpf, cpf) : undefined)).orderBy(lacadores_entidade.nome);
+    // Quem já laçou aqui tem cadastro próprio, conferido no balcão: ele vale mais que o do quadro social.
+    const conhecidos = new Set(cadastrados.map((pessoa) => pessoa.cpf));
+    const encontradas = [
+      ...procurar(cadastrados).map((pessoa) => ({ cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: pessoa.entidade_padrao_id, responsavel_registrado: consentimentoDe(pessoa) !== undefined, do_quadro_social: false })),
+      ...procurar(doQuadro).filter((pessoa) => !conhecidos.has(pessoa.cpf)).map((pessoa) => ({ cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true })),
+    ];
+    return reply.header("cache-control", "no-store").send({ competidores: encontradas.slice(0, 10) });
   });
 }

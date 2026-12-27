@@ -9,6 +9,8 @@ import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { conferirToken } from "../sync/snapshot.js";
 import { diagnosticarBanco } from "./banco.js";
 import { executarEnsaio } from "./ensaio.js";
+import { mesmoComputador } from "../sync/credenciais.js";
+import type { CredenciaisHub } from "../sync/credenciais.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const pedidoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, rodeio_id: uuidV7Schema });
@@ -26,15 +28,15 @@ export function verificarEvidencia(c: Conteudo, assinatura: string, segredo: str
 }
 
 // A credencial autentica o serviço Hub como emissor confiável; não comprova hardware físico.
-export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, credenciais: readonly { tenantId: string; token: string }[]): void {
-  const credencial = (authorization: string | undefined) => credenciais.find((item) => conferirToken(authorization, item.token));
+export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, credenciais: CredenciaisHub): void {
   api.get("/api/v1/preflight/evidencias-tecnicas/:id", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const emissor = credencial(request.headers.authorization);
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const emissor = await credenciais.porToken(request);
     if (!emissor) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
     const params = z.strictObject({ id: uuidV7Schema }).safeParse(request.params);
     const query = z.strictObject({ rodeio_id: uuidV7Schema, device_id: uuidV7Schema }).safeParse(request.query);
     if (!params.success || !query.success) return reply.code(422).send({ erro: "Confira a consulta da evidência." });
+    mesmoComputador(emissor, query.data.device_id);
     const [registro] = await banco.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, params.data.id));
     if (!registro) return reply.code(404).send({ erro: "Evidência ainda não recebida." });
     if (registro.tenant_id !== emissor.tenantId) return reply.code(409).send({ erro: "Identificador da solicitação já utilizado." });
@@ -49,12 +51,13 @@ export function registrarRecepcaoEvidencias(api: FastifyInstance, banco: Banco, 
       recebido_em: recibo.recebido_em, aprova_preflight: false });
   });
   api.post("/api/v1/preflight/evidencias-tecnicas", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
-    if (!credenciais.length) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
-    const emissor = credencial(request.headers.authorization);
+    if (!credenciais.configurada) return reply.code(503).send({ erro: "Sincronização do Hub não configurada." });
+    const emissor = await credenciais.porToken(request);
     if (!emissor) return reply.code(401).send({ erro: "Credencial de serviço inválida." });
     const prova = evidenciaSchema.safeParse(request.body);
     if (!prova.success) return reply.code(422).send({ erro: "Confira a evidência técnica." });
     const { conteudo, assinatura } = prova.data;
+    mesmoComputador(emissor, conteudo.device_id);
     if (!verificarEvidencia(conteudo, assinatura, emissor.token)) return reply.code(403).send({ erro: "Assinatura da evidência inválida." });
     const hash = hashEvidencia(prova.data);
     try {

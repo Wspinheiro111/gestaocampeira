@@ -1,7 +1,7 @@
 import { createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import {
-  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, inscricao_membros, inscricoes,
+  audit_logs, canchas, categorias, competidores, creditos_competidores, entidades_tradicionalistas, homologacao_pin, inscricao_membros, inscricoes, lacadores_entidade,
   modalidades, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila,
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
@@ -27,6 +27,8 @@ export const snapshotSchema = z.strictObject({
   creditos: z.array(createSelectSchema(creditos_competidores).strict()),
   origens_creditos: z.array(createSelectSchema(rodeios).strict()),
   patrocinadores: z.array(createSelectSchema(patrocinadores_midia).strict()),
+  // Quadro social para o balcão completar. As cargas guardadas antes da ligação com o GestãoCTG não têm esta lista.
+  lacadores: z.array(createSelectSchema(lacadores_entidade).strict()).default([]),
 }).superRefine((snapshot, ctx) => {
   const tenantId = snapshot.tenant.id;
   const rodeioId = snapshot.rodeio.id;
@@ -41,7 +43,7 @@ export const snapshotSchema = z.strictObject({
     && snapshot.auditorias.some((audit) => audit.id === autor.audit_log_id && audit.acao === "OVERRIDE_PREFLIGHT"
       && audit.pin_verificado === 1 && audit.usuario_id === autor.usuario_id && audit.registro_id === rodeioId));
   if (!preVooAprovado && !excecaoAuditada) erro();
-  if (snapshot.usuarios.some((row) => row.tenant_id !== tenantId)) erro();
+  if (snapshot.usuarios.some((row) => row.tenant_id !== tenantId) || snapshot.lacadores.some((row) => row.tenant_id !== tenantId)) erro();
   for (const rows of [snapshot.canchas, snapshot.modalidades, snapshot.prefila, snapshot.inscricoes, snapshot.pagamentos, snapshot.patrocinadores, snapshot.auditorias, snapshot.autorizacoes]) {
     if (rows.some((row) => row.tenant_id !== tenantId || row.rodeio_id !== rodeioId)) erro();
   }

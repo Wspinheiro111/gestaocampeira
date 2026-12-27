@@ -11,6 +11,7 @@ import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
 import { atualizarEliminacao } from "./eliminacao.js";
 import { filaAvancouDesde } from "./fila.js";
+import { ordensComWo } from "./wo-assinado.js";
 import type { Placar } from "../realtime/placar.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { avisarBrete } from "../realtime/brete.js";
@@ -39,6 +40,7 @@ export async function aplicarDesfazer(tx: Transacao, entrada: Desfazer): Promise
   const [modalidade] = await tx.select().from(modalidades).where(and(eq(modalidades.id, volta.modalidade_id), eq(modalidades.tenant_id, entrada.tenant_id), eq(modalidades.rodeio_id, entrada.rodeio_id)));
   const [fila] = await tx.select().from(ordem_chamada).where(and(eq(ordem_chamada.volta_id, volta.id), eq(ordem_chamada.inscricao_id, alvo.inscricao_id)));
   if (!modalidade || !fila || !["TIRO_DE_LACO", "VACA_PARADA"].includes(modalidade.tipo_motor)) throw new ErroApuracao("Ordem ou modalidade indisponível.");
+  if ((await ordensComWo(tx, volta.id)).has(fila.id)) throw new ErroApuracao("O W.O. foi assinado pela comissão. Só ela corrige, revisando as armadas com PIN.");
   const config = tiroDeLacoConfigSchema.safeParse(JSON.parse(modalidade.config_regras_json));
   if (!config.success) throw new ErroApuracao("Configuração esportiva inválida.");
   const membros = await tx.select().from(inscricao_membros).where(eq(inscricao_membros.inscricao_id, alvo.inscricao_id)).orderBy(asc(inscricao_membros.ordem_na_equipe));

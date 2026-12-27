@@ -77,8 +77,8 @@ export async function montarAmbiente(nome, { preparar, nuvem = {}, telas = {} } 
     /** O início inteiro: operação iniciada, Hub ligado e rodeio carregado nele. */
     async function iniciarRodeio(acesso) { await iniciarOperacao(acesso); await subirHub(); await rodarNoHub("carregar"); }
     /** Aviso assinado do provedor de demonstração: é por ele, e não pela tela, que um pagamento entra. */
-    async function avisarPagamento(inscricaoId, sentido = "PAGO") {
-      const [transacao] = consultar("nuvem", "select id, valor_bruto_centavos as valor from transacoes_financeiras where inscricao_id = ? and tipo = 'INSCRICAO'", inscricaoId);
+    async function avisarPagamento(inscricaoId, sentido = "PAGO", parte = null) {
+      const [transacao] = consultar("nuvem", "select id, valor_bruto_centavos as valor from transacoes_financeiras where inscricao_id = ? and tipo = 'INSCRICAO' and origem = 'ONLINE' and parcela_numero is ?", inscricaoId, parte);
       const corpo = JSON.stringify({ id: `evt_${v7()}`, sentido, gateway_payment_id: `sbx_${transacao.id}`, valor_centavos: transacao.valor, liquido_centavos: transacao.valor - 199 });
       const resposta = await fetch(`${origemNuvem}/api/v1/financeiro/webhooks/sandbox`, { method: "POST", headers: { "content-type": "application/json", "x-sandbox-assinatura": createHmac("sha256", segredoPagamento).update(corpo).digest("hex") }, body: corpo });
       assert.equal(resposta.status, 200, await resposta.text());

@@ -49,10 +49,18 @@ export function registrarDecisoesOnline(api: FastifyInstance, banco: Banco): voi
         if (!inscricao || inscricao.tenant_id !== sessao.tenantId || inscricao.rodeio_id !== rodeio_id) throw new ErroInscricao(404, "Inscrição não encontrada.");
         const pendente = (await listarPendentes(tx, escopo, { inscricao_id: inscId })).find(({ transacao }) => transacao.id === decisao.transacao_id);
         if (!pendente) throw new ErroInscricao(409, "Esta inscrição não tem pagamento ou estorno aguardando decisão.");
+        const falta = pendente.pagamento.faltaCentavos;
+        // Conferido só aqui: a nuvem repete a decisão e pode já saber de um pagamento que o Hub ainda não recebeu.
+        if (decisao.acao === "INCLUIR" && falta > 0) throw new ErroInscricao(409, "Falta receber parte desta inscrição. Receba a diferença no caixa ou marque para devolver.");
+        if (decisao.acao === "COMPLETAR" && falta !== decisao.valor_previsto_centavos) throw new ErroInscricao(409, "O valor que falta mudou. Atualize a tela e confira antes de receber.");
+        if (decisao.acao === "COMPLETAR" && falta === 0) throw new ErroInscricao(409, "Esta inscrição já está inteira. Inclua a equipe na prova sem cobrar nada.");
+        const comEncaixe = decisao.acao === "INCLUIR" || decisao.acao === "COMPLETAR";
         const agora = new Date().toISOString();
         const comando: ComandoOnline = {
-          acao: decisao.acao, inscricao_id: inscId, transacao_id: decisao.transacao_id, motivo: decisao.acao === "INCLUIR" ? "Pagamento online recebido com o rodeio em andamento e incluído pela secretaria" : decisao.motivo,
-          audit_id: v7(), ordem_id: v7(), descanso_reduzido_audit_id: decisao.acao === "INCLUIR" && decisao.aceitar_descanso_reduzido ? v7() : null, registrado_em: agora };
+          acao: decisao.acao, inscricao_id: inscId, transacao_id: decisao.transacao_id, motivo: decisao.acao === "INCLUIR" ? "Pagamento online recebido com o rodeio em andamento e incluído pela secretaria" : decisao.acao === "COMPLETAR" ? "Pagamento online em partes completado no caixa pela secretaria" : decisao.motivo,
+          completar: decisao.acao === "COMPLETAR" ? { sessao_caixa_id: decisao.sessao_caixa_id, metodo: decisao.metodo, transacao_id: v7(), transacao_mutation_id: v7(), valor_centavos: falta } : null,
+          estornadas: decisao.acao === "MANTER" ? pendente.partes.map(({ id }) => id) : [],
+          audit_id: v7(), ordem_id: v7(), descanso_reduzido_audit_id: comEncaixe && decisao.aceitar_descanso_reduzido ? v7() : null, registrado_em: agora };
         const derivados = await aplicarDecisaoOnline(tx, { ...escopo, actor_id: sessao.actorId, device_id }, comando);
         const canchaId = derivados.encaixe?.cancha_id ?? null;
         const dados = { inscricao_id: inscId, codigo_formacao: inscricao.codigo, status_pagamento: derivados.status_pagamento, posicao: derivados.encaixe?.posicao ?? null };

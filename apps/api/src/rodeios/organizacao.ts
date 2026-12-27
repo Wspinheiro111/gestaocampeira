@@ -17,8 +17,8 @@ import { listarPatrocinadores } from "./patrocinadores.js";
 const resultadoRodeio = z.strictObject({ rodeio: rodeioConfiguradoSchema });
 
 function apresentar(linha: typeof rodeios.$inferSelect): RodeioConfigurado {
-  const { id, nome, slug, local_parque, cidade, uf, data_inicio, data_fim, regulamento_base, modelo_cobranca, piso_minimo_centavos, aceitar_cartao_online, cartao_cutoff_dias_antes, status, updated_at } = linha;
-  return rodeioConfiguradoSchema.parse({ id, nome, slug, local_parque, cidade, uf, data_inicio, data_fim, regulamento_base, modelo_cobranca, piso_minimo_centavos, aceitar_cartao_online, cartao_cutoff_dias_antes, status,
+  const { id, nome, slug, local_parque, cidade, uf, data_inicio, data_fim, regulamento_base, modelo_cobranca, piso_minimo_centavos, aceitar_cartao_online, cartao_cutoff_dias_antes, pix_dividido, pix_parcelas_max, cartao_parcelas_max, status, updated_at } = linha;
+  return rodeioConfiguradoSchema.parse({ id, nome, slug, local_parque, cidade, uf, data_inicio, data_fim, regulamento_base, modelo_cobranca, piso_minimo_centavos, aceitar_cartao_online, cartao_cutoff_dias_antes, pix_dividido, pix_parcelas_max, cartao_parcelas_max, status,
     midia: configuracaoMidia(linha.config_midia_json), updated_at });
 }
 const colunas = ({ midia, ...dados }: RodeioCadastro) => ({ ...dados, config_midia_json: JSON.stringify(midia) });
@@ -66,7 +66,7 @@ async function conferirIdades({ tx, tenantId, rodeioId }: Contexto, dataInicio: 
 }
 
 /** Com gente inscrita ou o link divulgado, mudar isto afeta quem já se programou. */
-const COMBINADO: readonly (keyof RodeioCadastro)[] = ["data_inicio", "data_fim", "local_parque", "cidade", "uf", "aceitar_cartao_online", "cartao_cutoff_dias_antes"];
+const COMBINADO: readonly (keyof RodeioCadastro)[] = ["data_inicio", "data_fim", "local_parque", "cidade", "uf", "aceitar_cartao_online", "cartao_cutoff_dias_antes", "pix_dividido", "pix_parcelas_max", "cartao_parcelas_max"];
 
 export function registrarOrganizacao(api: FastifyInstance, banco: Banco): void {
   api.get("/api/v1/rodeios/:id/configuracao", async (request, reply) => {

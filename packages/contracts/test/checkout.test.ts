@@ -20,7 +20,19 @@ it("exige aceite, ciência, pagador válido e nenhum campo a mais", () => {
 });
 
 it("não deixa a cobrança pública carregar dado pessoal", () => {
-  const cobranca = { inscricao_id: id, codigo_formacao: "ON-0001", modalidade: "Laço", situacao: "PAGA", metodo: "PIX", valor_inscricao_centavos: 1, valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null, demonstracao: false };
+  const cobranca = { inscricao_id: id, codigo_formacao: "ON-0001", modalidade: "Laço", situacao: "PAGA", metodo: "PIX", valor_inscricao_centavos: 1, valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null, demonstracao: false, forma: "UNICA", partes: [{ numero: 1, parcelas: 1, situacao: "PAGA", valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null }] };
   expect(cobrancaPublicaSchema.safeParse(cobranca).success).toBe(true);
   expect(cobrancaPublicaSchema.safeParse({ ...cobranca, cpf: "52998224725" }).success).toBe(false);
+});
+
+it("confere se o plano combina com o meio de pagamento e com a equipe", () => {
+  const dupla = { ...pedido, membros: [{ cpf: "52998224725", nome: "Ana" }, { cpf: "39053344705", nome: "Bento" }] }, demais_pagadores = [{ nome: "Bento", cpf: "39053344705" }];
+  const aceita = (mudanca: object) => checkoutSchema.safeParse({ ...dupla, ...mudanca }).success;
+  expect(checkoutSchema.parse(pedido).plano).toEqual({ forma: "UNICA" });
+  expect(aceita({ plano: { forma: "PIX_DIVIDIDO", demais_pagadores } })).toBe(true);
+  expect(aceita({ plano: { forma: "PIX_DIVIDIDO", demais_pagadores: [...demais_pagadores, ...demais_pagadores] } })).toBe(false);
+  expect(aceita({ metodo: "CARTAO_CREDITO", plano: { forma: "PIX_DIVIDIDO", demais_pagadores } })).toBe(false);
+  expect(aceita({ metodo: "CARTAO_CREDITO", plano: { forma: "CARTAO_PARCELADO", parcelas: 6 } })).toBe(true);
+  expect(aceita({ plano: { forma: "CARTAO_PARCELADO", parcelas: 6 } })).toBe(false);
+  for (const parcelas of [1, 7, 2.5]) expect(aceita({ plano: { forma: "PIX_PARCELADO", parcelas } })).toBe(false);
 });

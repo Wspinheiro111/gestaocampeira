@@ -1,8 +1,9 @@
-import { and, eq, sql } from "drizzle-orm";
+import { type SQL, and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
+import { situacaoDoPagamento } from "@gestao-campeira/engines";
 import { cobrancas_online, hub_authorities, inscricoes, openDatabase, rodeios, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
 import type { Pagamentos } from "../adapters/index.js";
 import type { AvisoConta } from "../adapters/contas.js";
@@ -19,46 +20,67 @@ const ESTADO: Readonly<Record<string, string>> = { PENDENTE: "ainda não paga", 
 const estado = (status: string) => ESTADO[status] ?? "em outra situação";
 
 async function localizarTransacao(tx: Transacao, provider: string, aviso: AvisoPagamento) {
-  const consulta = (filtro: ReturnType<typeof eq>) => tx.select({ transacao: transacoes_financeiras, cobranca: cobrancas_online, rodeio: rodeios.status, autoridade: hub_authorities.device_id })
+  const consulta = (filtro: SQL | undefined) => tx.select({ transacao: transacoes_financeiras, cobranca: cobrancas_online, rodeio: rodeios.status, autoridade: hub_authorities.device_id })
     .from(transacoes_financeiras).innerJoin(cobrancas_online, eq(cobrancas_online.transacao_id, transacoes_financeiras.id)).innerJoin(rodeios, eq(rodeios.id, transacoes_financeiras.rodeio_id))
     .leftJoin(hub_authorities, eq(hub_authorities.rodeio_id, transacoes_financeiras.rodeio_id)).where(and(filtro, eq(cobrancas_online.provider, provider)));
   if (!aviso.gateway_payment_id) return undefined;
   const [porPagamento] = await consulta(eq(transacoes_financeiras.gateway_payment_id, aviso.gateway_payment_id));
-  if (porPagamento || !aviso.referencia) return porPagamento;
+  if (porPagamento) return { ...porPagamento, parcelaIncerta: false };
+  if (!aviso.referencia) return undefined;
   // O aviso pode chegar antes de a cobrança terminar de ser gravada; nesse caso vale a nossa referência.
   const [porReferencia] = await consulta(eq(transacoes_financeiras.id, aviso.referencia));
-  return porReferencia;
+  if (porReferencia?.cobranca.forma !== "CARTAO_PARCELADO" || !porReferencia.transacao.inscricao_id) return porReferencia && { ...porReferencia, parcelaIncerta: false };
+  // No cartão parcelado a referência é a do plano. Sem o número, supor a primeira parcela daria baixa na errada.
+  const parcela = aviso.plano?.parcela;
+  const [irma] = parcela ? await consulta(and(eq(transacoes_financeiras.inscricao_id, porReferencia.transacao.inscricao_id), eq(transacoes_financeiras.origem, "ONLINE"), eq(transacoes_financeiras.parcela_numero, parcela))) : [];
+  return { ...(irma ?? porReferencia), parcelaIncerta: !irma };
 }
 
 type Localizada = NonNullable<Awaited<ReturnType<typeof localizarTransacao>>>;
 
 /** Durante o rodeio só o Hub altera a inscrição; a nuvem registra o dinheiro e deixa a inclusão na prova para a secretaria. */
-async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autoridade }: Localizada, aviso: AvisoPagamento, recebidoEm: string): Promise<Conclusao> {
+async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autoridade, parcelaIncerta }: Localizada, aviso: AvisoPagamento, recebidoEm: string): Promise<Conclusao> {
   if (!transacao.inscricao_id) throw new Error("Cobrança online sem inscrição.");
   const inscricaoId = transacao.inscricao_id;
   const daInscricao = eq(inscricoes.id, inscricaoId);
   const avisarHub = () => anotarEntrada(tx, { tenant_id: transacao.tenant_id, rodeio_id: transacao.rodeio_id, tipo: "PAGAMENTO", registro_id: inscricaoId, criado_em: recebidoEm });
   const encerrar = async () => { if (cobranca.status !== "ENCERRADA") await tx.update(cobrancas_online).set({ status: "ENCERRADA", reservada_ate: null, updated_at: recebidoEm }).where(eq(cobrancas_online.transacao_id, transacao.id)); };
+  // A inscrição pode ter várias partes: o que vale é a soma do que entrou, relida depois de cada mudança.
+  const recontar = async () => {
+    const [inscricao] = await tx.select({ devido: inscricoes.valor_devido_centavos }).from(inscricoes).where(daInscricao);
+    if (!inscricao) throw new Error("Inscrição da cobrança ausente.");
+    const partes = await tx.select().from(transacoes_financeiras).where(and(eq(transacoes_financeiras.inscricao_id, inscricaoId), eq(transacoes_financeiras.tipo, "INSCRICAO")));
+    return { ...situacaoDoPagamento(inscricao.devido, partes), partes };
+  };
   if (aviso.sentido === "INFORMATIVO") return { situacao: "IGNORADO", detalhe: "Aviso sem efeito na inscrição." };
+  if (parcelaIncerta) return { situacao: "CONFERIR", detalhe: "O provedor não informou a qual parcela do cartão o aviso se refere." };
   if (transacao.gateway_payment_id !== null && transacao.gateway_payment_id !== aviso.gateway_payment_id) return { situacao: "CONFERIR", detalhe: "O provedor tem outra cobrança para a mesma inscrição; confira se houve pagamento em dobro." };
   if (aviso.sentido === "REPASSE") return { situacao: "CONFERIR", detalhe: "O provedor não depositou a parte da entidade como previsto; confira o repasse no painel dele." };
   if (aviso.sentido === "CONFERIR") return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
 
   if (aviso.sentido === "PAGO") {
+    // O cartão é autorizado primeiro e só depois o provedor deposita: o segundo aviso diz que o dinheiro caiu.
+    const disponivel_em = aviso.disponivel && transacao.metodo === "CARTAO_CREDITO" ? transacao.disponivel_em ?? recebidoEm : transacao.disponivel_em;
+    if (transacao.status === "PAGO" && disponivel_em !== transacao.disponivel_em) {
+      await tx.update(transacoes_financeiras).set({ disponivel_em }).where(eq(transacoes_financeiras.id, transacao.id));
+      await avisarHub();
+      return { situacao: "APLICADO", detalhe: "Dinheiro do cartão liberado pelo provedor." };
+    }
     if (transacao.status === "PAGO") return { situacao: "IGNORADO", detalhe: "Pagamento já registrado." };
     if (transacao.status !== "PENDENTE") return { situacao: "CONFERIR", detalhe: `Pagamento recebido para uma cobrança ${estado(transacao.status)}.` };
     if (aviso.valor_centavos !== transacao.valor_bruto_centavos) return { situacao: "CONFERIR", detalhe: "Valor recebido diferente do valor cobrado." };
     // O repasse da entidade é fixo; a diferença entre a taxa prevista e a real fica com a plataforma.
     const recebido = Math.max(0, Math.min(aviso.liquido_centavos ?? transacao.valor_bruto_centavos - transacao.taxa_gateway_centavos, transacao.valor_bruto_centavos));
     const entidade = Math.min(transacao.valor_liquido_ctg_centavos, recebido);
-    await tx.update(transacoes_financeiras).set({ status: "PAGO", gateway_payment_id: aviso.gateway_payment_id, taxa_gateway_centavos: transacao.valor_bruto_centavos - recebido, taxa_plataforma_centavos: recebido - entidade, valor_liquido_ctg_centavos: entidade }).where(eq(transacoes_financeiras.id, transacao.id));
+    await tx.update(transacoes_financeiras).set({ status: "PAGO", gateway_payment_id: aviso.gateway_payment_id, taxa_gateway_centavos: transacao.valor_bruto_centavos - recebido, taxa_plataforma_centavos: recebido - entidade, valor_liquido_ctg_centavos: entidade, disponivel_em }).where(eq(transacoes_financeiras.id, transacao.id));
     await encerrar();
     await avisarHub();
     // O fechamento financeiro lista o valor como devolução devida até o estorno chegar.
     if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "APLICADO", detalhe: "Pagamento recebido depois do encerramento do rodeio; a inscrição não entra na prova." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Pagamento recebido com o rodeio em andamento; a secretaria decide a inclusão na prova." };
-    await tx.update(inscricoes).set({ status_pagamento: "PAGO", valor_pago_centavos: sql`${inscricoes.valor_devido_centavos}`, updated_at: recebidoEm }).where(and(daInscricao, eq(inscricoes.status_pagamento, "PENDENTE")));
-    return { situacao: "APLICADO", detalhe: "Inscrição paga." };
+    const { status, pagoCentavos, pagas, total } = await recontar();
+    await tx.update(inscricoes).set({ status_pagamento: status, valor_pago_centavos: pagoCentavos, updated_at: recebidoEm }).where(and(daInscricao, inArray(inscricoes.status_pagamento, ["PENDENTE", "PARCIAL"])));
+    return { situacao: "APLICADO", detalhe: status === "PAGO" ? "Inscrição paga." : `Parte paga: ${pagas} de ${total}.` };
   }
 
   if (aviso.sentido === "ESTORNADO") {
@@ -78,8 +100,9 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "APLICADO", detalhe: inscricao?.status === "PAGO"
       ? "Estorno de uma equipe que competiu, recebido depois do encerramento do rodeio." : "Devolução do pagamento registrada." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Estorno com o rodeio em andamento; a comissão decide a situação da equipe." };
-    await tx.update(inscricoes).set({ status_pagamento: "ESTORNADO", valor_pago_centavos: 0, updated_at: recebidoEm }).where(daInscricao);
-    return { situacao: "APLICADO", detalhe: "Inscrição estornada." };
+    const { status, pagoCentavos } = await recontar();
+    await tx.update(inscricoes).set({ status_pagamento: status === "PENDENTE" ? "ESTORNADO" : status, valor_pago_centavos: pagoCentavos, updated_at: recebidoEm }).where(daInscricao);
+    return { situacao: "APLICADO", detalhe: status === "PENDENTE" ? "Inscrição estornada." : "Uma parte foi estornada; a inscrição voltou a ficar paga em parte." };
   }
 
   if (transacao.status === "CANCELADO") return { situacao: "IGNORADO", detalhe: "Cobrança já cancelada." };
@@ -88,6 +111,8 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
   await encerrar();
   await avisarHub();
   if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Cobrança cancelada com o rodeio em andamento." };
+  // Uma parte cancelada não derruba as outras: a inscrição só cai quando nenhuma cobrança dela continua valendo.
+  if ((await recontar()).partes.some(({ status }) => status !== "CANCELADO")) return { situacao: "APLICADO", detalhe: "Uma parte foi cancelada; as outras continuam valendo." };
   await tx.update(inscricoes).set({ status_pagamento: "CANCELADO", updated_at: recebidoEm }).where(and(daInscricao, eq(inscricoes.status_pagamento, "PENDENTE")));
   return { situacao: "APLICADO", detalhe: "Cobrança cancelada." };
 }

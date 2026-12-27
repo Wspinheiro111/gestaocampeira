@@ -6,11 +6,11 @@ import type { PlacarPortal, RodeioPublico } from "@gestao-campeira/contracts";
 import { ErroHttp } from "../src/lib/api";
 import { integranteVazio } from "../src/lib/balcao-secretaria";
 import type { Integrante } from "../src/lib/balcao-secretaria";
-import { SITUACOES, abaDe, agruparResultados, aindaMuda, categoriaDoFormulario, chaveDoCavalo, codigoDaInscricao, enviarAoPortal, guardarInscricao, inscricoesGuardadas, insistir, momento, montarInscricao, origemDosDados, pagadoresPossiveis, pedidoPortal, periodo, precoDe, procurarEquipe, vendaDaModalidade } from "../src/lib/portal";
+import { SITUACOES, abaDe, agruparResultados, aindaMuda, avisoDoLote, categoriaDoFormulario, chaveDoCavalo, codigoDaInscricao, enviarAoPortal, guardarInscricao, inscricoesGuardadas, insistir, momento, montarInscricao, opcoesDePagamento, origemDosDados, pagadorDoIntegrante, pagadoresPossiveis, pedidoPortal, periodo, precoDe, procurarEquipe, vendaDaModalidade } from "../src/lib/portal";
 import type { RascunhoPortal, RespostaPortal } from "../src/lib/portal";
 
 const ANA = "52998224725", BENTO = "11144477735", MAE = "39053344705", INICIO = "2027-01-15";
-const preco = (inscricao: number, pix: number | null = inscricao + 199) => ({ inscricao_centavos: inscricao, total_pix_centavos: pix, total_cartao_centavos: pix === null ? null : pix + 300, balcao_centavos: inscricao });
+const preco = (inscricao: number, pix: number | null = inscricao + 199) => ({ inscricao_centavos: inscricao, total_pix_centavos: pix, total_cartao_centavos: pix === null ? null : pix + 300, balcao_centavos: inscricao, lote: null, pix_dividido: null, pix_parcelado: [], cartao_parcelado: [] });
 const vaca = { id: v7(), nome: "Vaca Parada", idade_min: 5, idade_max: 12, genero: null, exige_responsavel_menor: true, preco: preco(3000) };
 const individual = { id: v7(), nome: "Individual", tipo_motor: "TIRO_DE_LACO", tamanho_equipe: 1, porteira_aberta: true, preco: preco(12_000), recompra: null, categorias: [] };
 const dupla = { ...individual, id: v7(), nome: "Laço Dupla", tamanho_equipe: 2 }, mirim = { ...individual, id: v7(), nome: "Mirim", categorias: [vaca] };
@@ -94,7 +94,7 @@ it("lê o código como a pessoa escreve e guarda no aparelho só código e prova
   expect([" sec 12", "SEC-0012", "on0007", "ON 12345"].map(codigoDaInscricao)).toEqual(["SEC-0012", "SEC-0012", "ON-0007", "ON-12345"]);
   expect(["", "0012", "ABC-1", "sec"].map(codigoDaInscricao)).toEqual([null, null, null, null]);
   const dados = new Map<string, string>(), armario = { getItem: (chave: string) => dados.get(chave) ?? null, setItem: (chave: string, valor: string) => { dados.set(chave, valor); } };
-  const cobranca = cobrancaPublicaSchema.parse({ inscricao_id: v7(), codigo_formacao: "ON-0007", modalidade: "Individual", situacao: "AGUARDANDO_PAGAMENTO", metodo: "PIX", valor_inscricao_centavos: 12_000, valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null, demonstracao: true });
+  const cobranca = cobrancaPublicaSchema.parse({ inscricao_id: v7(), codigo_formacao: "ON-0007", modalidade: "Individual", situacao: "AGUARDANDO_PAGAMENTO", metodo: "PIX", valor_inscricao_centavos: 12_000, valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null, demonstracao: true, forma: "UNICA", partes: [{ numero: 1, parcelas: 1, situacao: "AGUARDANDO_PAGAMENTO", valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null }] });
   guardarInscricao(armario, "a", cobranca); guardarInscricao(armario, "a", cobranca); guardarInscricao(armario, "b", { ...cobranca, inscricao_id: v7() });
   expect(inscricoesGuardadas(armario, "a")).toEqual([{ inscricao_id: cobranca.inscricao_id, codigo: "ON-0007", modalidade: "Individual" }]);
   dados.set("gestaocampeira:inscricoes:a", "{estragado"); expect(inscricoesGuardadas(armario, "a")).toEqual([]);
@@ -114,4 +114,21 @@ it("diz de quando é o placar, junta resultados por força e acha a equipe sem a
   const linha = (dados: ReturnType<typeof equipe>) => ({ equipe: dados, armadas_feitas: 2, armadas_total: 4, positivas: 1, acumulado: null, resultado: null, forca: null, wo: false });
   const linhas = [linha(equipe("SEC-0001", "João Antunes", "CTG Rincão")), linha(equipe("ON-0002", "Bento Dorneles", null))];
   expect(procurarEquipe(linhas, "joao rincao").map(({ equipe: { codigo } }) => codigo)).toEqual(["SEC-0001"]); expect(procurarEquipe(linhas, "on-0002")).toHaveLength(1); expect(procurarEquipe(linhas, "  ")).toHaveLength(2); expect(procurarEquipe(linhas, "ninguém")).toEqual([]);
+});
+
+it("oferece só as formas que o rodeio aceita e monta o pedido com o plano e o valor visto", () => {
+  const completo = { ...preco(24_000), lote: { ate: "2027-01-02", proximo_centavos: 26_000 }, pix_dividido: { valores_centavos: [12_201, 12_200] },
+    pix_parcelado: [{ parcelas: [{ valor_centavos: 12_199, vence_em: "2026-12-30" }, { valor_centavos: 12_199, vence_em: "2027-01-10" }] }], cartao_parcelado: [{ parcelas: 2, valor_parcela_centavos: 12_600, total_centavos: 25_200 }, { parcelas: 3, valor_parcela_centavos: 8400, total_centavos: 25_200 }] };
+  expect(opcoesDePagamento(preco(24_000)).map(({ forma }) => forma)).toEqual(["PIX", "CARTAO"]);
+  expect(opcoesDePagamento(preco(24_000, null))).toEqual([]);
+  const opcoes = opcoesDePagamento(completo);
+  expect(opcoes.map(({ forma, parcelas, total_centavos }) => [forma, parcelas, total_centavos])).toEqual([["PIX", 1, 24_199], ["PIX_DIVIDIDO", 2, 24_401], ["PIX_PARCELADO", 2, 24_398], ["CARTAO", 1, 24_499], ["CARTAO_PARCELADO", 2, 25_200], ["CARTAO_PARCELADO", 3, 25_200]]);
+  expect(avisoDoLote(completo)).toContain("02/01/2027"); expect(avisoDoLote(preco(1))).toBe("");
+  const equipe = { modalidadeId: dupla.id, integrantes: [pessoa(ANA, "Ana Prates"), pessoa(BENTO, "Bento Dorneles")] }, opcao = (forma: string, parcelas: number) => opcoes.find((item) => item.forma === forma && item.parcelas === parcelas) ?? null;
+  const pedir = (dados: Partial<RascunhoPortal>) => { const { faltas, corpo } = montarInscricao(rodeio, rascunho({ ...equipe, ...dados })); return { faltas, lido: corpo && checkoutSchema.parse({ ...corpo, client_mutation_id: v7() }) }; };
+  expect(pedir({ opcao: opcao("PIX_DIVIDIDO", 2), demaisPagadores: [{ cpf: BENTO, nome: " Bento Dorneles " }] }).lido).toMatchObject({ metodo: "PIX", valor_previsto_centavos: 24_401, plano: { forma: "PIX_DIVIDIDO", demais_pagadores: [{ nome: "Bento Dorneles", cpf: BENTO }] } });
+  expect(pedir({ opcao: opcao("PIX_DIVIDIDO", 2), demaisPagadores: [null] })).toEqual({ faltas: ["Parte 2: informe quem vai pagar, com nome e CPF válido."], lido: null });
+  expect(pedir({ opcao: opcao("CARTAO_PARCELADO", 3) }).lido).toMatchObject({ metodo: "CARTAO_CREDITO", valor_previsto_centavos: 25_200, plano: { forma: "CARTAO_PARCELADO", parcelas: 3 } });
+  expect(pedir({ opcao: opcao("PIX", 1) }).lido).toMatchObject({ metodo: "PIX", valor_previsto_centavos: 24_199, plano: { forma: "UNICA" } });
+  expect(pagadorDoIntegrante(pessoa(BENTO, "Bento"), INICIO)).toEqual({ cpf: BENTO, nome: "Bento" });
 });

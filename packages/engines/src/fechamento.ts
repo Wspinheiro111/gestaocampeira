@@ -29,7 +29,7 @@ export function efeitoNoSaldo(lancamento: LancamentoFinanceiro): number {
 /** Dinheiro recebido online de quem não está na prova. Com o rodeio em curso a comissão ainda pode incluir a equipe; depois, só resta devolver. */
 export function pagamentoSemProva(lancamento: LancamentoFinanceiro, statusRodeio: string): "SEM_DECISAO" | "A_DEVOLVER" | null {
   if (lancamento.origem !== "ONLINE" || !deInscricao(lancamento) || lancamento.status !== "PAGO") return null;
-  if (lancamento.status_inscricao === "PENDENTE") return rodeioEmCurso(statusRodeio) ? "SEM_DECISAO" : "A_DEVOLVER";
+  if (lancamento.status_inscricao === "PENDENTE" || lancamento.status_inscricao === "PARCIAL") return rodeioEmCurso(statusRodeio) ? "SEM_DECISAO" : "A_DEVOLVER";
   return lancamento.status_inscricao === "CANCELADO" || lancamento.status_inscricao === "ESTORNADO" ? "A_DEVOLVER" : null;
 }
 
@@ -42,6 +42,8 @@ export function consolidarFechamento(entrada: {
   modelo_cobranca: FechamentoFinanceiro["piso"]["modelo_cobranca"];
   piso_minimo_centavos: number;
   lancamentos: readonly LancamentoFinanceiro[];
+  /** O que entrou além do preço combinado de quem está na prova; é devido de volta. */
+  pago_a_mais_centavos?: number;
   premios: readonly { modalidade_id: string; valor_centavos: number; pago: boolean }[];
   modalidades: readonly Pick<Modalidade, "modalidade_id" | "nome" | "inscricoes" | "recompras">[];
 }): Totais {
@@ -62,7 +64,9 @@ export function consolidarFechamento(entrada: {
   const a_pagar_centavos = somar(entrada.premios.filter(({ pago }) => !pago), ({ valor_centavos }) => valor_centavos);
   const pagos_centavos = somar(validos.filter(({ tipo }) => tipo === "PREMIO_PAGO"), (item) => item.valor_liquido_ctg_centavos);
   const realizado_centavos = somar(validos, efeitoNoSaldo);
-  const a_devolver_centavos = somar(validos.filter((item) => pagamentoSemProva(item, entrada.status_rodeio) === "A_DEVOLVER"), (item) => item.valor_liquido_ctg_centavos);
+  const a_devolver_centavos = somar(validos.filter((item) => pagamentoSemProva(item, entrada.status_rodeio) === "A_DEVOLVER"), (item) => item.valor_liquido_ctg_centavos) + (entrada.pago_a_mais_centavos ?? 0);
+  // Só o cartão demora: o Pix cai no mesmo dia. O estorno abate o que ainda cairia.
+  const a_cair_centavos = somar(online.filter((item) => deInscricao(item) && item.status === "PAGO" && item.metodo === "CARTAO_CREDITO" && item.disponivel_em === null), (item) => item.valor_liquido_ctg_centavos);
   const creditos = validos.filter(({ metodo }) => metodo === "CREDITO");
   return {
     online: { recebido: parcela(online.filter(deInscricao)), estornado: parcela(online.filter(({ tipo }) => tipo === "ESTORNO")), liquido_centavos: somar(online.filter(deProva), efeitoNoSaldo) },
@@ -71,7 +75,7 @@ export function consolidarFechamento(entrada: {
     creditos: { usados_centavos: somar(creditos.filter(deInscricao), (item) => item.valor_bruto_centavos), gerados_centavos: somar(creditos.filter(({ tipo }) => tipo === "CREDITO_CHUVA"), (item) => item.valor_bruto_centavos) },
     piso: { modelo_cobranca: entrada.modelo_cobranca, aplicavel, minimo_centavos: entrada.piso_minimo_centavos, split_online_centavos, complementar_centavos },
     premios: { homologados_centavos, pagos_centavos, a_pagar_centavos },
-    saldo: { realizado_centavos, premios_a_pagar_centavos: a_pagar_centavos, piso_complementar_centavos: complementar_centavos, a_devolver_centavos, previsto_centavos: realizado_centavos - a_pagar_centavos - complementar_centavos - a_devolver_centavos },
+    saldo: { realizado_centavos, premios_a_pagar_centavos: a_pagar_centavos, piso_complementar_centavos: complementar_centavos, a_devolver_centavos, previsto_centavos: realizado_centavos - a_pagar_centavos - complementar_centavos - a_devolver_centavos, a_cair_centavos },
     modalidades: entrada.modalidades.map((modalidade) => {
       const { modalidade_id } = modalidade, daProva = validos.filter((item) => item.modalidade_id === modalidade_id && deProva(item));
       return { ...modalidade, online_centavos: somar(daProva.filter(({ origem }) => origem === "ONLINE"), efeitoNoSaldo), balcao_centavos: somar(daProva.filter(({ origem }) => origem === "SECRETARIA"), efeitoNoSaldo),

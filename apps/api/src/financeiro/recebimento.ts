@@ -145,7 +145,7 @@ export async function concluirTeste(banco: Banco, { adapter }: Pagamentos, teste
       .where(and(pendente, or(isNull(cobrancas_teste.reservada_ate), lt(cobrancas_teste.reservada_ate, agora)))).returning({ id: cobrancas_teste.id });
     if (!reserva.length) throw new ErroCadastro(409, EM_CURSO);
     return { referencia: testeId, metodo: "PIX", valor_centavos: teste.valor_centavos, vence_em: teste.vence_em, descricao: `Cobrança de teste do ${entidade.nome_entidade}`.slice(0, 200),
-      repasse: { carteira, valor_centavos: teste.repasse_centavos }, pagador: { nome: entidade.nome_entidade, documento: entidade.cnpj } } as const;
+      repasse: { carteira, valor_centavos: teste.repasse_centavos }, parcelas: [], pagador: { nome: entidade.nome_entidade, documento: entidade.cnpj } } as const;
   }));
   if (!pedido) return;
   let criada: Awaited<ReturnType<typeof adapter.obterOuCriar>>;

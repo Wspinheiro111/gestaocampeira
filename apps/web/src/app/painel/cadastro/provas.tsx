@@ -6,7 +6,7 @@ import { z } from "zod";
 import { modalidadeRodeioSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { ModalidadeRodeio } from "@gestao-campeira/contracts";
 import { reais, situacaoPorteira } from "../../../lib/balcao-secretaria";
-import { formularioDaProva, provaEmBranco, resumoDaCategoria, resumoDaProva, temInscritos } from "../../../lib/cadastro";
+import { formularioDaProva, provaEmBranco, resumoDaCategoria, resumoDaProva, resumoDosLotes, temInscritos } from "../../../lib/cadastro";
 import { usarTerminal } from "../../terminal";
 import { Assinatura } from "../assinatura";
 import { Porteira } from "../porteira";
@@ -37,6 +37,7 @@ function Prova({ prova, cancha, aoMudar }: { prova: ModalidadeRodeio; cancha: st
   return <li className="prova-painel"><div className="prova-topo"><h3>{prova.nome}</h3><p>{cancha ?? "Cancha a escolher no dia"}</p></div>
     <ul className="marcadores">{resumoDaProva(prova).map((linha) => <li key={linha}>{linha}</li>)}
       <li>Inscrição: {prova.valor_online_centavos === prova.valor_balcao_centavos ? reais(prova.valor_online_centavos) : `${reais(prova.valor_online_centavos)} pela internet e ${reais(prova.valor_balcao_centavos)} na secretaria`}</li>
+      {prova.lotes.length > 0 && <li>{resumoDosLotes(prova)}</li>}
       {prova.categorias.map((categoria) => <li key={categoria.id}>{categoria.nome}: {resumoDaCategoria(categoria)}</li>)}{prova.categorias.length === 0 && <li>Sem categoria: qualquer competidor pode entrar</li>}</ul>
     <p className="dica">{inscritos === 0 ? "Ninguém inscrito ainda." : `${quantas(prova.inscricoes, "inscrição", "inscrições")} e ${quantas(prova.prefilas_ativas, "pré-fila", "pré-filas")}.`} {porteira.texto}.</p>
     <Porteira prova={prova} aberta={porteira.aberta} muda={aberto && conectado} aoMudar={aoMudar} aoAvisar={avisar} />

@@ -1,0 +1,101 @@
+import { compare } from "bcryptjs";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { pinSchema, roleSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import type { openDatabase } from "@gestao-campeira/db";
+
+type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
+type Papel = z.infer<typeof roleSchema>;
+const sessaoSchema = z.object({
+  sub: uuidV7Schema,
+  tenant_id: uuidV7Schema,
+  rodeio_id: uuidV7Schema.optional(),
+});
+
+const loginSchema = z.strictObject({
+  email: z.email().max(254).transform((email) => email.toLowerCase()),
+  senha: z.string().min(1).refine((senha) => Buffer.byteLength(senha, "utf8") <= 72),
+  tenant_slug: z.string().trim().min(1).max(100).optional(),
+});
+const loginPinSchema = z.strictObject({ rodeio_id: uuidV7Schema, pin: pinSchema });
+const hashSemUsuario = "$2b$12$El4K70Wp1n8QldN4a8P5XerGl1cNQKV5I5hKdhJvOy8n0lbbIYE6a";
+
+export class ErroDeSessao extends Error {
+  constructor(readonly statusCode: 401 | 403 | 404, mensagem: string) {
+    super(mensagem);
+  }
+}
+
+export async function exigirSessao(
+  banco: Banco, request: FastifyRequest, papeis: readonly Papel[], rodeioId?: string,
+) {
+  let sessao: z.infer<typeof sessaoSchema>;
+  try {
+    sessao = sessaoSchema.parse(await request.jwtVerify());
+  } catch {
+    throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
+  }
+
+  const [usuario] = await banco.select({ id: usuarios.id, role: usuarios.role })
+    .from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
+    .where(and(eq(usuarios.id, sessao.sub), eq(usuarios.tenant_id, sessao.tenant_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1)));
+  if (!usuario) throw new ErroDeSessao(401, "Sessão inválida ou expirada.");
+  const papel = roleSchema.parse(usuario.role);
+  if (!papeis.includes(papel)) throw new ErroDeSessao(403, "Seu perfil não tem acesso a esta operação.");
+
+  if (rodeioId) {
+    const [rodeio] = await banco.select({ id: rodeios.id }).from(rodeios)
+      .where(and(eq(rodeios.id, rodeioId), eq(rodeios.tenant_id, sessao.tenant_id)));
+    if (!rodeio || (sessao.rodeio_id && sessao.rodeio_id !== rodeioId)) throw new ErroDeSessao(404, "Rodeio não encontrado.");
+  } else if (sessao.rodeio_id) {
+    throw new ErroDeSessao(403, "A sessão por PIN é restrita ao rodeio.");
+  }
+  return { actorId: usuario.id, tenantId: sessao.tenant_id, papel };
+}
+
+export function registrarAutenticacao(api: FastifyInstance, banco: Banco): void {
+  const limite = { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } };
+  api.post("/api/v1/auth/login", limite, async (request, reply) => {
+    const entrada = loginSchema.safeParse(request.body);
+    if (!entrada.success) return reply.code(422).send({ erro: "Informe e-mail e senha válidos." });
+
+    const { email, senha, tenant_slug } = entrada.data;
+    const candidatos = await banco.select({
+      id: usuarios.id, tenantId: usuarios.tenant_id, senha: usuarios.password_hash, role: usuarios.role,
+    }).from(usuarios).innerJoin(tenants, eq(tenants.id, usuarios.tenant_id))
+      .where(and(sql`lower(${usuarios.email}) = ${email}`, eq(usuarios.ativo, 1), eq(tenants.ativo, 1),
+        isNotNull(usuarios.password_hash), tenant_slug ? eq(tenants.slug, tenant_slug) : undefined)).limit(2);
+
+    const usuario = candidatos.length === 1 ? candidatos[0] : undefined;
+    const confere = await compare(senha, usuario?.senha ?? hashSemUsuario);
+    if (!usuario || !confere) return reply.code(401).send({ erro: "Credenciais inválidas." });
+
+    reply.header("cache-control", "no-store");
+    return { token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId }), papel: roleSchema.parse(usuario.role) };
+  });
+
+  api.post("/api/v1/auth/login-pin", limite, async (request, reply) => {
+    const entrada = loginPinSchema.safeParse(request.body);
+    if (!entrada.success) return reply.code(422).send({ erro: "Informe o rodeio e um PIN de seis dígitos." });
+    const { rodeio_id, pin } = entrada.data;
+    const candidatos = await banco.select({
+      id: usuarios.id, tenantId: usuarios.tenant_id, pin: usuarios.pin_cancha_hash, role: usuarios.role,
+    }).from(rodeios).innerJoin(tenants, eq(tenants.id, rodeios.tenant_id))
+      .innerJoin(usuarios, eq(usuarios.tenant_id, rodeios.tenant_id))
+      .where(and(eq(rodeios.id, rodeio_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1), isNotNull(usuarios.pin_cancha_hash)));
+
+    const correspondencias = [];
+    for (const usuario of candidatos) {
+      if (usuario.pin && await compare(pin, usuario.pin)) correspondencias.push(usuario);
+    }
+    const usuario = correspondencias.length === 1 ? correspondencias[0] : undefined;
+    if (!usuario) return reply.code(401).send({ erro: "Credenciais inválidas." });
+    reply.header("cache-control", "no-store");
+    return {
+      token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, rodeio_id }),
+      papel: roleSchema.parse(usuario.role),
+    };
+  });
+}

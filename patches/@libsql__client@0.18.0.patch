@@ -1,0 +1,104 @@
+diff --git a/lib-cjs/sqlite3.js b/lib-cjs/sqlite3.js
+index 21a13a83b6f8f8d5057fb9ea7edd97cc8881f955..c33fd4980ce6da12f02af97f4e846d809139ec77 100644
+--- a/lib-cjs/sqlite3.js
++++ b/lib-cjs/sqlite3.js
+@@ -173,7 +173,8 @@ class ConnectionPool {
+         // the next borrower would silently inherit it.
+         if (db.open && db.inTransaction) {
+             try {
+-                db.prepare("ROLLBACK").run();
++                // exec finalizes the control statement immediately, including on failure.
++                db.exec("ROLLBACK");
+             }
+             catch {
+                 // the connection is unusable; drop it rather than reuse it
+@@ -299,7 +300,7 @@ class Sqlite3Client {
+                     throw e;
+                 }
+             }
+-            executeStmt(db, "COMMIT", this.#intMode);
++            executeCommit(db);
+             return resultSets;
+         }
+         finally {
+@@ -332,7 +333,7 @@ class Sqlite3Client {
+                     throw e;
+                 }
+             }
+-            executeStmt(db, "COMMIT", this.#intMode);
++            executeCommit(db);
+             return resultSets;
+         }
+         finally {
+@@ -490,7 +491,7 @@ class Sqlite3Transaction {
+     }
+     async commit() {
+         try {
+-            executeStmt(this.#getDatabase(), "COMMIT", this.#intMode);
++            executeCommit(this.#getDatabase());
+         }
+         finally {
+             this.#settle();
+@@ -526,6 +527,10 @@ class Sqlite3Transaction {
+     }
+ }
+ exports.Sqlite3Transaction = Sqlite3Transaction;
++// A failed prepared COMMIT can retain a SQLite snapshot until garbage collection.
++function executeCommit(db) {
++    try { db.exec("COMMIT"); } catch (e) { throw mapSqliteError(e); }
++}
+ function executeStmt(db, stmt, intMode) {
+     let sql;
+     let args;
+diff --git a/lib-esm/sqlite3.js b/lib-esm/sqlite3.js
+index bfeed75499001ad72e43d4919465108d946bb165..f0d57f54f90dd1a0fabe2674bfeff6ed4f4166d9 100644
+--- a/lib-esm/sqlite3.js
++++ b/lib-esm/sqlite3.js
+@@ -151,7 +151,8 @@ export class ConnectionPool {
+         // the next borrower would silently inherit it.
+         if (db.open && db.inTransaction) {
+             try {
+-                db.prepare("ROLLBACK").run();
++                // exec finalizes the control statement immediately, including on failure.
++                db.exec("ROLLBACK");
+             }
+             catch {
+                 // the connection is unusable; drop it rather than reuse it
+@@ -276,7 +277,7 @@ export class Sqlite3Client {
+                     throw e;
+                 }
+             }
+-            executeStmt(db, "COMMIT", this.#intMode);
++            executeCommit(db);
+             return resultSets;
+         }
+         finally {
+@@ -309,7 +310,7 @@ export class Sqlite3Client {
+                     throw e;
+                 }
+             }
+-            executeStmt(db, "COMMIT", this.#intMode);
++            executeCommit(db);
+             return resultSets;
+         }
+         finally {
+@@ -466,7 +467,7 @@ export class Sqlite3Transaction {
+     }
+     async commit() {
+         try {
+-            executeStmt(this.#getDatabase(), "COMMIT", this.#intMode);
++            executeCommit(this.#getDatabase());
+         }
+         finally {
+             this.#settle();
+@@ -501,6 +502,10 @@ export class Sqlite3Transaction {
+         }
+     }
+ }
++// A failed prepared COMMIT can retain a SQLite snapshot until garbage collection.
++function executeCommit(db) {
++    try { db.exec("COMMIT"); } catch (e) { throw mapSqliteError(e); }
++}
+ function executeStmt(db, stmt, intMode) {
+     let sql;
+     let args;

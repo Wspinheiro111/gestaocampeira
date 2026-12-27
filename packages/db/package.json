@@ -13,16 +13,16 @@
     "db:seed": "tsx src/seed.ts"
   },
   "devDependencies": {
-    "typescript": "5.8.3",
-    "vitest": "4.1.12",
     "@types/node": "22.15.30",
     "drizzle-kit": "0.31.11",
-    "tsx": "4.19.4"
+    "tsx": "4.19.4",
+    "typescript": "5.8.3",
+    "vitest": "4.1.12"
   },
   "dependencies": {
     "@gestao-campeira/contracts": "workspace:*",
-    "@libsql/client": "0.15.9",
-    "drizzle-orm": "0.45.2",
-    "bcryptjs": "3.0.2"
+    "@libsql/client": "0.18.0",
+    "bcryptjs": "3.0.2",
+    "drizzle-orm": "0.45.2"
   }
 }

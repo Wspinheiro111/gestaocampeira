@@ -1,0 +1,4493 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "1cd67cc3-c313-4915-9a8e-277d4402390c",
+  "prevId": "58edc445-7455-44e0-aed4-cf9401651723",
+  "tables": {
+    "audit_logs": {
+      "name": "audit_logs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entidade_alvo": {
+          "name": "entidade_alvo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "registro_id": {
+          "name": "registro_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "acao": {
+          "name": "acao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "usuario_id": {
+          "name": "usuario_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "pin_verificado": {
+          "name": "pin_verificado",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "valor_anterior_json": {
+          "name": "valor_anterior_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "valor_novo_json": {
+          "name": "valor_novo_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "motivo": {
+          "name": "motivo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "audit_logs_tenant_id_tenants_id_fk": {
+          "name": "audit_logs_tenant_id_tenants_id_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "audit_logs_rodeio_id_rodeios_id_fk": {
+          "name": "audit_logs_rodeio_id_rodeios_id_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "audit_logs_usuario_id_usuarios_id_fk": {
+          "name": "audit_logs_usuario_id_usuarios_id_fk",
+          "tableFrom": "audit_logs",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "usuario_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_audit_logs_pin_verificado_1": {
+          "name": "ck_audit_logs_pin_verificado_1",
+          "value": "pin_verificado IN (0, 1)"
+        }
+      }
+    },
+    "canchas": {
+      "name": "canchas",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "codigo": {
+          "name": "codigo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "volta_ativa_id": {
+          "name": "volta_ativa_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ativa": {
+          "name": "ativa",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "uq_canchas_rodeio_id_codigo": {
+          "name": "uq_canchas_rodeio_id_codigo",
+          "columns": [
+            "rodeio_id",
+            "codigo"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "canchas_tenant_id_tenants_id_fk": {
+          "name": "canchas_tenant_id_tenants_id_fk",
+          "tableFrom": "canchas",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "canchas_rodeio_id_rodeios_id_fk": {
+          "name": "canchas_rodeio_id_rodeios_id_fk",
+          "tableFrom": "canchas",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_canchas_ativa_1": {
+          "name": "ck_canchas_ativa_1",
+          "value": "ativa IN (0, 1)"
+        }
+      }
+    },
+    "categorias": {
+      "name": "categorias",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modalidade_id": {
+          "name": "modalidade_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "idade_min": {
+          "name": "idade_min",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "idade_max": {
+          "name": "idade_max",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "genero": {
+          "name": "genero",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "exige_responsavel_menor": {
+          "name": "exige_responsavel_menor",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "distancia_raia_metros": {
+          "name": "distancia_raia_metros",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "valor_override_centavos": {
+          "name": "valor_override_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "categorias_modalidade_id_modalidades_id_fk": {
+          "name": "categorias_modalidade_id_modalidades_id_fk",
+          "tableFrom": "categorias",
+          "tableTo": "modalidades",
+          "columnsFrom": [
+            "modalidade_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_categorias_genero_1": {
+          "name": "ck_categorias_genero_1",
+          "value": "genero IN ('M', 'F')"
+        },
+        "ck_categorias_exige_responsavel_menor_1": {
+          "name": "ck_categorias_exige_responsavel_menor_1",
+          "value": "exige_responsavel_menor IN (0, 1)"
+        },
+        "ck_categorias_valor_override_centavos_1": {
+          "name": "ck_categorias_valor_override_centavos_1",
+          "value": "valor_override_centavos IS NULL OR typeof(valor_override_centavos) = 'integer'"
+        }
+      }
+    },
+    "competidores": {
+      "name": "competidores",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cpf": {
+          "name": "cpf",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "apelido_cancha": {
+          "name": "apelido_cancha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "data_nascimento": {
+          "name": "data_nascimento",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "genero": {
+          "name": "genero",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cartao_tradicionalista": {
+          "name": "cartao_tradicionalista",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "entidade_padrao_id": {
+          "name": "entidade_padrao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "telefone_whatsapp": {
+          "name": "telefone_whatsapp",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cadastro_simplificado_turbo": {
+          "name": "cadastro_simplificado_turbo",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "responsavel_legal_nome": {
+          "name": "responsavel_legal_nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "responsavel_legal_cpf": {
+          "name": "responsavel_legal_cpf",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "responsavel_legal_telefone": {
+          "name": "responsavel_legal_telefone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "consentimento_lgpd_em": {
+          "name": "consentimento_lgpd_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "consentimento_lgpd_versao": {
+          "name": "consentimento_lgpd_versao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "mascarar_nome_publico": {
+          "name": "mascarar_nome_publico",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "competidores_cpf_unique": {
+          "name": "competidores_cpf_unique",
+          "columns": [
+            "cpf"
+          ],
+          "isUnique": true
+        },
+        "idx_competidores_nome": {
+          "name": "idx_competidores_nome",
+          "columns": [
+            "nome"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "competidores_entidade_padrao_id_entidades_tradicionalistas_id_fk": {
+          "name": "competidores_entidade_padrao_id_entidades_tradicionalistas_id_fk",
+          "tableFrom": "competidores",
+          "tableTo": "entidades_tradicionalistas",
+          "columnsFrom": [
+            "entidade_padrao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_competidores_genero_1": {
+          "name": "ck_competidores_genero_1",
+          "value": "genero IN ('M', 'F')"
+        },
+        "ck_competidores_cadastro_simplificado_turbo_1": {
+          "name": "ck_competidores_cadastro_simplificado_turbo_1",
+          "value": "cadastro_simplificado_turbo IN (0, 1)"
+        },
+        "ck_competidores_mascarar_nome_publico_1": {
+          "name": "ck_competidores_mascarar_nome_publico_1",
+          "value": "mascarar_nome_publico IN (0, 1)"
+        }
+      }
+    },
+    "creditos_competidores": {
+      "name": "creditos_competidores",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "competidor_id": {
+          "name": "competidor_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_origem_id": {
+          "name": "rodeio_origem_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "valor_centavos": {
+          "name": "valor_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "utilizado": {
+          "name": "utilizado",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "utilizado_inscricao_id": {
+          "name": "utilizado_inscricao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "motivo": {
+          "name": "motivo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'Adiamento/Cancelamento por condições climáticas'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "creditos_competidores_tenant_id_tenants_id_fk": {
+          "name": "creditos_competidores_tenant_id_tenants_id_fk",
+          "tableFrom": "creditos_competidores",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "creditos_competidores_competidor_id_competidores_id_fk": {
+          "name": "creditos_competidores_competidor_id_competidores_id_fk",
+          "tableFrom": "creditos_competidores",
+          "tableTo": "competidores",
+          "columnsFrom": [
+            "competidor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_creditos_competidores_valor_centavos_1": {
+          "name": "ck_creditos_competidores_valor_centavos_1",
+          "value": "typeof(valor_centavos) = 'integer' AND valor_centavos > 0"
+        },
+        "ck_creditos_competidores_utilizado_1": {
+          "name": "ck_creditos_competidores_utilizado_1",
+          "value": "utilizado IN (0, 1)"
+        }
+      }
+    },
+    "entidades_tradicionalistas": {
+      "name": "entidades_tradicionalistas",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tipo": {
+          "name": "tipo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'CTG'"
+        },
+        "cidade": {
+          "name": "cidade",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "uf": {
+          "name": "uf",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "regiao_tradicionalista": {
+          "name": "regiao_tradicionalista",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_entidades_tradicionalistas_tipo_1": {
+          "name": "ck_entidades_tradicionalistas_tipo_1",
+          "value": "tipo IN ('CTG', 'PIQUETE', 'CABANA', 'DTG', 'PTG')"
+        },
+        "ck_entidades_tradicionalistas_uf_1": {
+          "name": "ck_entidades_tradicionalistas_uf_1",
+          "value": "length(uf) = 2"
+        }
+      }
+    },
+    "homologacao_pin": {
+      "name": "homologacao_pin",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "volta_id": {
+          "name": "volta_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "usuario_id": {
+          "name": "usuario_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "audit_log_id": {
+          "name": "audit_log_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "acao": {
+          "name": "acao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "verificado_em": {
+          "name": "verificado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "homologacao_pin_client_mutation_id_unique": {
+          "name": "homologacao_pin_client_mutation_id_unique",
+          "columns": [
+            "client_mutation_id"
+          ],
+          "isUnique": true
+        },
+        "homologacao_pin_audit_log_id_unique": {
+          "name": "homologacao_pin_audit_log_id_unique",
+          "columns": [
+            "audit_log_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "homologacao_pin_tenant_id_tenants_id_fk": {
+          "name": "homologacao_pin_tenant_id_tenants_id_fk",
+          "tableFrom": "homologacao_pin",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "homologacao_pin_rodeio_id_rodeios_id_fk": {
+          "name": "homologacao_pin_rodeio_id_rodeios_id_fk",
+          "tableFrom": "homologacao_pin",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "homologacao_pin_volta_id_voltas_baterias_id_fk": {
+          "name": "homologacao_pin_volta_id_voltas_baterias_id_fk",
+          "tableFrom": "homologacao_pin",
+          "tableTo": "voltas_baterias",
+          "columnsFrom": [
+            "volta_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "homologacao_pin_usuario_id_usuarios_id_fk": {
+          "name": "homologacao_pin_usuario_id_usuarios_id_fk",
+          "tableFrom": "homologacao_pin",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "usuario_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "homologacao_pin_audit_log_id_audit_logs_id_fk": {
+          "name": "homologacao_pin_audit_log_id_audit_logs_id_fk",
+          "tableFrom": "homologacao_pin",
+          "tableTo": "audit_logs",
+          "columnsFrom": [
+            "audit_log_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_homologacao_pin_client_mutation_id_1": {
+          "name": "ck_homologacao_pin_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        },
+        "ck_homologacao_pin_acao_1": {
+          "name": "ck_homologacao_pin_acao_1",
+          "value": "acao IN ('HOMOLOGAR_VOLTA', 'ACORDO_RACHA', 'REVISAR_JULGAMENTO', 'OVERRIDE_PREFLIGHT', 'CONVERTER_CREDITOS')"
+        }
+      }
+    },
+    "hub_authorities": {
+      "name": "hub_authorities",
+      "columns": {
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "hub_authorities_rodeio_id_rodeios_id_fk": {
+          "name": "hub_authorities_rodeio_id_rodeios_id_fk",
+          "tableFrom": "hub_authorities",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "hub_authorities_tenant_id_tenants_id_fk": {
+          "name": "hub_authorities_tenant_id_tenants_id_fk",
+          "tableFrom": "hub_authorities",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "hub_sync_receipts": {
+      "name": "hub_sync_receipts",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "hub_seq": {
+          "name": "hub_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "hub_sync_receipts_tenant_id_tenants_id_fk": {
+          "name": "hub_sync_receipts_tenant_id_tenants_id_fk",
+          "tableFrom": "hub_sync_receipts",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "hub_sync_receipts_rodeio_id_rodeios_id_fk": {
+          "name": "hub_sync_receipts_rodeio_id_rodeios_id_fk",
+          "tableFrom": "hub_sync_receipts",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_hub_sync_receipts_client_mutation_id_1": {
+          "name": "ck_hub_sync_receipts_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        }
+      }
+    },
+    "inscricao_membros": {
+      "name": "inscricao_membros",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "inscricao_id": {
+          "name": "inscricao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "competidor_id": {
+          "name": "competidor_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ordem_na_equipe": {
+          "name": "ordem_na_equipe",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "nome_cavalo_opcional": {
+          "name": "nome_cavalo_opcional",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "chave_cavalo_compartilhado": {
+          "name": "chave_cavalo_compartilhado",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_membros_competidor": {
+          "name": "idx_membros_competidor",
+          "columns": [
+            "competidor_id"
+          ],
+          "isUnique": false
+        },
+        "idx_membros_cavalo_comp": {
+          "name": "idx_membros_cavalo_comp",
+          "columns": [
+            "chave_cavalo_compartilhado"
+          ],
+          "isUnique": false
+        },
+        "uq_inscricao_membros_inscricao_id_competidor_id": {
+          "name": "uq_inscricao_membros_inscricao_id_competidor_id",
+          "columns": [
+            "inscricao_id",
+            "competidor_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "inscricao_membros_inscricao_id_inscricoes_id_fk": {
+          "name": "inscricao_membros_inscricao_id_inscricoes_id_fk",
+          "tableFrom": "inscricao_membros",
+          "tableTo": "inscricoes",
+          "columnsFrom": [
+            "inscricao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "inscricao_membros_competidor_id_competidores_id_fk": {
+          "name": "inscricao_membros_competidor_id_competidores_id_fk",
+          "tableFrom": "inscricao_membros",
+          "tableTo": "competidores",
+          "columnsFrom": [
+            "competidor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "inscricoes": {
+      "name": "inscricoes",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modalidade_id": {
+          "name": "modalidade_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "categoria_id": {
+          "name": "categoria_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "codigo_formacao": {
+          "name": "codigo_formacao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome_equipe": {
+          "name": "nome_equipe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "entidade_representada_id": {
+          "name": "entidade_representada_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "is_recompra": {
+          "name": "is_recompra",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "inscricao_origem_id": {
+          "name": "inscricao_origem_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "modo_turbo": {
+          "name": "modo_turbo",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "status_pagamento": {
+          "name": "status_pagamento",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'PENDENTE'"
+        },
+        "valor_devido_centavos": {
+          "name": "valor_devido_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "valor_pago_centavos": {
+          "name": "valor_pago_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "forca_atribuida": {
+          "name": "forca_atribuida",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "eliminado": {
+          "name": "eliminado",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "termo_aceite_versao": {
+          "name": "termo_aceite_versao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "termo_aceite_em": {
+          "name": "termo_aceite_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "termo_aceite_ip": {
+          "name": "termo_aceite_ip",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "check_in_cancha_em": {
+          "name": "check_in_cancha_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "inscricoes_client_mutation_id_unique": {
+          "name": "inscricoes_client_mutation_id_unique",
+          "columns": [
+            "client_mutation_id"
+          ],
+          "isUnique": true
+        },
+        "uq_inscricoes_modalidade_id_codigo_formacao": {
+          "name": "uq_inscricoes_modalidade_id_codigo_formacao",
+          "columns": [
+            "modalidade_id",
+            "codigo_formacao"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "inscricoes_tenant_id_tenants_id_fk": {
+          "name": "inscricoes_tenant_id_tenants_id_fk",
+          "tableFrom": "inscricoes",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "inscricoes_rodeio_id_rodeios_id_fk": {
+          "name": "inscricoes_rodeio_id_rodeios_id_fk",
+          "tableFrom": "inscricoes",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "inscricoes_modalidade_id_modalidades_id_fk": {
+          "name": "inscricoes_modalidade_id_modalidades_id_fk",
+          "tableFrom": "inscricoes",
+          "tableTo": "modalidades",
+          "columnsFrom": [
+            "modalidade_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "inscricoes_categoria_id_categorias_id_fk": {
+          "name": "inscricoes_categoria_id_categorias_id_fk",
+          "tableFrom": "inscricoes",
+          "tableTo": "categorias",
+          "columnsFrom": [
+            "categoria_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "inscricoes_entidade_representada_id_entidades_tradicionalistas_id_fk": {
+          "name": "inscricoes_entidade_representada_id_entidades_tradicionalistas_id_fk",
+          "tableFrom": "inscricoes",
+          "tableTo": "entidades_tradicionalistas",
+          "columnsFrom": [
+            "entidade_representada_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "inscricoes_inscricao_origem_id_inscricoes_id_fk": {
+          "name": "inscricoes_inscricao_origem_id_inscricoes_id_fk",
+          "tableFrom": "inscricoes",
+          "tableTo": "inscricoes",
+          "columnsFrom": [
+            "inscricao_origem_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_inscricoes_client_mutation_id_1": {
+          "name": "ck_inscricoes_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        },
+        "ck_inscricoes_is_recompra_1": {
+          "name": "ck_inscricoes_is_recompra_1",
+          "value": "is_recompra IN (0, 1)"
+        },
+        "ck_inscricoes_modo_turbo_1": {
+          "name": "ck_inscricoes_modo_turbo_1",
+          "value": "modo_turbo IN (0, 1)"
+        },
+        "ck_inscricoes_status_pagamento_1": {
+          "name": "ck_inscricoes_status_pagamento_1",
+          "value": "status_pagamento IN ('PENDENTE', 'PAGO', 'PARCIAL', 'CANCELADO', 'ESTORNADO', 'CONVERTIDO_CREDITO')"
+        },
+        "ck_inscricoes_valor_devido_centavos_1": {
+          "name": "ck_inscricoes_valor_devido_centavos_1",
+          "value": "valor_devido_centavos IS NULL OR typeof(valor_devido_centavos) = 'integer'"
+        },
+        "ck_inscricoes_valor_pago_centavos_1": {
+          "name": "ck_inscricoes_valor_pago_centavos_1",
+          "value": "valor_pago_centavos IS NULL OR typeof(valor_pago_centavos) = 'integer'"
+        },
+        "ck_inscricoes_eliminado_1": {
+          "name": "ck_inscricoes_eliminado_1",
+          "value": "eliminado IN (0, 1)"
+        }
+      }
+    },
+    "julgamentos": {
+      "name": "julgamentos",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cancha_id": {
+          "name": "cancha_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "volta_id": {
+          "name": "volta_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "inscricao_id": {
+          "name": "inscricao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "competidor_id": {
+          "name": "competidor_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "numero_tentativa": {
+          "name": "numero_tentativa",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "resultado_binario": {
+          "name": "resultado_binario",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "notas_payload_json": {
+          "name": "notas_payload_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "nota_calculada": {
+          "name": "nota_calculada",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "tempo_bruto_ms": {
+          "name": "tempo_bruto_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "penalidade_ms": {
+          "name": "penalidade_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": 0
+        },
+        "tempo_liquido_ms": {
+          "name": "tempo_liquido_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "desclassificado": {
+          "name": "desclassificado",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "observacao": {
+          "name": "observacao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "is_superseded": {
+          "name": "is_superseded",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "superseded_by": {
+          "name": "superseded_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "conflict_review_required": {
+          "name": "conflict_review_required",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "juiz_id": {
+          "name": "juiz_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "hub_event_seq": {
+          "name": "hub_event_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "synced_at": {
+          "name": "synced_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "julgamentos_client_mutation_id_unique": {
+          "name": "julgamentos_client_mutation_id_unique",
+          "columns": [
+            "client_mutation_id"
+          ],
+          "isUnique": true
+        },
+        "idx_julgamentos_ativos": {
+          "name": "idx_julgamentos_ativos",
+          "columns": [
+            "volta_id",
+            "inscricao_id",
+            "is_superseded"
+          ],
+          "isUnique": false
+        },
+        "uq_julgamento_tentativa_ativa": {
+          "name": "uq_julgamento_tentativa_ativa",
+          "columns": [
+            "volta_id",
+            "inscricao_id",
+            "competidor_id",
+            "numero_tentativa"
+          ],
+          "isUnique": true,
+          "where": "is_superseded = 0"
+        }
+      },
+      "foreignKeys": {
+        "julgamentos_tenant_id_tenants_id_fk": {
+          "name": "julgamentos_tenant_id_tenants_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "julgamentos_rodeio_id_rodeios_id_fk": {
+          "name": "julgamentos_rodeio_id_rodeios_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "julgamentos_cancha_id_canchas_id_fk": {
+          "name": "julgamentos_cancha_id_canchas_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "canchas",
+          "columnsFrom": [
+            "cancha_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "julgamentos_volta_id_voltas_baterias_id_fk": {
+          "name": "julgamentos_volta_id_voltas_baterias_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "voltas_baterias",
+          "columnsFrom": [
+            "volta_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "julgamentos_inscricao_id_inscricoes_id_fk": {
+          "name": "julgamentos_inscricao_id_inscricoes_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "inscricoes",
+          "columnsFrom": [
+            "inscricao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "julgamentos_competidor_id_competidores_id_fk": {
+          "name": "julgamentos_competidor_id_competidores_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "competidores",
+          "columnsFrom": [
+            "competidor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "julgamentos_superseded_by_julgamentos_id_fk": {
+          "name": "julgamentos_superseded_by_julgamentos_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "julgamentos",
+          "columnsFrom": [
+            "superseded_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "julgamentos_juiz_id_usuarios_id_fk": {
+          "name": "julgamentos_juiz_id_usuarios_id_fk",
+          "tableFrom": "julgamentos",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "juiz_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_julgamentos_client_mutation_id_1": {
+          "name": "ck_julgamentos_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        },
+        "ck_julgamentos_resultado_binario_1": {
+          "name": "ck_julgamentos_resultado_binario_1",
+          "value": "resultado_binario IN ('POSITIVA', 'NEGATIVA', 'REPETICAO', 'FALTA', 'WO')"
+        },
+        "ck_julgamentos_desclassificado_1": {
+          "name": "ck_julgamentos_desclassificado_1",
+          "value": "desclassificado IN (0, 1)"
+        },
+        "ck_julgamentos_is_superseded_1": {
+          "name": "ck_julgamentos_is_superseded_1",
+          "value": "is_superseded IN (0, 1)"
+        },
+        "ck_julgamentos_conflict_review_required_1": {
+          "name": "ck_julgamentos_conflict_review_required_1",
+          "value": "conflict_review_required IN (0, 1)"
+        }
+      }
+    },
+    "local_event_store": {
+      "name": "local_event_store",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cancha_id": {
+          "name": "cancha_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "payload_json": {
+          "name": "payload_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sync_status": {
+          "name": "sync_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'PENDING'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "local_event_store_client_mutation_id_unique": {
+          "name": "local_event_store_client_mutation_id_unique",
+          "columns": [
+            "client_mutation_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "local_event_store_tenant_id_tenants_id_fk": {
+          "name": "local_event_store_tenant_id_tenants_id_fk",
+          "tableFrom": "local_event_store",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "local_event_store_actor_user_id_usuarios_id_fk": {
+          "name": "local_event_store_actor_user_id_usuarios_id_fk",
+          "tableFrom": "local_event_store",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "actor_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "local_event_store_rodeio_id_rodeios_id_fk": {
+          "name": "local_event_store_rodeio_id_rodeios_id_fk",
+          "tableFrom": "local_event_store",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "local_event_store_cancha_id_canchas_id_fk": {
+          "name": "local_event_store_cancha_id_canchas_id_fk",
+          "tableFrom": "local_event_store",
+          "tableTo": "canchas",
+          "columnsFrom": [
+            "cancha_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_local_event_store_client_mutation_id_1": {
+          "name": "ck_local_event_store_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        },
+        "ck_local_event_store_sync_status_1": {
+          "name": "ck_local_event_store_sync_status_1",
+          "value": "sync_status IN ('PENDING', 'SENT', 'FAILED')"
+        }
+      }
+    },
+    "modalidades": {
+      "name": "modalidades",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cancha_padrao_id": {
+          "name": "cancha_padrao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tipo_motor": {
+          "name": "tipo_motor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modo_avaliacao": {
+          "name": "modo_avaliacao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'ACUMULATIVO_FORCAS'"
+        },
+        "tamanho_equipe": {
+          "name": "tamanho_equipe",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "valor_online_centavos": {
+          "name": "valor_online_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "valor_balcao_centavos": {
+          "name": "valor_balcao_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "valor_recompra_centavos": {
+          "name": "valor_recompra_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "permite_recompra": {
+          "name": "permite_recompra",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "max_recompras": {
+          "name": "max_recompras",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "permite_inscricao_porteira_aberta": {
+          "name": "permite_inscricao_porteira_aberta",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "intervalo_minimo_descanso": {
+          "name": "intervalo_minimo_descanso",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 8
+        },
+        "porteira_fechada_em": {
+          "name": "porteira_fechada_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ordem_exibicao": {
+          "name": "ordem_exibicao",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "config_regras_json": {
+          "name": "config_regras_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "modalidades_tenant_id_tenants_id_fk": {
+          "name": "modalidades_tenant_id_tenants_id_fk",
+          "tableFrom": "modalidades",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "modalidades_rodeio_id_rodeios_id_fk": {
+          "name": "modalidades_rodeio_id_rodeios_id_fk",
+          "tableFrom": "modalidades",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "modalidades_cancha_padrao_id_canchas_id_fk": {
+          "name": "modalidades_cancha_padrao_id_canchas_id_fk",
+          "tableFrom": "modalidades",
+          "tableTo": "canchas",
+          "columnsFrom": [
+            "cancha_padrao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_modalidades_tipo_motor_1": {
+          "name": "ck_modalidades_tipo_motor_1",
+          "value": "tipo_motor IN ('TIRO_DE_LACO', 'VACA_PARADA', 'GINETEADA', 'REDEAS', 'PALETEADA', 'TEMPO_DESTREZA')"
+        },
+        "ck_modalidades_modo_avaliacao_1": {
+          "name": "ck_modalidades_modo_avaliacao_1",
+          "value": "modo_avaliacao IN ('ACUMULATIVO_FORCAS', 'ELIMINACAO_DIRETA')"
+        },
+        "ck_modalidades_tamanho_equipe_1": {
+          "name": "ck_modalidades_tamanho_equipe_1",
+          "value": "tamanho_equipe BETWEEN 1 AND 10"
+        },
+        "ck_modalidades_valor_online_centavos_1": {
+          "name": "ck_modalidades_valor_online_centavos_1",
+          "value": "valor_online_centavos IS NULL OR typeof(valor_online_centavos) = 'integer'"
+        },
+        "ck_modalidades_valor_balcao_centavos_1": {
+          "name": "ck_modalidades_valor_balcao_centavos_1",
+          "value": "valor_balcao_centavos IS NULL OR typeof(valor_balcao_centavos) = 'integer'"
+        },
+        "ck_modalidades_valor_recompra_centavos_1": {
+          "name": "ck_modalidades_valor_recompra_centavos_1",
+          "value": "valor_recompra_centavos IS NULL OR typeof(valor_recompra_centavos) = 'integer'"
+        },
+        "ck_modalidades_permite_recompra_1": {
+          "name": "ck_modalidades_permite_recompra_1",
+          "value": "permite_recompra IN (0, 1)"
+        },
+        "ck_modalidades_permite_inscricao_porteira_aberta_1": {
+          "name": "ck_modalidades_permite_inscricao_porteira_aberta_1",
+          "value": "permite_inscricao_porteira_aberta IN (0, 1)"
+        }
+      }
+    },
+    "mutation_receipts": {
+      "name": "mutation_receipts",
+      "columns": {
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "result_json": {
+          "name": "result_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mutation_receipts_tenant_id_tenants_id_fk": {
+          "name": "mutation_receipts_tenant_id_tenants_id_fk",
+          "tableFrom": "mutation_receipts",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_mutation_receipts_client_mutation_id_1": {
+          "name": "ck_mutation_receipts_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        }
+      }
+    },
+    "ordem_chamada": {
+      "name": "ordem_chamada",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "volta_id": {
+          "name": "volta_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "inscricao_id": {
+          "name": "inscricao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "posicao": {
+          "name": "posicao",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'AGUARDANDO'"
+        },
+        "ordem_membro_atual": {
+          "name": "ordem_membro_atual",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "competidor_atual_id": {
+          "name": "competidor_atual_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "inserido_porteira_aberta": {
+          "name": "inserido_porteira_aberta",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "chamado_em": {
+          "name": "chamado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "concluido_em": {
+          "name": "concluido_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_ordem_volta_pos": {
+          "name": "idx_ordem_volta_pos",
+          "columns": [
+            "volta_id",
+            "posicao"
+          ],
+          "isUnique": false
+        },
+        "uq_ordem_chamada_volta_id_inscricao_id": {
+          "name": "uq_ordem_chamada_volta_id_inscricao_id",
+          "columns": [
+            "volta_id",
+            "inscricao_id"
+          ],
+          "isUnique": true
+        },
+        "uq_ordem_chamada_volta_id_posicao": {
+          "name": "uq_ordem_chamada_volta_id_posicao",
+          "columns": [
+            "volta_id",
+            "posicao"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "ordem_chamada_volta_id_voltas_baterias_id_fk": {
+          "name": "ordem_chamada_volta_id_voltas_baterias_id_fk",
+          "tableFrom": "ordem_chamada",
+          "tableTo": "voltas_baterias",
+          "columnsFrom": [
+            "volta_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ordem_chamada_inscricao_id_inscricoes_id_fk": {
+          "name": "ordem_chamada_inscricao_id_inscricoes_id_fk",
+          "tableFrom": "ordem_chamada",
+          "tableTo": "inscricoes",
+          "columnsFrom": [
+            "inscricao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ordem_chamada_competidor_atual_id_competidores_id_fk": {
+          "name": "ordem_chamada_competidor_atual_id_competidores_id_fk",
+          "tableFrom": "ordem_chamada",
+          "tableTo": "competidores",
+          "columnsFrom": [
+            "competidor_atual_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_ordem_chamada_status_1": {
+          "name": "ck_ordem_chamada_status_1",
+          "value": "status IN ('AGUARDANDO', 'NA_BRETE', 'CONCLUIDO', 'PULADO')"
+        },
+        "ck_ordem_chamada_inserido_porteira_aberta_1": {
+          "name": "ck_ordem_chamada_inserido_porteira_aberta_1",
+          "value": "inserido_porteira_aberta IN (0, 1)"
+        }
+      }
+    },
+    "patrocinadores_midia": {
+      "name": "patrocinadores_midia",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome_empresa": {
+          "name": "nome_empresa",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cota": {
+          "name": "cota",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'APOIO'"
+        },
+        "logo_url": {
+          "name": "logo_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "banner_telao_url": {
+          "name": "banner_telao_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "peso_rotacao": {
+          "name": "peso_rotacao",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "exibir_telao": {
+          "name": "exibir_telao",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "exibir_overlay": {
+          "name": "exibir_overlay",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "exibir_mobile": {
+          "name": "exibir_mobile",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "valor_cota_centavos": {
+          "name": "valor_cota_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "ativo": {
+          "name": "ativo",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "patrocinadores_midia_tenant_id_tenants_id_fk": {
+          "name": "patrocinadores_midia_tenant_id_tenants_id_fk",
+          "tableFrom": "patrocinadores_midia",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "patrocinadores_midia_rodeio_id_rodeios_id_fk": {
+          "name": "patrocinadores_midia_rodeio_id_rodeios_id_fk",
+          "tableFrom": "patrocinadores_midia",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_patrocinadores_midia_cota_1": {
+          "name": "ck_patrocinadores_midia_cota_1",
+          "value": "cota IN ('MASTER', 'OURO', 'PRATA', 'APOIO')"
+        },
+        "ck_patrocinadores_midia_exibir_telao_1": {
+          "name": "ck_patrocinadores_midia_exibir_telao_1",
+          "value": "exibir_telao IN (0, 1)"
+        },
+        "ck_patrocinadores_midia_exibir_overlay_1": {
+          "name": "ck_patrocinadores_midia_exibir_overlay_1",
+          "value": "exibir_overlay IN (0, 1)"
+        },
+        "ck_patrocinadores_midia_exibir_mobile_1": {
+          "name": "ck_patrocinadores_midia_exibir_mobile_1",
+          "value": "exibir_mobile IN (0, 1)"
+        },
+        "ck_patrocinadores_midia_valor_cota_centavos_1": {
+          "name": "ck_patrocinadores_midia_valor_cota_centavos_1",
+          "value": "valor_cota_centavos IS NULL OR typeof(valor_cota_centavos) = 'integer'"
+        },
+        "ck_patrocinadores_midia_ativo_1": {
+          "name": "ck_patrocinadores_midia_ativo_1",
+          "value": "ativo IN (0, 1)"
+        }
+      }
+    },
+    "pre_inscricoes_fila": {
+      "name": "pre_inscricoes_fila",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modalidade_id": {
+          "name": "modalidade_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "categoria_id": {
+          "name": "categoria_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "codigo_curto": {
+          "name": "codigo_curto",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "payload_membros_json": {
+          "name": "payload_membros_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'AGUARDANDO_BALCAO'"
+        },
+        "inscricao_gerada_id": {
+          "name": "inscricao_gerada_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "expira_em": {
+          "name": "expira_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_prefila_codigo": {
+          "name": "idx_prefila_codigo",
+          "columns": [
+            "rodeio_id",
+            "codigo_curto"
+          ],
+          "isUnique": false
+        },
+        "uq_pre_inscricoes_fila_rodeio_id_codigo_curto": {
+          "name": "uq_pre_inscricoes_fila_rodeio_id_codigo_curto",
+          "columns": [
+            "rodeio_id",
+            "codigo_curto"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "pre_inscricoes_fila_tenant_id_tenants_id_fk": {
+          "name": "pre_inscricoes_fila_tenant_id_tenants_id_fk",
+          "tableFrom": "pre_inscricoes_fila",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "pre_inscricoes_fila_rodeio_id_rodeios_id_fk": {
+          "name": "pre_inscricoes_fila_rodeio_id_rodeios_id_fk",
+          "tableFrom": "pre_inscricoes_fila",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "pre_inscricoes_fila_modalidade_id_modalidades_id_fk": {
+          "name": "pre_inscricoes_fila_modalidade_id_modalidades_id_fk",
+          "tableFrom": "pre_inscricoes_fila",
+          "tableTo": "modalidades",
+          "columnsFrom": [
+            "modalidade_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "pre_inscricoes_fila_categoria_id_categorias_id_fk": {
+          "name": "pre_inscricoes_fila_categoria_id_categorias_id_fk",
+          "tableFrom": "pre_inscricoes_fila",
+          "tableTo": "categorias",
+          "columnsFrom": [
+            "categoria_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_pre_inscricoes_fila_codigo_curto_1": {
+          "name": "ck_pre_inscricoes_fila_codigo_curto_1",
+          "value": "length(codigo_curto) = 4 AND codigo_curto NOT GLOB '*[^A-HJ-NP-Z2-9]*'"
+        },
+        "ck_pre_inscricoes_fila_status_1": {
+          "name": "ck_pre_inscricoes_fila_status_1",
+          "value": "status IN ('AGUARDANDO_BALCAO', 'RESGATADA', 'EXPIRADA', 'CANCELADA')"
+        }
+      }
+    },
+    "preflight_checklists": {
+      "name": "preflight_checklists",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "check_banco_wal_ok": {
+          "name": "check_banco_wal_ok",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "check_https_lan_ok": {
+          "name": "check_https_lan_ok",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "check_impressora_ok": {
+          "name": "check_impressora_ok",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "check_tablet_jurado_ok": {
+          "name": "check_tablet_jurado_ok",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "check_ensaio_5_armadas_ok": {
+          "name": "check_ensaio_5_armadas_ok",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "check_contingencia_pdf_ok": {
+          "name": "check_contingencia_pdf_ok",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "detalhes_diagnostico_json": {
+          "name": "detalhes_diagnostico_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{}'"
+        },
+        "executado_por": {
+          "name": "executado_por",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "executado_em": {
+          "name": "executado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "aprovado": {
+          "name": "aprovado",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "preflight_checklists_rodeio_id_unique": {
+          "name": "preflight_checklists_rodeio_id_unique",
+          "columns": [
+            "rodeio_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "preflight_checklists_tenant_id_tenants_id_fk": {
+          "name": "preflight_checklists_tenant_id_tenants_id_fk",
+          "tableFrom": "preflight_checklists",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "preflight_checklists_rodeio_id_rodeios_id_fk": {
+          "name": "preflight_checklists_rodeio_id_rodeios_id_fk",
+          "tableFrom": "preflight_checklists",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "preflight_checklists_executado_por_usuarios_id_fk": {
+          "name": "preflight_checklists_executado_por_usuarios_id_fk",
+          "tableFrom": "preflight_checklists",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "executado_por"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_preflight_checklists_check_banco_wal_ok_1": {
+          "name": "ck_preflight_checklists_check_banco_wal_ok_1",
+          "value": "check_banco_wal_ok IN (0, 1)"
+        },
+        "ck_preflight_checklists_check_https_lan_ok_1": {
+          "name": "ck_preflight_checklists_check_https_lan_ok_1",
+          "value": "check_https_lan_ok IN (0, 1)"
+        },
+        "ck_preflight_checklists_check_impressora_ok_1": {
+          "name": "ck_preflight_checklists_check_impressora_ok_1",
+          "value": "check_impressora_ok IN (0, 1)"
+        },
+        "ck_preflight_checklists_check_tablet_jurado_ok_1": {
+          "name": "ck_preflight_checklists_check_tablet_jurado_ok_1",
+          "value": "check_tablet_jurado_ok IN (0, 1)"
+        },
+        "ck_preflight_checklists_check_ensaio_5_armadas_ok_1": {
+          "name": "ck_preflight_checklists_check_ensaio_5_armadas_ok_1",
+          "value": "check_ensaio_5_armadas_ok IN (0, 1)"
+        },
+        "ck_preflight_checklists_check_contingencia_pdf_ok_1": {
+          "name": "ck_preflight_checklists_check_contingencia_pdf_ok_1",
+          "value": "check_contingencia_pdf_ok IN (0, 1)"
+        },
+        "ck_preflight_checklists_aprovado_1": {
+          "name": "ck_preflight_checklists_aprovado_1",
+          "value": "aprovado IN (0, 1)"
+        }
+      }
+    },
+    "preflight_impressoes": {
+      "name": "preflight_impressoes",
+      "columns": {
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "referencia": {
+          "name": "referencia",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'EM_ENVIO'"
+        },
+        "criado_em": {
+          "name": "criado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "atualizado_em": {
+          "name": "atualizado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "preflight_impressoes_referencia_unique": {
+          "name": "preflight_impressoes_referencia_unique",
+          "columns": [
+            "referencia"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_preflight_impressoes_status": {
+          "name": "ck_preflight_impressoes_status",
+          "value": "status IN ('EM_ENVIO', 'ENVIADO', 'PREVIA', 'INCERTO')"
+        },
+        "ck_preflight_impressoes_mutation_id": {
+          "name": "ck_preflight_impressoes_mutation_id",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        }
+      }
+    },
+    "premiacoes_homologadas": {
+      "name": "premiacoes_homologadas",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modalidade_id": {
+          "name": "modalidade_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "forca": {
+          "name": "forca",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "inscricao_id": {
+          "name": "inscricao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "colocacao": {
+          "name": "colocacao",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "por_acordo_racha": {
+          "name": "por_acordo_racha",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "valor_premio_centavos": {
+          "name": "valor_premio_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "homologado_por": {
+          "name": "homologado_por",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "homologado_por_pin_em": {
+          "name": "homologado_por_pin_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "pago": {
+          "name": "pago",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "pago_em": {
+          "name": "pago_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "recibo_codigo": {
+          "name": "recibo_codigo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "premiacoes_homologadas_recibo_codigo_unique": {
+          "name": "premiacoes_homologadas_recibo_codigo_unique",
+          "columns": [
+            "recibo_codigo"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "premiacoes_homologadas_tenant_id_tenants_id_fk": {
+          "name": "premiacoes_homologadas_tenant_id_tenants_id_fk",
+          "tableFrom": "premiacoes_homologadas",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "premiacoes_homologadas_rodeio_id_rodeios_id_fk": {
+          "name": "premiacoes_homologadas_rodeio_id_rodeios_id_fk",
+          "tableFrom": "premiacoes_homologadas",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "premiacoes_homologadas_modalidade_id_modalidades_id_fk": {
+          "name": "premiacoes_homologadas_modalidade_id_modalidades_id_fk",
+          "tableFrom": "premiacoes_homologadas",
+          "tableTo": "modalidades",
+          "columnsFrom": [
+            "modalidade_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "premiacoes_homologadas_inscricao_id_inscricoes_id_fk": {
+          "name": "premiacoes_homologadas_inscricao_id_inscricoes_id_fk",
+          "tableFrom": "premiacoes_homologadas",
+          "tableTo": "inscricoes",
+          "columnsFrom": [
+            "inscricao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "premiacoes_homologadas_homologado_por_usuarios_id_fk": {
+          "name": "premiacoes_homologadas_homologado_por_usuarios_id_fk",
+          "tableFrom": "premiacoes_homologadas",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "homologado_por"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_premiacoes_homologadas_por_acordo_racha_1": {
+          "name": "ck_premiacoes_homologadas_por_acordo_racha_1",
+          "value": "por_acordo_racha IN (0, 1)"
+        },
+        "ck_premiacoes_homologadas_valor_premio_centavos_1": {
+          "name": "ck_premiacoes_homologadas_valor_premio_centavos_1",
+          "value": "valor_premio_centavos IS NULL OR typeof(valor_premio_centavos) = 'integer'"
+        },
+        "ck_premiacoes_homologadas_pago_1": {
+          "name": "ck_premiacoes_homologadas_pago_1",
+          "value": "pago IN (0, 1)"
+        }
+      }
+    },
+    "rodeios": {
+      "name": "rodeios",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "local_parque": {
+          "name": "local_parque",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cidade": {
+          "name": "cidade",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "uf": {
+          "name": "uf",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "data_inicio": {
+          "name": "data_inicio",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "data_fim": {
+          "name": "data_fim",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "regulamento_base": {
+          "name": "regulamento_base",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'MTG_RS'"
+        },
+        "modelo_cobranca": {
+          "name": "modelo_cobranca",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'SPLIT_COM_PISO'"
+        },
+        "piso_minimo_centavos": {
+          "name": "piso_minimo_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 40000
+        },
+        "aceitar_cartao_online": {
+          "name": "aceitar_cartao_online",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "cartao_cutoff_dias_antes": {
+          "name": "cartao_cutoff_dias_antes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 5
+        },
+        "antecipacao_cartao_ativa": {
+          "name": "antecipacao_cartao_ativa",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "preflight_aprovado_em": {
+          "name": "preflight_aprovado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "preflight_aprovado_por": {
+          "name": "preflight_aprovado_por",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'RASCUNHO'"
+        },
+        "config_midia_json": {
+          "name": "config_midia_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{\"intervaloRotacaoSegundos\":10,\"broadcastDelayMs\":1500,\"mostrarPatrocinadoresOverlay\":true}'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "rodeios_slug_unique": {
+          "name": "rodeios_slug_unique",
+          "columns": [
+            "slug"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "rodeios_tenant_id_tenants_id_fk": {
+          "name": "rodeios_tenant_id_tenants_id_fk",
+          "tableFrom": "rodeios",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "rodeios_preflight_aprovado_por_usuarios_id_fk": {
+          "name": "rodeios_preflight_aprovado_por_usuarios_id_fk",
+          "tableFrom": "rodeios",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "preflight_aprovado_por"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_rodeios_uf_1": {
+          "name": "ck_rodeios_uf_1",
+          "value": "length(uf) = 2"
+        },
+        "ck_rodeios_modelo_cobranca_1": {
+          "name": "ck_rodeios_modelo_cobranca_1",
+          "value": "modelo_cobranca IN ('SPLIT_COM_PISO', 'PACOTE_EVENTO', 'CORTESIA')"
+        },
+        "ck_rodeios_piso_minimo_centavos_1": {
+          "name": "ck_rodeios_piso_minimo_centavos_1",
+          "value": "piso_minimo_centavos IS NULL OR typeof(piso_minimo_centavos) = 'integer'"
+        },
+        "ck_rodeios_aceitar_cartao_online_1": {
+          "name": "ck_rodeios_aceitar_cartao_online_1",
+          "value": "aceitar_cartao_online IN (0, 1)"
+        },
+        "ck_rodeios_antecipacao_cartao_ativa_1": {
+          "name": "ck_rodeios_antecipacao_cartao_ativa_1",
+          "value": "antecipacao_cartao_ativa IN (0, 1)"
+        },
+        "ck_rodeios_status_1": {
+          "name": "ck_rodeios_status_1",
+          "value": "status IN ('RASCUNHO', 'INSCRICOES_ABERTAS', 'EM_ANDAMENTO', 'ENCERRADO', 'CANCELADO_CHUVA', 'ARQUIVADO')"
+        }
+      }
+    },
+    "sessoes_caixa": {
+      "name": "sessoes_caixa",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "operador_id": {
+          "name": "operador_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "saldo_inicial_centavos": {
+          "name": "saldo_inicial_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "saldo_declarado_fechamento_centavos": {
+          "name": "saldo_declarado_fechamento_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "aberto_em": {
+          "name": "aberto_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "fechado_em": {
+          "name": "fechado_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessoes_caixa_tenant_id_tenants_id_fk": {
+          "name": "sessoes_caixa_tenant_id_tenants_id_fk",
+          "tableFrom": "sessoes_caixa",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "sessoes_caixa_rodeio_id_rodeios_id_fk": {
+          "name": "sessoes_caixa_rodeio_id_rodeios_id_fk",
+          "tableFrom": "sessoes_caixa",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "sessoes_caixa_operador_id_usuarios_id_fk": {
+          "name": "sessoes_caixa_operador_id_usuarios_id_fk",
+          "tableFrom": "sessoes_caixa",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "operador_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_sessoes_caixa_saldo_inicial_centavos_1": {
+          "name": "ck_sessoes_caixa_saldo_inicial_centavos_1",
+          "value": "saldo_inicial_centavos IS NULL OR typeof(saldo_inicial_centavos) = 'integer'"
+        },
+        "ck_sessoes_caixa_saldo_declarado_fechamento_centavos_1": {
+          "name": "ck_sessoes_caixa_saldo_declarado_fechamento_centavos_1",
+          "value": "saldo_declarado_fechamento_centavos IS NULL OR typeof(saldo_declarado_fechamento_centavos) = 'integer'"
+        }
+      }
+    },
+    "tenants": {
+      "name": "tenants",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome_entidade": {
+          "name": "nome_entidade",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cnpj": {
+          "name": "cnpj",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "regiao_tradicionalista": {
+          "name": "regiao_tradicionalista",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cidade": {
+          "name": "cidade",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "uf": {
+          "name": "uf",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modelo_cobranca_padrao": {
+          "name": "modelo_cobranca_padrao",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'SPLIT_COM_PISO'"
+        },
+        "piso_minimo_rodeio_centavos": {
+          "name": "piso_minimo_rodeio_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 40000
+        },
+        "gateway_provider": {
+          "name": "gateway_provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'SANDBOX'"
+        },
+        "gateway_subaccount_id": {
+          "name": "gateway_subaccount_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "kyc_subconta_aprovado": {
+          "name": "kyc_subconta_aprovado",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "taxa_split_padrao_bps": {
+          "name": "taxa_split_padrao_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 400
+        },
+        "repassar_taxa_competidor": {
+          "name": "repassar_taxa_competidor",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "webhook_erp_url": {
+          "name": "webhook_erp_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ativo": {
+          "name": "ativo",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "tenants_slug_unique": {
+          "name": "tenants_slug_unique",
+          "columns": [
+            "slug"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_tenants_uf_1": {
+          "name": "ck_tenants_uf_1",
+          "value": "length(uf) = 2"
+        },
+        "ck_tenants_modelo_cobranca_padrao_1": {
+          "name": "ck_tenants_modelo_cobranca_padrao_1",
+          "value": "modelo_cobranca_padrao IN ('SPLIT_COM_PISO', 'PACOTE_EVENTO', 'CORTESIA')"
+        },
+        "ck_tenants_piso_minimo_rodeio_centavos_1": {
+          "name": "ck_tenants_piso_minimo_rodeio_centavos_1",
+          "value": "piso_minimo_rodeio_centavos IS NULL OR typeof(piso_minimo_rodeio_centavos) = 'integer'"
+        },
+        "ck_tenants_kyc_subconta_aprovado_1": {
+          "name": "ck_tenants_kyc_subconta_aprovado_1",
+          "value": "kyc_subconta_aprovado IN (0, 1)"
+        },
+        "ck_tenants_repassar_taxa_competidor_1": {
+          "name": "ck_tenants_repassar_taxa_competidor_1",
+          "value": "repassar_taxa_competidor IN (0, 1)"
+        },
+        "ck_tenants_ativo_1": {
+          "name": "ck_tenants_ativo_1",
+          "value": "ativo IN (0, 1)"
+        }
+      }
+    },
+    "transacoes_financeiras": {
+      "name": "transacoes_financeiras",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "inscricao_id": {
+          "name": "inscricao_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "sessao_caixa_id": {
+          "name": "sessao_caixa_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "tipo": {
+          "name": "tipo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "origem": {
+          "name": "origem",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "metodo": {
+          "name": "metodo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "valor_bruto_centavos": {
+          "name": "valor_bruto_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "taxa_plataforma_centavos": {
+          "name": "taxa_plataforma_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "taxa_gateway_centavos": {
+          "name": "taxa_gateway_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "valor_liquido_ctg_centavos": {
+          "name": "valor_liquido_ctg_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "gateway_payment_id": {
+          "name": "gateway_payment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'PENDENTE'"
+        },
+        "operador_id": {
+          "name": "operador_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "transacoes_financeiras_client_mutation_id_unique": {
+          "name": "transacoes_financeiras_client_mutation_id_unique",
+          "columns": [
+            "client_mutation_id"
+          ],
+          "isUnique": true
+        },
+        "transacoes_financeiras_gateway_payment_id_unique": {
+          "name": "transacoes_financeiras_gateway_payment_id_unique",
+          "columns": [
+            "gateway_payment_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "transacoes_financeiras_tenant_id_tenants_id_fk": {
+          "name": "transacoes_financeiras_tenant_id_tenants_id_fk",
+          "tableFrom": "transacoes_financeiras",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "transacoes_financeiras_rodeio_id_rodeios_id_fk": {
+          "name": "transacoes_financeiras_rodeio_id_rodeios_id_fk",
+          "tableFrom": "transacoes_financeiras",
+          "tableTo": "rodeios",
+          "columnsFrom": [
+            "rodeio_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "transacoes_financeiras_inscricao_id_inscricoes_id_fk": {
+          "name": "transacoes_financeiras_inscricao_id_inscricoes_id_fk",
+          "tableFrom": "transacoes_financeiras",
+          "tableTo": "inscricoes",
+          "columnsFrom": [
+            "inscricao_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "transacoes_financeiras_sessao_caixa_id_sessoes_caixa_id_fk": {
+          "name": "transacoes_financeiras_sessao_caixa_id_sessoes_caixa_id_fk",
+          "tableFrom": "transacoes_financeiras",
+          "tableTo": "sessoes_caixa",
+          "columnsFrom": [
+            "sessao_caixa_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "transacoes_financeiras_operador_id_usuarios_id_fk": {
+          "name": "transacoes_financeiras_operador_id_usuarios_id_fk",
+          "tableFrom": "transacoes_financeiras",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "operador_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_transacoes_financeiras_client_mutation_id_1": {
+          "name": "ck_transacoes_financeiras_client_mutation_id_1",
+          "value": "length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'"
+        },
+        "ck_transacoes_financeiras_tipo_1": {
+          "name": "ck_transacoes_financeiras_tipo_1",
+          "value": "tipo IN ('INSCRICAO', 'RECOMPRA', 'PREMIO_PAGO', 'PATROCINIO', 'ESTORNO', 'CREDITO_CHUVA')"
+        },
+        "ck_transacoes_financeiras_origem_1": {
+          "name": "ck_transacoes_financeiras_origem_1",
+          "value": "origem IN ('ONLINE', 'SECRETARIA')"
+        },
+        "ck_transacoes_financeiras_metodo_1": {
+          "name": "ck_transacoes_financeiras_metodo_1",
+          "value": "metodo IN ('PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO', 'DINHEIRO', 'CREDITO')"
+        },
+        "ck_transacoes_financeiras_valor_bruto_centavos_1": {
+          "name": "ck_transacoes_financeiras_valor_bruto_centavos_1",
+          "value": "valor_bruto_centavos IS NULL OR typeof(valor_bruto_centavos) = 'integer'"
+        },
+        "ck_transacoes_financeiras_taxa_plataforma_centavos_1": {
+          "name": "ck_transacoes_financeiras_taxa_plataforma_centavos_1",
+          "value": "taxa_plataforma_centavos IS NULL OR typeof(taxa_plataforma_centavos) = 'integer'"
+        },
+        "ck_transacoes_financeiras_taxa_gateway_centavos_1": {
+          "name": "ck_transacoes_financeiras_taxa_gateway_centavos_1",
+          "value": "taxa_gateway_centavos IS NULL OR typeof(taxa_gateway_centavos) = 'integer'"
+        },
+        "ck_transacoes_financeiras_valor_liquido_ctg_centavos_1": {
+          "name": "ck_transacoes_financeiras_valor_liquido_ctg_centavos_1",
+          "value": "valor_liquido_ctg_centavos IS NULL OR typeof(valor_liquido_ctg_centavos) = 'integer'"
+        },
+        "ck_transacoes_financeiras_status_1": {
+          "name": "ck_transacoes_financeiras_status_1",
+          "value": "status IN ('PENDENTE', 'PAGO', 'PARCIAL', 'CANCELADO', 'ESTORNADO', 'CONVERTIDO_CREDITO')"
+        }
+      }
+    },
+    "usuarios": {
+      "name": "usuarios",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "nome": {
+          "name": "nome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pin_cancha_hash": {
+          "name": "pin_cancha_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ativo": {
+          "name": "ativo",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "uq_usuarios_tenant_id_email": {
+          "name": "uq_usuarios_tenant_id_email",
+          "columns": [
+            "tenant_id",
+            "email"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "usuarios_tenant_id_tenants_id_fk": {
+          "name": "usuarios_tenant_id_tenants_id_fk",
+          "tableFrom": "usuarios",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_usuarios_role_1": {
+          "name": "ck_usuarios_role_1",
+          "value": "role IN (\n    'SUPER_ADMIN', 'PATRAO', 'DIRETOR_CAMPEIRO', 'TESOUREIRO',\n    'SECRETARIA', 'JUIZ_CHEFE', 'JUIZ', 'NARRADOR', 'MIDIA'\n  )"
+        },
+        "ck_usuarios_ativo_1": {
+          "name": "ck_usuarios_ativo_1",
+          "value": "ativo IN (0, 1)"
+        }
+      }
+    },
+    "voltas_baterias": {
+      "name": "voltas_baterias",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modalidade_id": {
+          "name": "modalidade_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cancha_id": {
+          "name": "cancha_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "numero_volta": {
+          "name": "numero_volta",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "fase": {
+          "name": "fase",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'CLASSIFICATORIA'"
+        },
+        "forca": {
+          "name": "forca",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "comprimento_raia_metros": {
+          "name": "comprimento_raia_metros",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'PENDENTE'"
+        },
+        "encerrado_por_acordo_racha": {
+          "name": "encerrado_por_acordo_racha",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "seed_sorteio": {
+          "name": "seed_sorteio",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "iniciada_em": {
+          "name": "iniciada_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "encerrada_em": {
+          "name": "encerrada_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "homologada_por": {
+          "name": "homologada_por",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "homologada_por_pin_em": {
+          "name": "homologada_por_pin_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "voltas_baterias_tenant_id_tenants_id_fk": {
+          "name": "voltas_baterias_tenant_id_tenants_id_fk",
+          "tableFrom": "voltas_baterias",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "voltas_baterias_modalidade_id_modalidades_id_fk": {
+          "name": "voltas_baterias_modalidade_id_modalidades_id_fk",
+          "tableFrom": "voltas_baterias",
+          "tableTo": "modalidades",
+          "columnsFrom": [
+            "modalidade_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "voltas_baterias_cancha_id_canchas_id_fk": {
+          "name": "voltas_baterias_cancha_id_canchas_id_fk",
+          "tableFrom": "voltas_baterias",
+          "tableTo": "canchas",
+          "columnsFrom": [
+            "cancha_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "voltas_baterias_homologada_por_usuarios_id_fk": {
+          "name": "voltas_baterias_homologada_por_usuarios_id_fk",
+          "tableFrom": "voltas_baterias",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "homologada_por"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "ck_voltas_baterias_fase_1": {
+          "name": "ck_voltas_baterias_fase_1",
+          "value": "fase IN ('CLASSIFICATORIA', 'FORCA_FINAL', 'MATA_MATA', 'DESEMPATE')"
+        },
+        "ck_voltas_baterias_status_1": {
+          "name": "ck_voltas_baterias_status_1",
+          "value": "status IN ('PENDENTE', 'EM_ANDAMENTO', 'PAUSADA', 'ENCERRADA', 'HOMOLOGADA')"
+        },
+        "ck_voltas_baterias_encerrado_por_acordo_racha_1": {
+          "name": "ck_voltas_baterias_encerrado_por_acordo_racha_1",
+          "value": "encerrado_por_acordo_racha IN (0, 1)"
+        }
+      }
+    }
+  },
+  "views": {
+    "prefila_balcao": {
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "modalidade_id": {
+          "name": "modalidade_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "categoria_id": {
+          "name": "categoria_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "codigo_curto": {
+          "name": "codigo_curto",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "payload_membros_json": {
+          "name": "payload_membros_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'AGUARDANDO_BALCAO'"
+        },
+        "inscricao_gerada_id": {
+          "name": "inscricao_gerada_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "expira_em": {
+          "name": "expira_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "name": "prefila_balcao",
+      "isExisting": false,
+      "definition": "select \"id\", \"tenant_id\", \"rodeio_id\", \"modalidade_id\", \"categoria_id\", \"codigo_curto\", \"payload_membros_json\", \"status\", \"inscricao_gerada_id\", \"expira_em\", \"created_at\" from \"pre_inscricoes_fila\""
+    },
+    "sync_outbox": {
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_mutation_id": {
+          "name": "client_mutation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rodeio_id": {
+          "name": "rodeio_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cancha_id": {
+          "name": "cancha_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "payload_json": {
+          "name": "payload_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sync_status": {
+          "name": "sync_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'PENDING'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "name": "sync_outbox",
+      "isExisting": false,
+      "definition": "select \"seq\", \"tenant_id\", \"device_id\", \"actor_user_id\", \"client_mutation_id\", \"rodeio_id\", \"cancha_id\", \"event_type\", \"payload_json\", \"sync_status\", \"attempts\", \"last_error\", \"occurred_at\", \"sent_at\" from \"local_event_store\""
+    }
+  },
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}

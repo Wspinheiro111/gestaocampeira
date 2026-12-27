@@ -18,5 +18,11 @@ run pnpm --filter @gestao-campeira/db db:seed
 run pnpm --filter @gestao-campeira/db db:migrate
 run pnpm --filter @gestao-campeira/db db:seed
 run pnpm typecheck
-run pnpm test
+# Em máquinas limitadas, permite executar as mesmas tarefas de teste em sequência.
+if [[ -n "${GATE_TEST_CONCURRENCY:-}" ]]; then
+  [[ "$GATE_TEST_CONCURRENCY" =~ ^[1-9][0-9]*$ ]] || { printf 'GATE_TEST_CONCURRENCY deve ser inteiro positivo.\n' >&2; exit 2; }
+  run pnpm exec turbo run test "--concurrency=$GATE_TEST_CONCURRENCY"
+else
+  run pnpm test
+fi
 printf '\nGate da Etapa 1 concluído sem erros.\n'

@@ -1,0 +1,26 @@
+import { expect, it } from "vitest";
+import { checkoutSchema, cobrancaPublicaSchema } from "../src/index.js";
+
+const id = "018f7f11-0000-7000-8000-000000000001";
+const pedido = {
+  client_mutation_id: id, modalidade_id: id, membros: [{ cpf: "52998224725", nome: " Laçador " }], pagador: { nome: "Pagador", cpf: "11144477735" },
+  termo_aceite_versao: "1", ciente_sem_reembolso: true,
+};
+
+it("normaliza o pedido e assume Pix", () => {
+  expect(checkoutSchema.parse(pedido)).toMatchObject({ metodo: "PIX", membros: [{ cpf: "52998224725", nome: "Laçador" }], pagador: { cpf: "11144477735" } });
+});
+
+it("exige aceite, ciência, pagador válido e nenhum campo a mais", () => {
+  const recusados = [
+    { ciente_sem_reembolso: false }, { ciente_sem_reembolso: undefined }, { termo_aceite_versao: " " }, { metodo: "DINHEIRO" }, { membros: [] },
+    { pagador: { nome: "Pagador", cpf: "11111111111" } }, { pagador: { nome: "Pagador", cpf: "111.444.777-35" } }, { pagador: { nome: "Pagador", cpf: "11144477735", telefone: "5" } }, { valor_centavos: 1 }, { client_mutation_id: "123" },
+  ];
+  for (const mudanca of recusados) expect(checkoutSchema.safeParse({ ...pedido, ...mudanca }).success, JSON.stringify(mudanca)).toBe(false);
+});
+
+it("não deixa a cobrança pública carregar dado pessoal", () => {
+  const cobranca = { inscricao_id: id, codigo_formacao: "ON-0001", modalidade: "Laço", situacao: "PAGA", metodo: "PIX", valor_inscricao_centavos: 1, valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null, demonstracao: false };
+  expect(cobrancaPublicaSchema.safeParse(cobranca).success).toBe(true);
+  expect(cobrancaPublicaSchema.safeParse({ ...cobranca, cpf: "52998224725" }).success).toBe(false);
+});

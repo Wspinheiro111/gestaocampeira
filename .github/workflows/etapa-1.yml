@@ -21,9 +21,21 @@ jobs:
         run: corepack enable
       - name: Gate obrigatório (banco descartável)
         shell: bash
+        env:
+          GATE_TEST_CONCURRENCY: '1'
         run: |
           set -o pipefail
           bash validation/run-gates.sh 2>&1 | tee validation/ci-gates.log
+      - name: Medir contingência com 300 inscrições e 1.200 armadas
+        shell: bash
+        env:
+          GESTAO_CAMPEIRA_BENCHMARK: '1'
+          NODE_ENV: test
+        run: |
+          set -o pipefail
+          pnpm --filter @gestao-campeira/api exec vitest run test/contingencia-carga.test.ts 2>&1 | tee validation/ci-contingencia.log
+      - name: Compilar interface web
+        run: pnpm --filter @gestao-campeira/web build
       - name: Conferir baseline Drizzle e gerar candidato
         shell: bash
         run: |
@@ -40,3 +52,23 @@ jobs:
             pnpm-lock.yaml
           if-no-files-found: warn
           retention-days: 7
+  jurado-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Instalar dependências
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Instalar Chromium do Playwright
+        run: pnpm --filter @gestao-campeira/web exec playwright install --with-deps chromium
+      - name: Validar jurado offline com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:jurado
+      - name: Validar cockpit do narrador com Hub real
+        run: pnpm --filter @gestao-campeira/web test:e2e:narrador
+      - name: Validar pré-voo com nuvem, Hub e HTTPS reais
+        run: pnpm --filter @gestao-campeira/web test:e2e:prevoo

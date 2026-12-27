@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   calculateAgeOnDate, generateRestSafeOrder, insertIntoLiveQueue, sanitizePublicCompetidor, validarLgpdMenor,
+  verificarDescanso,
 } from "../src/index.js";
 import type { EntradaOrdem, PosicaoOrdem } from "../src/index.js";
 
@@ -45,6 +46,21 @@ it("encaixa inscrição de porteira aberta após a brete e as próximas três ch
   const resultado = insertIntoLiveQueue(fila, equipe("nova", "e"), 2);
   expect(resultado?.fila.map(({ entrada }) => entrada.id)).toEqual(["a", "b", "c", "d", "e", "f", "g", "nova"]);
   expect(resultado?.fila.slice(0, 5)).toEqual(fila.slice(0, 5));
+});
+
+it("confere o descanso pela sequência real de chamadas, e não pela posição sorteada", () => {
+  const [pai, filho] = [equipe("pai", "p", "cavalo"), equipe("filho", "f", "cavalo")];
+  const [x, y] = [equipe("x"), equipe("y")];
+  expect(verificarDescanso([pai], [x, y, filho], 2).at(-1)).toEqual({ id: "filho", equipes_de_intervalo: 2, insuficiente: false });
+  // Pular X encurta o intervalo; quem nunca foi chamado não tem intervalo a cumprir.
+  expect(verificarDescanso([pai], [y, filho], 2)).toEqual([
+    { id: "y", equipes_de_intervalo: null, insuficiente: false },
+    { id: "filho", equipes_de_intervalo: 1, insuficiente: true },
+  ]);
+  // Também vale entre duas equipes que ainda aguardam e quando o mesmo laçador se repete com outro cavalo.
+  expect(verificarDescanso([], [pai, equipe("repete", "p", "outro")], 1).at(-1)).toMatchObject({ equipes_de_intervalo: 0, insuficiente: true });
+  expect(verificarDescanso([], [], 1)).toEqual([]);
+  expect(() => verificarDescanso([pai], [filho], -1)).toThrow();
 });
 
 it("exige consentimento na data da prova e não presume idade no cadastro simplificado", () => {

@@ -10,6 +10,7 @@ data/
 coverage/
 dist/
 .next/
+*.tsbuildinfo
 
 validation/generated-baseline/
 __pycache__/

@@ -1,9 +1,11 @@
-import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createClient } from "@libsql/client";
+import type { Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import * as schema from "./schema.js";
+import { ClienteLocal } from "./cliente-local.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 export function databaseUrl(value = process.env.DATABASE_URL ?? "file:./data/cloud.db"): string {
@@ -11,22 +13,36 @@ export function databaseUrl(value = process.env.DATABASE_URL ?? "file:./data/clo
   return value;
 }
 export async function openDatabase(input: { url?: string; authToken?: string } = {}) {
-  const url = databaseUrl(input.url);
+  let url = databaseUrl(input.url);
   const local = url.startsWith("file:");
-  if (local) await mkdir(dirname(fileURLToPath(new URL(url))), { recursive: true });
-  const client = createClient({ url, authToken: input.authToken ?? process.env.DATABASE_AUTH_TOKEN });
+  let caminhoLocal: string | undefined;
+  if (local) {
+    const endereco = new URL(url);
+    const caminho = resolve(fileURLToPath(endereco));
+    await mkdir(dirname(caminho), { recursive: true });
+    try { caminhoLocal = await realpath(caminho); }
+    catch (erro) {
+      if (!(erro instanceof Error && "code" in erro && erro.code === "ENOENT")) throw erro;
+      try {
+        if ((await lstat(caminho)).isSymbolicLink()) throw new Error("O caminho do banco aponta para um link inexistente.");
+      } catch (falha) {
+        if (!(falha instanceof Error && "code" in falha && falha.code === "ENOENT")) throw falha;
+      }
+      caminhoLocal = join(await realpath(dirname(caminho)), basename(caminho));
+    }
+    const canonico = pathToFileURL(caminhoLocal);
+    canonico.search = endereco.search;
+    canonico.hash = endereco.hash;
+    url = canonico.href;
+  }
+  const original = createClient({ url, authToken: input.authToken ?? process.env.DATABASE_AUTH_TOKEN });
+  let client: Client = original;
   try {
     if (local) {
-      const result = await client.execute("PRAGMA journal_mode = WAL");
-      if (String(result.rows[0]?.[0]).toLowerCase() !== "wal") throw new Error("Não foi possível ativar o WAL.");
-      await client.execute("PRAGMA synchronous = FULL");
-      await client.execute("PRAGMA foreign_keys = ON");
-      await client.execute("PRAGMA busy_timeout = 5000");
-      await client.execute("PRAGMA recursive_triggers = ON");
-      for (const [name, expected] of [["synchronous", 2], ["foreign_keys", 1], ["busy_timeout", 5000], ["recursive_triggers", 1]] as const) {
-        const result = await client.execute(`PRAGMA ${name}`);
-        if (Number(result.rows[0]?.[0]) !== expected) throw new Error(`PRAGMA ${name} não aplicado.`);
-      }
+      if (!caminhoLocal) throw new Error("Caminho local do banco ausente.");
+      const clienteLocal = new ClienteLocal(original, caminhoLocal);
+      client = clienteLocal;
+      await clienteLocal.inicializar();
     }
     return { client, db: drizzle(client, { schema }) };
   } catch (error) {

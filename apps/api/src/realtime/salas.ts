@@ -16,6 +16,12 @@ const claimsSchema = z.object({
 });
 const papeisInternos = ["SUPER_ADMIN", "PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "JUIZ", "NARRADOR"];
 
+/** O último dado do aviso vem do aparelho e pode não ser uma função. Chamá-lo sem conferir derrubaria o servidor de todos. */
+function confirmacao(dados: unknown[]): (resultado: { ok: boolean }) => void {
+  const responder = dados.at(-1);
+  return (resultado) => { if (typeof responder === "function") responder(resultado); };
+}
+
 // As permissões podem mudar enquanto o tablet permanece conectado.
 export async function emitirInterno(api: FastifyInstance, banco: Banco, canchaId: string, evento: string, dados: unknown): Promise<void> {
   try {
@@ -59,40 +65,40 @@ export function criarSalas(api: FastifyInstance, banco: Banco, origem: string, a
     const vencimento = setTimeout(() => socket.disconnect(true), Math.max(0, sessao.exp * 1000 - Date.now()));
     vencimento.unref();
     socket.once("disconnect", () => clearTimeout(vencimento));
-    socket.on("cancha:entrar", async (entrada: unknown, confirmar?: (resultado: { ok: boolean }) => void) => {
-      const id = uuidV7Schema.safeParse(entrada);
-      if (!id.success) { confirmar?.({ ok: false }); return; }
+    socket.on("cancha:entrar", async (...dados: unknown[]) => {
+      const confirmar = confirmacao(dados), id = uuidV7Schema.safeParse(dados[0]);
+      if (!id.success) { confirmar({ ok: false }); return; }
       try {
         const [cancha] = await banco.select({ id: canchas.id, papel: usuarios.role }).from(canchas)
           .innerJoin(usuarios, and(eq(usuarios.id, sessao.sub), eq(usuarios.tenant_id, canchas.tenant_id), eq(usuarios.ativo, 1)))
           .innerJoin(tenants, and(eq(tenants.id, canchas.tenant_id), eq(tenants.ativo, 1)))
           .where(and(eq(canchas.id, id.data), eq(canchas.tenant_id, sessao.tenant_id),
             sessao.rodeio_id ? eq(canchas.rodeio_id, sessao.rodeio_id) : undefined));
-        if (!cancha) { confirmar?.({ ok: false }); return; }
+        if (!cancha) { confirmar({ ok: false }); return; }
         await socket.join(`cancha:${cancha.id}`);
         await socket.leave(`cancha:${cancha.id}:interno`);
         if (papeisInternos.includes(cancha.papel)) {
           await socket.join(`cancha:${cancha.id}:interno`);
         }
-        confirmar?.({ ok: true });
+        confirmar({ ok: true });
       } catch {
-        confirmar?.({ ok: false });
+        confirmar({ ok: false });
       }
     });
-    socket.on("rodeio:entrar", async (entrada: unknown, confirmar?: (resultado: { ok: boolean }) => void) => {
-      const id = uuidV7Schema.safeParse(entrada);
-      if (!id.success) { confirmar?.({ ok: false }); return; }
+    socket.on("rodeio:entrar", async (...dados: unknown[]) => {
+      const confirmar = confirmacao(dados), id = uuidV7Schema.safeParse(dados[0]);
+      if (!id.success) { confirmar({ ok: false }); return; }
       try {
         const [rodeio] = await banco.select({ id: rodeios.id }).from(rodeios)
           .innerJoin(usuarios, and(eq(usuarios.id, sessao.sub), eq(usuarios.tenant_id, rodeios.tenant_id), eq(usuarios.ativo, 1)))
           .innerJoin(tenants, and(eq(tenants.id, rodeios.tenant_id), eq(tenants.ativo, 1)))
           .where(and(eq(rodeios.id, id.data), eq(rodeios.tenant_id, sessao.tenant_id), sessao.rodeio_id ? eq(rodeios.id, sessao.rodeio_id) : undefined));
-        if (!rodeio) { confirmar?.({ ok: false }); return; }
+        if (!rodeio) { confirmar({ ok: false }); return; }
         await socket.join(`rodeio:${rodeio.id}`);
-        confirmar?.({ ok: true });
+        confirmar({ ok: true });
         await aoEntrarNoRodeio?.(socket, rodeio.id);
       } catch {
-        confirmar?.({ ok: false });
+        confirmar({ ok: false });
       }
     });
   });

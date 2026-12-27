@@ -161,7 +161,7 @@ it("cadastra patrocinador com imagem conferida, sem devolver nem auditar o arqui
 const equipe = async (token = patrao) => equipeRodeioSchema.parse((await get(`rodeios/${rodeioId}/equipe`, token)).json());
 const membro = async (id: string): Promise<MembroEquipe> => { const achado = (await equipe()).equipe.find((item) => item.id === id); if (!achado) throw new Error("Pessoa ausente."); return achado; };
 
-it("cadastra a equipe com PIN único e senha própria, e a pessoa entra com eles", async () => {
+it("cadastra a equipe com PIN único e senha própria, e a pessoa entra com a senha na nuvem e com o PIN no parque", async () => {
   const caminho = `rodeios/${rodeioId}/equipe`, pessoa = { nome: "Tesoureira", email: "Tesouraria@Sentinela.com.br", papel: "TESOUREIRO" };
   expect((await equipe(diretor)).pode_editar).toBe(false);
   expect(JSON.stringify(await equipe())).not.toMatch(/\$2[aby]\$|hash/);
@@ -186,9 +186,13 @@ it("cadastra a equipe com PIN único e senha própria, e a pessoa entra com eles
   expect((await post(`${caminho}/${id}/senha`, { senha: "é".repeat(40) })).statusCode).toBe(422);
   expect((await post(`${caminho}/${id}/senha`, { senha: "cavalo-crioulo-7" })).json().membro.tem_senha).toBe(true);
   const entrar = (rota: string, payload: object) => api.inject({ method: "POST", url: `/api/v1/auth/${rota}`, payload });
-  expect((await entrar("login-pin", { rodeio_id: rodeioId, pin: "730264" })).json().papel).toBe("TESOUREIRO");
-  const porSenha = (await entrar("login", { email: "tesouraria@sentinela.com.br", senha: "cavalo-crioulo-7" })).json(), porPin = (await entrar("login-pin", { rodeio_id: rodeioId, pin: "730264" })).json();
+  expect((await entrar("login-pin", { rodeio_id: rodeioId, pin: "730264" })).statusCode).toBe(401);
+  const porSenha = (await entrar("login", { email: "tesouraria@sentinela.com.br", senha: "cavalo-crioulo-7" })).json();
   expect(porSenha.papel).toBe("TESOUREIRO");
+  const parque = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl: copia.url("cloud.db"), servico: "HUB" });
+  try { expect((await parque.inject({ method: "POST", url: "/api/v1/auth/login-pin", payload: { rodeio_id: rodeioId, pin: "730264" } })).json().papel).toBe("TESOUREIRO"); }
+  finally { await parque.close(); }
+  const porPin = { token: api.jwt.sign({ sub: id, tenant_id: tenantId, rodeio_id: rodeioId }) };
   // Trocar a senha encerra quem entrou com a anterior; quem está no parque com o PIN segue trabalhando.
   expect((await get("rodeios", porSenha.token)).statusCode).toBe(200);
   expect((await post(`${caminho}/${id}/senha`, { senha: "outra-tropilha-9" })).statusCode).toBe(200);

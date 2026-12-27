@@ -83,11 +83,8 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     const rodeioId = "018f7f11-0000-7000-8000-000000000002";
     const consulta = `${base}/api/v1/rodeios/${rodeioId}/pre-fila/${corpo.codigo_curto}`;
     expect((await fetch(consulta)).status).toBe(401);
-    const login = await fetch(`${base}/api/v1/auth/login-pin`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ rodeio_id: rodeioId, pin: "666666" }),
-    });
-    const { token } = z.object({ token: z.string() }).parse(await login.json());
+    // Secretaria da demonstração, com a conta restrita a este rodeio.
+    const token = api.jwt.sign({ sub: "018f7f11-0000-7000-8000-00000000006a", tenant_id: "018f7f11-0000-7000-8000-000000000001", rodeio_id: rodeioId });
     const consultar = () => fetch(consulta, { headers: { authorization: `Bearer ${token}` } });
     const autorizado = await consultar();
     expect(autorizado.status).toBe(200);

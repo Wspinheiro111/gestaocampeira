@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { compare } from "bcryptjs";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { pinSchema, roleSchema, uuidV7Schema } from "@gestao-campeira/contracts";
@@ -66,7 +66,10 @@ export async function exigirSessao(
   return { actorId: usuario.id, tenantId: sessao.tenant_id, papel };
 }
 
-export function registrarAutenticacao(api: FastifyInstance, banco: Banco): void {
+/** Na internet, o PIN só abre o teste do tablet, que é do jurado. Seis dígitos de um patrão, adivinhados de vários endereços, abririam a equipe e a conta de recebimento: essas pessoas entram na nuvem com a senha. */
+const PAPEIS_DO_PIN_NA_NUVEM = ["JUIZ", "JUIZ_CHEFE"] satisfies Papel[];
+
+export function registrarAutenticacao(api: FastifyInstance, banco: Banco, servico: "NUVEM" | "HUB"): void {
   const limite = { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } };
   api.post("/api/v1/auth/login", limite, async (request, reply) => {
     const entrada = loginSchema.safeParse(request.body);
@@ -95,7 +98,8 @@ export function registrarAutenticacao(api: FastifyInstance, banco: Banco): void 
       id: usuarios.id, tenantId: usuarios.tenant_id, pin: usuarios.pin_cancha_hash, role: usuarios.role,
     }).from(rodeios).innerJoin(tenants, eq(tenants.id, rodeios.tenant_id))
       .innerJoin(usuarios, eq(usuarios.tenant_id, rodeios.tenant_id))
-      .where(and(eq(rodeios.id, rodeio_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1), isNotNull(usuarios.pin_cancha_hash)));
+      .where(and(eq(rodeios.id, rodeio_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1), isNotNull(usuarios.pin_cancha_hash),
+        servico === "NUVEM" ? inArray(usuarios.role, PAPEIS_DO_PIN_NA_NUVEM) : undefined));
 
     const correspondencias = [];
     for (const usuario of candidatos) {

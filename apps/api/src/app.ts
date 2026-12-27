@@ -187,7 +187,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
     api.addHook("preClose", () => { io.disconnectSockets(true); io.engine.close(); });
     if (configuracao.servico === "HUB") registrarGuardaDaTroca(api, db, configuracao.hubDeviceId);
     if (hubVazio) registrarGuardaDoHubVazio(api, hubVazio);
-    registrarAutenticacao(api, db);
+    registrarAutenticacao(api, db, configuracao.servico);
     registrarConsultaPreFila(api, db);
     registrarConsultaModalidades(api, db);
     registrarPorteira(api, db, configuracao.servico);

@@ -23,7 +23,11 @@ O competidor aceita o termo e declara ciência de que não há reembolso depois 
 
 O valor cobrado soma a taxa da plataforma (só no modelo `SPLIT_COM_PISO`) e a taxa prevista do provedor quando a entidade repassa as taxas. O repasse da entidade é um valor fixo em centavos; a diferença entre a taxa prevista e a real fica com a plataforma.
 
-Se o CPF já tem cadastro com nascimento, gênero ou responsável diferente, o portal recusa com a mesma mensagem de um dado inválido, para não confirmar o que existe no cadastro. A correção é feita pela secretaria.
+Se o CPF já tem cadastro com primeiro nome, nascimento, gênero ou responsável diferente, o portal recusa com a mesma mensagem de um dado inválido, para não confirmar o que existe no cadastro. A correção é feita pela secretaria. Acento, maiúscula e sobrenome a mais ou a menos não contam como diferença.
+
+Cadastro que só existe por causa de inscrição online vencida e nunca paga não segura o CPF: a próxima inscrição online da pessoa grava os dados dela no lugar. A inscrição antiga continua registrada. Uma inscrição paga, mesmo em parte, feita no balcão, com check-in ou ainda no prazo faz o cadastro valer.
+
+Quando há menor na equipe, a hora do aceite do responsável é a do servidor, no checkout e na pré-fila. Aceite de versão antiga do termo é recusado com HTTP 409, e a pessoa lê e aceita o texto atual.
 
 ## Formas de pagar
 

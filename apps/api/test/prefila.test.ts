@@ -62,7 +62,7 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
       ...pessoa,
       consentimento: {
         responsavel_legal_nome: "Responsável de teste", responsavel_legal_cpf: "11144477735",
-        consentimento_lgpd_em: new Date().toISOString(), consentimento_lgpd_versao: "1",
+        consentimento_lgpd_em: "2020-01-01T00:00:00.000Z", consentimento_lgpd_versao: "1",
       },
     };
     expect((await enviar({ ...pedido, categoria_id: undefined, membros: [membro] })).status).toBe(422);
@@ -72,6 +72,7 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     const corpo = z.strictObject({ codigo_curto: codigoCurtoSchema, expira_em: z.iso.datetime() }).parse(await primeira.json());
     expect(new Date(corpo.expira_em).getTime() - Date.now()).toBeGreaterThan(43_100_000);
     expect((await enviar({ ...comConsentimento, client_mutation_id: v7(), termo_aceite_versao: "0" })).status).toBe(409);
+    expect((await enviar({ ...comConsentimento, client_mutation_id: v7(), membros: [{ ...membro, consentimento: { ...membro.consentimento, consentimento_lgpd_versao: "0" } }] })).status).toBe(409);
     const replay = await enviar(comConsentimento);
     expect(replay.status).toBe(201);
     expect(await replay.json()).toEqual(corpo);
@@ -89,13 +90,17 @@ it("gera código real de pré-fila, valida responsável e repete a resposta sem 
     const autorizado = await consultar();
     expect(autorizado.status).toBe(200);
     expect(autorizado.headers.get("cache-control")).toBe("no-store");
-    expect(await autorizado.json()).toMatchObject({ membros: [membro] });
+    const recebido = z.object({ membros: preFilaSchema.shape.membros }).parse(await autorizado.json());
+    // A hora do aceite é a do servidor, não a que o navegador mandou.
+    const aceiteEm = recebido.membros[0]?.consentimento?.consentimento_lgpd_em ?? "";
+    expect(recebido.membros).toMatchObject([{ ...membro, consentimento: { ...membro.consentimento, consentimento_lgpd_em: aceiteEm } }]);
     const { client, db } = await openDatabase({ url: databaseUrl });
     try {
       expect(await db.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, id))).toHaveLength(1);
       const [aceite] = await db.select().from(pre_inscricoes_fila).where(eq(pre_inscricoes_fila.codigo_curto, corpo.codigo_curto));
       expect(aceite).toMatchObject({ termo_aceite_versao: "1", termo_aceite_ip: "127.0.0.1" });
       expect(aceite?.termo_aceite_em).toBe(aceite?.created_at);
+      expect(aceiteEm).toBe(aceite?.created_at);
       const antigo = v7();
       const pedidoAntigo = { ...comConsentimento, client_mutation_id: antigo };
       const hashAnterior = createHash("sha256").update(JSON.stringify(["pre-fila", rodeioId, preFilaSchema.parse(pedidoAntigo)])).digest("hex");

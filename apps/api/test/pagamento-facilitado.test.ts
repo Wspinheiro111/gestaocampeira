@@ -18,7 +18,7 @@ beforeEach(async () => {
   const databaseUrl = copia.url("cloud.db");
   banco = await openDatabase({ url: databaseUrl });
   await banco.db.update(rodeios).set({ data_inicio: dia(100), data_fim: dia(102), pix_dividido: 1, pix_parcelas_max: 3, cartao_parcelas_max: 6 }).where(eq(rodeios.id, RODEIO));
-  api = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl, pagamentos: { provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas } });
+  api = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl, pagamentos: [{ provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas }] });
 }, 40_000);
 afterEach(async () => { banco.client.close(); await api.close(); await copia.apagar(); });
 

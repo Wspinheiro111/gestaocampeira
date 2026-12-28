@@ -393,6 +393,9 @@ export type MetodoOnline = z.infer<typeof metodoOnlineSchema>;
 /** Como a inscrição é dividida. UNICA é uma cobrança só; nas demais há uma transação por parte. */
 export const formaOnlineSchema = z.enum(["UNICA", "PIX_DIVIDIDO", "PIX_PARCELADO", "CARTAO_PARCELADO"]);
 export type FormaOnline = z.infer<typeof formaOnlineSchema>;
+/** Empresas que cobram a inscrição. SANDBOX é a demonstração, que não move dinheiro. Cada CTG recebe por uma delas. */
+export const provedorPagamentoSchema = z.enum(["SANDBOX", "ASAAS", "MERCADO_PAGO"]);
+export type ProvedorPagamento = z.infer<typeof provedorPagamentoSchema>;
 const pagadorSchema = z.strictObject({ nome: nomeSchema, cpf: cpfSchema });
 const parcelasSchema = z.number().int().min(2).max(MAXIMO_PARCELAS);
 export const planoPagamentoSchema = z.discriminatedUnion("forma", [
@@ -408,6 +411,8 @@ export const checkoutSchema = mutationSchema.extend({
   modalidade_id: uuidV7Schema, categoria_id: uuidV7Schema.optional(), entidade_representada_id: uuidV7Schema.optional(),
   membros: z.array(membroInscricaoSchema).min(1).max(10), metodo: metodoOnlineSchema.default("PIX"),
   pagador: pagadorSchema, plano: planoPagamentoSchema.default({ forma: "UNICA" }),
+  /** Só o Mercado Pago pede. Vale para todas as partes e, como o pagador, não fica guardado. */
+  email_pagador: emailSchema.optional(),
   /** Quanto a tela mostrou. Se o lote virou nesse meio-tempo, a inscrição é recusada em vez de cobrar outro valor. */
   valor_previsto_centavos: centavosSchema.optional(),
   termo_aceite_versao: z.string().trim().min(1).max(40), ciente_sem_reembolso: z.literal(true),
@@ -429,7 +434,7 @@ export const cobrancaPublicaSchema = z.strictObject({
   valor_inscricao_centavos: centavosSchema, valor_total_centavos: centavosSchema, vence_em: dateCivilSchema,
   pix_copia_e_cola: z.string().nullable(), url_pagamento: z.string().nullable(), demonstracao: z.boolean(),
   /** Na forma UNICA há uma parte só, igual aos campos acima. Dividida, os campos acima somam as partes e os códigos ficam em cada uma. */
-  forma: formaOnlineSchema, partes: z.array(parteCobrancaSchema).min(1),
+  forma: formaOnlineSchema, partes: z.array(parteCobrancaSchema).min(1), provedor: provedorPagamentoSchema,
 });
 export type CobrancaPublica = z.infer<typeof cobrancaPublicaSchema>;
 const precoPublicoSchema = z.strictObject({
@@ -445,7 +450,10 @@ export type PrecoPublico = z.infer<typeof precoPublicoSchema>;
 export const rodeioPublicoSchema = z.strictObject({
   nome: z.string(), slug: z.string(), entidade: z.string(), local_parque: z.string(), cidade: z.string(), uf: z.string(), data_inicio: dateCivilSchema, data_fim: dateCivilSchema,
   status: statusRodeioSchema, inscricoes_abertas: z.boolean(), termo: z.strictObject({ versao: z.string(), texto: z.string() }),
-  pagamento_online: z.strictObject({ disponivel: z.boolean(), demonstracao: z.boolean(), cartao: z.boolean(), motivo_bloqueio_cartao: z.string().nullable(), dias_ate_inicio: z.number().int() }),
+  pagamento_online: z.strictObject({ disponivel: z.boolean(), demonstracao: z.boolean(), cartao: z.boolean(), motivo_bloqueio_cartao: z.string().nullable(), dias_ate_inicio: z.number().int(),
+    provedor: provedorPagamentoSchema.nullable(), /** O provedor exige o e-mail de quem paga. */ exige_email: z.boolean(),
+    /** Em quantas vezes o cartão pode ser dividido na página do provedor, com os juros dele por conta de quem paga. Nulo quando o parcelamento é escolhido aqui, com o valor em `cartao_parcelado`. */
+    cartao_vezes_na_pagina: positiveCount.nullable() }),
   modalidades: z.array(z.strictObject({
     id: uuidV7Schema, nome: z.string(), tipo_motor: tipoMotorSchema, tamanho_equipe: positiveCount, porteira_aberta: z.boolean(), preco: precoPublicoSchema,
     recompra: z.strictObject({ valor_centavos: centavosSchema, maximo: positiveCount }).nullable(),
@@ -1042,8 +1050,11 @@ export const esqueciSenhaRespostaSchema = z.strictObject({ envio: z.boolean() })
 export const parteContaSchema = z.enum(["PENDENTE", "EM_ANALISE", "APROVADA", "RECUSADA"]);
 export type ParteConta = z.infer<typeof parteContaSchema>;
 export const situacaoContaSchema = z.enum([...parteContaSchema.options, "ENCERRADA"]);
-/** ABERTA por este sistema; ENCONTRADA já aberta aqui para o mesmo CNPJ; INFORMADA pelo patrão, que já tinha conta. */
-export const origemContaSchema = z.enum(["ABERTA", "ENCONTRADA", "INFORMADA"]);
+/** No Asaas: ABERTA por este sistema; ENCONTRADA já aberta aqui para o mesmo CNPJ; INFORMADA pelo patrão, que já tinha conta. No Mercado Pago: AUTORIZADA pelo patrão, na página de lá. */
+export const origemContaSchema = z.enum(["ABERTA", "ENCONTRADA", "INFORMADA", "AUTORIZADA"]);
+/** Provedores em que o CTG tem conta própria. */
+export const provedorContaSchema = provedorPagamentoSchema.exclude(["SANDBOX"]);
+export type ProvedorConta = z.infer<typeof provedorContaSchema>;
 /** Como a Receita registra o CNPJ do CTG. */
 export const TIPOS_EMPRESA = ["ASSOCIACAO", "LIMITADA", "INDIVIDUAL", "MEI"] as const;
 const soDigitos = (texto: string) => texto.replace(/\D/g, "");
@@ -1061,13 +1072,23 @@ const senhaAtualSchema = z.string("Digite a sua senha.").min(1, "Digite a sua se
 /** `aceite`: o patrão concorda em mandar os dados do CTG ao provedor e em abrir a conta em nome dele. */
 export const abrirContaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, conta: dadosContaSchema, aceite: z.literal(true, "Marque que você autoriza a abertura da conta."), senha: senhaAtualSchema, motivo: motivoCadastroSchema.optional() });
 export const informarCarteiraSchema = z.strictObject({ client_mutation_id: uuidV7Schema, senha: senhaAtualSchema, carteira: z.string().trim().toLowerCase().pipe(z.guid("Confira o Wallet ID: é um código com letras, números e traços.")), motivo: motivoCadastroSchema.optional() });
-export const testarRecebimentoSchema = z.strictObject({ client_mutation_id: uuidV7Schema });
+/** Leva o patrão à página do Mercado Pago. O que ele autorizar lá volta por `concluirLigacaoSchema`. */
+export const ligarMercadoPagoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, senha: senhaAtualSchema, motivo: motivoCadastroSchema.optional() });
+export const ligacaoIniciadaSchema = z.strictObject({ url: z.url() });
+/** `codigo` e `estado` vêm no endereço de volta, exatamente como o Mercado Pago mandou. */
+export const concluirLigacaoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, codigo: z.string().trim().min(1).max(500), estado: z.string().trim().min(1).max(200) });
+/** `email`: de quem vai pagar o teste. O Mercado Pago exige, e não aceita o da própria conta que recebe. */
+export const testarRecebimentoSchema = z.strictObject({ client_mutation_id: uuidV7Schema, email: emailSchema.optional() });
 export const confirmarContaSchema = z.strictObject({ client_mutation_id: uuidV7Schema, conta_id: uuidV7Schema, motivo: motivoCadastroSchema });
 export const COBRANCA_TESTE_CENTAVOS = 500, COBRANCAS_TESTE_POR_DIA = 5;
+/** No Mercado Pago quem recebe a sobra é o CTG, então o teste retém 1 centavo: é a prova de que a divisão com a plataforma funciona. */
+export const PLATAFORMA_TESTE_CENTAVOS = 1;
 export const contaRecebimentoSchema = z.strictObject({
-  id: uuidV7Schema, origem: origemContaSchema, /** CRIANDO e FALHOU falam do pedido de abertura; a aprovação só começa em PRONTA. */ pedido: z.enum(["CRIANDO", "FALHOU", "PRONTA"]), carteira: z.string().nullable(), email: z.string().nullable(),
+  id: uuidV7Schema, provedor: provedorContaSchema, origem: origemContaSchema, /** CRIANDO e FALHOU falam do pedido de abertura; a aprovação só começa em PRONTA. */ pedido: z.enum(["CRIANDO", "FALHOU", "PRONTA"]), carteira: z.string().nullable(), email: z.string().nullable(),
   situacao: situacaoContaSchema, dados_comerciais: parteContaSchema.nullable(), conta_bancaria: parteContaSchema.nullable(), documentos: parteContaSchema.nullable(),
   confirmacao_anual: z.enum(["VENCENDO", "VENCIDA"]).nullable(), encerra_em: z.string().nullable(), criada_em: utcTimestampSchema,
+  /** Só no Mercado Pago. RECONECTAR: a autorização caiu e o patrão precisa ligar a conta de novo. A renovação é automática, bem antes de `valida_ate`. */
+  ligacao: z.strictObject({ situacao: z.enum(["VALIDA", "RECONECTAR"]), valida_ate: utcTimestampSchema }).nullable(),
 });
 export type ContaRecebimento = z.infer<typeof contaRecebimentoSchema>;
 export const cobrancaTesteSchema = z.strictObject({
@@ -1076,7 +1097,7 @@ export const cobrancaTesteSchema = z.strictObject({
 });
 export type CobrancaTeste = z.infer<typeof cobrancaTesteSchema>;
 /** DESLIGADO: instalação sem pagamento online. DEMONSTRACAO: cobra sem mover dinheiro, e não precisa de conta. `recebe`: a inscrição online deste CTG já pode ser cobrada. */
-export const recebimentoSchema = z.strictObject({ modo: z.enum(["DESLIGADO", "DEMONSTRACAO", "CONTA"]), recebe: z.boolean(), tem_cnpj: z.boolean(), conta: contaRecebimentoSchema.nullable(), teste: cobrancaTesteSchema.nullable() });
+export const recebimentoSchema = z.strictObject({ modo: z.enum(["DESLIGADO", "DEMONSTRACAO", "CONTA"]), /** O que esta instalação oferece ao CTG. */ provedores: z.array(provedorContaSchema), recebe: z.boolean(), tem_cnpj: z.boolean(), conta: contaRecebimentoSchema.nullable(), teste: cobrancaTesteSchema.nullable() });
 export type Recebimento = z.infer<typeof recebimentoSchema>;
 export const recebimentoSalvoSchema = z.strictObject({ recebimento: recebimentoSchema });
 
@@ -1127,7 +1148,7 @@ export const ACOES_ENTIDADE = {
   INCLUIR_PATRAO: "Patrão incluído", PROMOVER_PATRAO: "Pessoa da equipe passou a patrão", EDITAR_PATRAO: "Patrão alterado", CRIAR_ADMINISTRADOR: "Conta da administração criada",
   GERAR_LINK_ACESSO: "Link de acesso gerado", PEDIR_LINK_ACESSO: "Pedido de senha nova", USAR_LINK_ACESSO: "Senha definida pela própria pessoa",
   LIGAR_GESTAOCTG: "Ligado ao GestãoCTG", DESLIGAR_GESTAOCTG: "Desligado do GestãoCTG", TRAZER_LACADORES: "Laçadores do GestãoCTG liberados para o balcão", PARAR_LACADORES: "Laçadores do GestãoCTG retirados", LACADORES_SEM_AUTORIZACAO: "Laçadores apagados: sem autorização no GestãoCTG",
-  ABRIR_CONTA_RECEBIMENTO: "Conta de recebimento aberta", INFORMAR_CONTA_RECEBIMENTO: "Conta de recebimento informada", TROCAR_CONTA_RECEBIMENTO: "Conta de recebimento anterior fora de uso",
+  ABRIR_CONTA_RECEBIMENTO: "Conta de recebimento aberta", INFORMAR_CONTA_RECEBIMENTO: "Conta de recebimento informada", LIGAR_MERCADO_PAGO: "Conta do Mercado Pago ligada", RELIGAR_MERCADO_PAGO: "Autorização do Mercado Pago refeita", TROCAR_CONTA_RECEBIMENTO: "Conta de recebimento anterior fora de uso",
   SITUACAO_CONTA_RECEBIMENTO: "Situação da conta de recebimento", TESTAR_RECEBIMENTO: "Cobrança de teste criada", RECEBIMENTO_COMPROVADO: "Cobrança de teste paga e repassada", CONFIRMAR_CONTA_RECEBIMENTO: "Conta de recebimento confirmada pela administração",
   GERAR_CODIGO_INSTALACAO: "Código para instalar um computador do parque", CANCELAR_CODIGO_INSTALACAO: "Código de instalação cancelado", INSTALAR_COMPUTADOR: "Computador do parque instalado", RETIRAR_COMPUTADOR: "Computador do parque retirado",
 } as const satisfies Record<string, string>;

@@ -38,6 +38,8 @@ type Totais = Pick<FechamentoFinanceiro, "online" | "balcao" | "patrocinio_centa
 
 /** Consolida os lançamentos do rodeio. Regime de caixa: vale o que foi pago, não o que foi combinado. */
 export function consolidarFechamento(entrada: {
+  /** Instante da conta: separa o dinheiro do cartão que já caiu do que ainda tem dia para cair. */
+  agora: string;
   status_rodeio: string;
   modelo_cobranca: FechamentoFinanceiro["piso"]["modelo_cobranca"];
   piso_minimo_centavos: number;
@@ -66,7 +68,7 @@ export function consolidarFechamento(entrada: {
   const realizado_centavos = somar(validos, efeitoNoSaldo);
   const a_devolver_centavos = somar(validos.filter((item) => pagamentoSemProva(item, entrada.status_rodeio) === "A_DEVOLVER"), (item) => item.valor_liquido_ctg_centavos) + (entrada.pago_a_mais_centavos ?? 0);
   // Só o cartão demora: o Pix cai no mesmo dia. O estorno abate o que ainda cairia.
-  const a_cair_centavos = somar(online.filter((item) => deInscricao(item) && item.status === "PAGO" && item.metodo === "CARTAO_CREDITO" && item.disponivel_em === null), (item) => item.valor_liquido_ctg_centavos);
+  const a_cair_centavos = somar(online.filter((item) => deInscricao(item) && item.status === "PAGO" && item.metodo === "CARTAO_CREDITO" && (item.disponivel_em === null || item.disponivel_em > entrada.agora)), (item) => item.valor_liquido_ctg_centavos);
   const creditos = validos.filter(({ metodo }) => metodo === "CREDITO");
   return {
     online: { recebido: parcela(online.filter(deInscricao)), estornado: parcela(online.filter(({ tipo }) => tipo === "ESTORNO")), liquido_centavos: somar(online.filter(deProva), efeitoNoSaldo) },

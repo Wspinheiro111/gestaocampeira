@@ -16,11 +16,11 @@ function Confirmar({ base, conta, aoVoltar, aoSalvar }: { base: string; conta: C
 }
 /** A administração acompanha a conta que o patrão ligou. Escolher a conta é só dele. */
 export function RecebimentoCtg({ base, recebimento: { modo, recebe, conta, teste }, aoSalvar }: { base: string; recebimento: Dados; aoSalvar: (texto: string) => void }) {
-  const [aberta, setAberta] = useState(false), taxa = teste && taxaDoTeste(teste);
+  const [aberta, setAberta] = useState(false), taxa = teste && conta && taxaDoTeste(teste, conta.provedor);
   if (modo !== "CONTA") return null;
   return <section className="bloco" aria-label="Recebimento"><h3>Recebimento</h3>
     <p>{resumoDaConta(conta)} {conta?.pedido === "PRONTA" && <span className={recebe ? "etiqueta etiqueta-ok" : "etiqueta"}>{recebe ? "Já recebe pela internet" : "Ainda não recebe"}</span>}</p>
-    {conta?.pedido === "PRONTA" && <>{conta.carteira && <p className="dica">Wallet ID <span className="endereco">{conta.carteira}</span></p>}
+    {conta?.pedido === "PRONTA" && <>{conta.carteira && <p className="dica">{conta.provedor === "ASAAS" ? "Wallet ID" : "Conta no Mercado Pago"} <span className="endereco">{conta.carteira}</span></p>}
       {lembretesDaConta(conta).map((texto) => <p key={texto} className="aviso-comissao">{texto}</p>)}<Etapas etapas={etapasDaConta(conta)} />
       {taxa && <p className={taxa.faltou ? "aviso-comissao" : undefined}>{taxa.texto}</p>}
       {podeConfirmar(conta) && (aberta ? <Confirmar base={base} conta={conta} aoVoltar={() => setAberta(false)} aoSalvar={(texto) => { setAberta(false); aoSalvar(texto); }} /> : <button type="button" onClick={() => setAberta(true)}>O Asaas já aprovou…</button>)}</>}</section>;

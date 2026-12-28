@@ -40,7 +40,7 @@ export function conferirTokenAsaas(cabecalhos: IncomingHttpHeaders, token: strin
 
 export function criarAsaas({ chamar, tokenWebhook }: { chamar: ChamarAsaas; tokenWebhook: string }): PaymentGatewayAdapter {
   return {
-    provider: "ASAAS", exigeSubconta: true,
+    provider: "ASAAS", exigeSubconta: true, exigeEmail: false, parcelaNaPagina: false, demonstracao: false,
     async obterOuCriar({ referencia, metodo, valor_centavos, vence_em, descricao, repasse, pagador, parcelas }) {
       const billingType = metodo === "PIX" ? "PIX" : "CREDIT_CARD";
       // O Asaas não oferece chave de idempotência. A referência é consultada antes de criar, porque a resposta anterior pode ter se perdido.
@@ -78,13 +78,13 @@ export function criarAsaas({ chamar, tokenWebhook }: { chamar: ChamarAsaas; toke
       const aviso = avisoSchema.safeParse(conteudo);
       if (!aviso.success) throw new AvisoIlegivel();
       const { id, event, payment, additionalInfo } = aviso.data;
-      if (!payment) return { evento_id: id, tipo: event, sentido: "INFORMATIVO", gateway_payment_id: null, referencia: null, valor_centavos: null, liquido_centavos: null, repasses: [], plano: null, disponivel: false };
+      if (!payment) return { evento_id: id, tipo: event, sentido: "INFORMATIVO", gateway_payment_id: null, referencia: null, valor_centavos: null, liquido_centavos: null, repasses: [], plano: null, disponivel: false, disponivel_em: null, divisao: null };
       // Baixa manual em dinheiro não passou pelo provedor e não teve repasse: alguém precisa conferir.
       const sentido = payment.status === "RECEIVED_IN_CASH" ? "CONFERIR" : SENTIDOS[event] ?? "INFORMATIVO";
       return {
         evento_id: id, tipo: event, sentido, gateway_payment_id: payment.id, referencia: payment.externalReference ?? null,
         valor_centavos: emCentavos(payment.value), liquido_centavos: typeof payment.netValue === "number" ? emCentavos(payment.netValue) : null,
-        plano: payment.installment ? { parcela: payment.installmentNumber ?? null } : null, disponivel: sentido === "PAGO" && event === "PAYMENT_RECEIVED",
+        plano: payment.installment ? { parcela: payment.installmentNumber ?? null } : null, disponivel: sentido === "PAGO" && event === "PAYMENT_RECEIVED", disponivel_em: null, divisao: null,
         repasses: (payment.split ?? []).flatMap((item) => {
           // O aviso de liquidação aponta qual repasse foi pago; os outros do mesmo pagamento podem estar esperando.
           const situacao = event === "PAYMENT_SPLIT_DONE" && item.id && item.id === additionalInfo?.splitId ? "FEITO" : REPASSES[item.status ?? ""];

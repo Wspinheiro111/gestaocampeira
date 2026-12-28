@@ -20,7 +20,7 @@ try {
   await parte.getByText("O cadastro do CTG está sem CNPJ.", { exact: false }).waitFor(); assert.equal(await botao("Abrir a conta do CTG", parte).isDisabled(), true); await capturar(celular, "1-sem-cnpj");
   const adm = await novaPagina({ viewport: { width: 1280, height: 900 } }); await adm.goto(await ambiente.liberarAdministracao("Ana da Administração", "adm@exemplo.com.br"));
   await campo("Senha nova", adm).fill(SENHA_ADM); await botao("Gravar a senha e entrar", adm).click(); await adm.getByRole("button", { name: /Sentinela das Missões/ }).click();
-  const ficha = adm.getByRole("region", { name: "Recebimento", exact: true }); await ficha.getByText("O patrão ainda não ligou a conta do Asaas.", { exact: false }).waitFor();
+  const ficha = adm.getByRole("region", { name: "Recebimento", exact: true }); await ficha.getByText("O patrão ainda não ligou a conta do CTG.", { exact: false }).waitFor();
   await campo("CNPJ (opcional)", adm).fill("11.222.333/0001-81"); const motivoCadastro = campo("Motivo da mudança do acordo ou da identificação", adm); if (await motivoCadastro.isVisible()) await motivoCadastro.fill("O patrão mandou o cartão do CNPJ"); await botao("Salvar o cadastro", adm).click(); await recado("Cadastro salvo.", adm);
   await esperar(() => botao("Abrir a conta do CTG", parte).isEnabled(), "CNPJ novo liberar a abertura");
 

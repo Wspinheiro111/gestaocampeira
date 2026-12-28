@@ -1,12 +1,14 @@
 import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { v7 } from "uuid";
-import { recebimentoSchema } from "@gestao-campeira/contracts";
-import type { DadosConta, Recebimento } from "@gestao-campeira/contracts";
-import { cobrancas_teste, contas_recebimento, tenants } from "@gestao-campeira/db";
+import { PLATAFORMA_TESTE_CENTAVOS, recebimentoSchema } from "@gestao-campeira/contracts";
+import type { DadosConta, ProvedorConta, Recebimento } from "@gestao-campeira/contracts";
+import { cobrancas_teste, contas_recebimento, credenciais_recebimento, tenants } from "@gestao-campeira/db";
 import type { ContasAdapter, AvisoConta } from "../adapters/contas.js";
-import type { Pagamentos } from "../adapters/index.js";
+import { acharProvedor } from "../adapters/index.js";
+import type { Pagamentos, Provedor } from "../adapters/index.js";
 import type { AvisoPagamento } from "../adapters/pagamento.js";
 import { repetirTransacao } from "../db/transacao.js";
+import { cobrarComAcesso } from "./credenciais.js";
 import { auditarEntidade } from "../plataforma/auditoria.js";
 import { ErroCadastro, hojeEmBrasilia } from "../rodeios/mutacao.js";
 import type { Banco, Leitor, Transacao } from "../rodeios/mutacao.js";
@@ -19,20 +21,22 @@ export type Conclusao = { situacao: "APLICADO" | "AGUARDANDO_HUB" | "IGNORADO" |
 
 /** Tempo para o provedor responder. Vencida a reserva, quem tentar de novo procura no provedor antes de criar outra vez. */
 export const RESERVA_MS = 45_000;
+export const NOME_PROVEDOR: Readonly<Record<string, string>> = { ASAAS: "Asaas", MERCADO_PAGO: "Mercado Pago" };
+export const nomeDoProvedor = (provider: string) => NOME_PROVEDOR[provider] ?? "provedor";
 const EM_CURSO = "O pedido anterior ainda está em andamento. Aguarde alguns segundos e tente de novo.";
 const SITUACAO_AUDITADA = ["situacao", "dados_comerciais", "conta_bancaria", "documentos", "confirmacao_anual", "encerra_em"] as const satisfies readonly (keyof Conta)[];
 
 /** A entidade só recebe online com o provedor contratado e, no provedor real, com a conta própria já aprovada. */
-export function podeReceber(pagamentos: Pagamentos | undefined, entidade: Entidade): pagamentos is Pagamentos {
-  if (!pagamentos || entidade.gateway_provider !== pagamentos.adapter.provider) return false;
-  return !pagamentos.adapter.exigeSubconta || (entidade.kyc_subconta_aprovado === 1 && Boolean(entidade.gateway_subaccount_id));
+export function provedorQueRecebe(pagamentos: Pagamentos | undefined, entidade: Entidade): Provedor | null {
+  const provedor = acharProvedor(pagamentos, entidade.gateway_provider);
+  return provedor && (!provedor.adapter.exigeSubconta || (entidade.kyc_subconta_aprovado === 1 && Boolean(entidade.gateway_subaccount_id))) ? provedor : null;
 }
 
 export async function lerContaVigente(leitor: Leitor, tenantId: string): Promise<Conta | undefined> {
   const [conta] = await leitor.select().from(contas_recebimento).where(and(eq(contas_recebimento.tenant_id, tenantId), eq(contas_recebimento.vigente, 1)));
   return conta;
 }
-async function lerConta(leitor: Leitor, id: string): Promise<Conta> {
+export async function lerConta(leitor: Leitor, id: string): Promise<Conta> {
   const [conta] = await leitor.select().from(contas_recebimento).where(eq(contas_recebimento.id, id));
   if (!conta) throw new Error("Conta de recebimento ausente.");
   return conta;
@@ -45,22 +49,26 @@ export async function lerEntidadeDaConta(leitor: Leitor, tenantId: string): Prom
 const reservada = ({ pedido, reservada_ate }: Conta, agora: string) => pedido === "CRIANDO" && reservada_ate !== null && reservada_ate > agora;
 
 /** `tenants` guarda só o que a cobrança consulta. A conta vigente é a fonte; nenhum outro lugar escreve estas três colunas. */
-async function espelharConta(tx: Transacao, tenantId: string): Promise<void> {
+export async function espelharConta(tx: Transacao, tenantId: string): Promise<void> {
   const conta = await lerContaVigente(tx, tenantId);
   if (!conta) throw new Error("Entidade sem conta de recebimento.");
   // Com os dados vencidos o Asaas pode recusar o repasse: melhor não vender do que o dinheiro do CTG parar no caminho.
-  const recebe = conta.situacao === "APROVADA" && conta.carteira !== null && conta.confirmacao_anual !== "VENCIDA";
+  // No Mercado Pago a cobrança nasce em nome do CTG: sem a autorização dele valendo, não há como cobrar.
+  const [credencial] = conta.provider === "MERCADO_PAGO" ? await tx.select({ situacao: credenciais_recebimento.situacao }).from(credenciais_recebimento).where(eq(credenciais_recebimento.conta_id, conta.id)) : [{ situacao: "VALIDA" }];
+  const recebe = conta.situacao === "APROVADA" && conta.carteira !== null && conta.confirmacao_anual !== "VENCIDA" && credencial?.situacao === "VALIDA";
   await tx.update(tenants).set({ gateway_provider: conta.provider, gateway_subaccount_id: conta.carteira, kyc_subconta_aprovado: recebe ? 1 : 0 }).where(eq(tenants.id, tenantId));
 }
 
 export async function apresentarRecebimento(leitor: Leitor, tenantId: string, pagamentos: Pagamentos | undefined): Promise<Recebimento> {
   const entidade = await lerEntidadeDaConta(leitor, tenantId), agora = new Date().toISOString();
-  const conta = pagamentos?.contas ? await lerContaVigente(leitor, tenantId) : undefined;
+  const provedores = (pagamentos ?? []).flatMap(({ adapter: { provider } }) => provider === "SANDBOX" ? [] : [provider]);
+  const conta = provedores.length ? await lerContaVigente(leitor, tenantId) : undefined;
+  const [ligacao] = conta?.provider === "MERCADO_PAGO" ? await leitor.select({ situacao: credenciais_recebimento.situacao, valida_ate: credenciais_recebimento.expira_em }).from(credenciais_recebimento).where(eq(credenciais_recebimento.conta_id, conta.id)) : [];
   const [teste] = conta ? await leitor.select().from(cobrancas_teste).where(eq(cobrancas_teste.conta_id, conta.id)).orderBy(desc(cobrancas_teste.created_at), desc(cobrancas_teste.id)).limit(1) : [];
   return recebimentoSchema.parse({
-    modo: !pagamentos ? "DESLIGADO" : pagamentos.contas ? "CONTA" : "DEMONSTRACAO", recebe: podeReceber(pagamentos, entidade), tem_cnpj: entidade.cnpj !== null,
+    modo: !pagamentos ? "DESLIGADO" : provedores.length ? "CONTA" : "DEMONSTRACAO", provedores, recebe: provedorQueRecebe(pagamentos, entidade) !== null, tem_cnpj: entidade.cnpj !== null,
     // Pedido interrompido no meio aparece como falha, para a tela oferecer a nova tentativa.
-    conta: conta ? { id: conta.id, origem: conta.origem, pedido: conta.pedido === "CRIANDO" && !reservada(conta, agora) ? "FALHOU" : conta.pedido, carteira: conta.carteira, email: conta.email, situacao: conta.situacao,
+    conta: conta ? { id: conta.id, provedor: conta.provider, ligacao: ligacao ?? null, origem: conta.origem, pedido: conta.pedido === "CRIANDO" && !reservada(conta, agora) ? "FALHOU" : conta.pedido, carteira: conta.carteira, email: conta.email, situacao: conta.situacao,
       dados_comerciais: conta.dados_comerciais, conta_bancaria: conta.conta_bancaria, documentos: conta.documentos, confirmacao_anual: conta.confirmacao_anual, encerra_em: conta.encerra_em, criada_em: conta.created_at } : null,
     teste: teste ? { id: teste.id, status: situacaoDoTeste(teste, agora), valor_centavos: teste.valor_centavos, repasse_centavos: teste.repasse_centavos, liquido_centavos: teste.liquido_centavos,
       pix_copia_e_cola: teste.status === "ABERTA" ? teste.pix_copia_e_cola : null, vence_em: teste.vence_em, criada_em: teste.created_at, paga_em: teste.paga_em, repasse: teste.repasse } : null,
@@ -74,7 +82,7 @@ export function situacaoDoTeste({ status, vence_em, reservada_ate }: Teste, agor
 }
 
 type Autor = { tenantId: string; actorId: string };
-type NovaConta = Pick<Conta, "origem" | "pedido" | "carteira">;
+type NovaConta = Pick<Conta, "origem" | "pedido" | "carteira"> & { provider: ProvedorConta; email?: string | null };
 /** Aposenta a conta anterior, se houver, e deixa a nova no lugar. A anterior continua no histórico, com tudo o que passou por ela. */
 export async function trocarConta(tx: Transacao, { tenantId, actorId }: Autor, anterior: Conta | undefined, nova: NovaConta, motivo: string, agora: string): Promise<Conta> {
   if (anterior && reservada(anterior, agora)) throw new ErroCadastro(409, EM_CURSO);
@@ -82,15 +90,15 @@ export async function trocarConta(tx: Transacao, { tenantId, actorId }: Autor, a
   if (anterior) {
     await tx.update(contas_recebimento).set({ vigente: 0, updated_at: agora }).where(eq(contas_recebimento.id, anterior.id));
     await auditarEntidade(tx, { tenantId, autor: { origem: "ENTIDADE", actorId }, agora, entidade: "contas_recebimento", id: anterior.id, acao: "TROCAR_CONTA_RECEBIMENTO", motivo,
-      anterior: { carteira: anterior.carteira, origem_conta: anterior.origem, situacao: anterior.situacao }, novo: null });
+      anterior: { provedor: nomeDoProvedor(anterior.provider), carteira: anterior.carteira, origem_conta: anterior.origem, situacao: anterior.situacao }, novo: null });
   }
-  await tx.insert(contas_recebimento).values({ id, tenant_id: tenantId, provider: "ASAAS", ...nova, criada_por: actorId, created_at: agora, updated_at: agora });
+  await tx.insert(contas_recebimento).values({ id, tenant_id: tenantId, ...nova, criada_por: actorId, created_at: agora, updated_at: agora });
   await espelharConta(tx, tenantId);
   return lerConta(tx, id);
 }
-export async function carteiraDeOutra(leitor: Leitor, carteira: string, tenantId: string): Promise<boolean> {
+export async function carteiraDeOutra(leitor: Leitor, provider: ProvedorConta, carteira: string, tenantId: string): Promise<boolean> {
   const [outra] = await leitor.select({ id: contas_recebimento.id }).from(contas_recebimento)
-    .where(and(eq(contas_recebimento.carteira, carteira), eq(contas_recebimento.vigente, 1), ne(contas_recebimento.tenant_id, tenantId))).limit(1);
+    .where(and(eq(contas_recebimento.provider, provider), eq(contas_recebimento.carteira, carteira), eq(contas_recebimento.vigente, 1), ne(contas_recebimento.tenant_id, tenantId))).limit(1);
   return outra !== undefined;
 }
 
@@ -106,7 +114,7 @@ export async function concluirAbertura(banco: Banco, contas: ContasAdapter, cont
     if (!reserva.length) throw new ErroCadastro(409, EM_CURSO);
     const { nome_entidade, cnpj } = await lerEntidadeDaConta(tx, tenantId);
     if (!cnpj) throw new ErroCadastro(409, "O CTG está sem CNPJ. Peça à administração do sistema para completar o cadastro.");
-    const encerradas = await tx.select({ id: contas_recebimento.conta_externa_id }).from(contas_recebimento).where(and(eq(contas_recebimento.tenant_id, tenantId), eq(contas_recebimento.situacao, "ENCERRADA")));
+    const encerradas = await tx.select({ id: contas_recebimento.conta_externa_id }).from(contas_recebimento).where(and(eq(contas_recebimento.tenant_id, tenantId), eq(contas_recebimento.provider, "ASAAS"), eq(contas_recebimento.situacao, "ENCERRADA")));
     return { referencia: contaId, nome: nome_entidade, cnpj, dados, encerradas: encerradas.flatMap(({ id }) => id ?? []) };
   }));
   if (!pedido) return;
@@ -117,7 +125,7 @@ export async function concluirAbertura(banco: Banco, contas: ContasAdapter, cont
   const ocupada = await repetirTransacao(() => banco.transaction(async (tx) => {
     const atual = await lerConta(tx, contaId), agora = new Date().toISOString();
     if (atual.pedido === "PRONTA" || atual.vigente !== 1) return false;
-    if (await carteiraDeOutra(tx, aberta.carteira, tenantId)) { await falhar(tx); return true; }
+    if (await carteiraDeOutra(tx, "ASAAS", aberta.carteira, tenantId)) { await falhar(tx); return true; }
     // A situação pode ter chegado por aviso antes desta gravação; por isso ela não é tocada aqui.
     // Um aviso já recebido neste endereço mostra que a conta nasceu daqui, mesmo que a resposta da abertura tenha se perdido.
     const origem = aberta.ja_existia && atual.avisada_em === null ? "ENCONTRADA" : "ABERTA";
@@ -131,25 +139,25 @@ export async function concluirAbertura(banco: Banco, contas: ContasAdapter, cont
 }
 
 /** Gera o Pix de teste pelo mesmo caminho da inscrição de verdade: mesma cobrança, mesmo repasse, mesmos avisos. */
-export async function concluirTeste(banco: Banco, { adapter }: Pagamentos, testeId: string): Promise<void> {
-  const pendente = and(eq(cobrancas_teste.id, testeId), inArray(cobrancas_teste.status, ["CRIANDO", "FALHOU"]));
+export async function concluirTeste(banco: Banco, provedor: Provedor, testeId: string, email: string | null): Promise<void> {
+  const { adapter } = provedor, pendente = and(eq(cobrancas_teste.id, testeId), inArray(cobrancas_teste.status, ["CRIANDO", "FALHOU"]));
   const pedido = await repetirTransacao(() => banco.transaction(async (tx) => {
     const [linha] = await tx.select({ teste: cobrancas_teste, conta: contas_recebimento, entidade: tenants }).from(cobrancas_teste).innerJoin(contas_recebimento, eq(contas_recebimento.id, cobrancas_teste.conta_id))
       .innerJoin(tenants, eq(tenants.id, contas_recebimento.tenant_id)).where(eq(cobrancas_teste.id, testeId));
     if (!linha) throw new Error("Cobrança de teste ausente.");
-    const { teste, conta: { vigente, carteira }, entidade } = linha, instante = Date.now(), agora = new Date(instante).toISOString();
+    const { teste, conta: { id: contaId, provider, vigente, carteira }, entidade } = linha, instante = Date.now(), agora = new Date(instante).toISOString();
     if (teste.status !== "CRIANDO" && teste.status !== "FALHOU") return null;
-    if (vigente !== 1 || !carteira) throw new ErroCadastro(409, "A conta de recebimento mudou. Recarregue a página e gere outro teste.");
+    if (vigente !== 1 || !carteira || provider !== adapter.provider) throw new ErroCadastro(409, "A conta de recebimento mudou. Recarregue a página e gere outro teste.");
     if (!entidade.cnpj) throw new ErroCadastro(409, "O CTG está sem CNPJ. Peça à administração do sistema para completar o cadastro.");
     const reserva = await tx.update(cobrancas_teste).set({ status: "CRIANDO", reservada_ate: new Date(instante + RESERVA_MS).toISOString(), tentativas: sql`${cobrancas_teste.tentativas} + 1`, updated_at: agora })
       .where(and(pendente, or(isNull(cobrancas_teste.reservada_ate), lt(cobrancas_teste.reservada_ate, agora)))).returning({ id: cobrancas_teste.id });
     if (!reserva.length) throw new ErroCadastro(409, EM_CURSO);
-    return { referencia: testeId, metodo: "PIX", valor_centavos: teste.valor_centavos, vence_em: teste.vence_em, descricao: `Cobrança de teste do ${entidade.nome_entidade}`.slice(0, 200),
-      repasse: { carteira, valor_centavos: teste.repasse_centavos }, parcelas: [], pagador: { nome: entidade.nome_entidade, documento: entidade.cnpj } } as const;
+    return { contaId, referencia: testeId, metodo: "PIX", valor_centavos: teste.valor_centavos, vence_em: teste.vence_em, descricao: `Cobrança de teste do ${entidade.nome_entidade}`.slice(0, 200),
+      repasse: { carteira, valor_centavos: teste.repasse_centavos, plataforma_centavos: PLATAFORMA_TESTE_CENTAVOS }, parcelas: [], pagador: { nome: entidade.nome_entidade, documento: entidade.cnpj }, email, vezes_max: 1, url_retorno: null } as const;
   }));
   if (!pedido) return;
   let criada: Awaited<ReturnType<typeof adapter.obterOuCriar>>;
-  try { criada = await adapter.obterOuCriar(pedido); }
+  try { const { contaId, ...cobranca } = pedido; criada = await cobrarComAcesso(banco, provedor, contaId, (acesso) => adapter.obterOuCriar({ ...cobranca, acesso })); }
   catch (erro) {
     await repetirTransacao(() => banco.update(cobrancas_teste).set({ status: "FALHOU", reservada_ate: null, updated_at: new Date().toISOString() }).where(pendente));
     throw erro;
@@ -175,7 +183,7 @@ export async function aplicarAvisoConta(tx: Transacao, contaId: string, aviso: A
   }).where(eq(contas_recebimento.id, contaId));
   const nova = await lerConta(tx, contaId);
   if (SITUACAO_AUDITADA.every((nome) => nova[nome] === conta[nome])) return { situacao: "IGNORADO", detalhe: "Aviso sem mudança na conta." };
-  await auditarEntidade(tx, { tenantId: conta.tenant_id, autor: { origem: "PROVEDOR", actorId: null }, agora: recebidoEm, entidade: "contas_recebimento", id: contaId, acao: "SITUACAO_CONTA_RECEBIMENTO", motivo: "Aviso do Asaas sobre a conta do CTG.",
+  await auditarEntidade(tx, { tenantId: conta.tenant_id, autor: { origem: "PROVEDOR", actorId: null }, agora: recebidoEm, entidade: "contas_recebimento", id: contaId, acao: "SITUACAO_CONTA_RECEBIMENTO", motivo: `Aviso do ${nomeDoProvedor(conta.provider)} sobre a conta do CTG.`,
     anterior: situacaoAuditada(conta), novo: situacaoAuditada(nova) });
   await espelharConta(tx, conta.tenant_id);
   return { situacao: "APLICADO", detalhe: "Situação da conta atualizada." };
@@ -192,7 +200,7 @@ export async function confirmarConta(tx: Transacao, { tenantId, actorId, contaId
   const conta = await lerContaVigente(tx, tenantId);
   if (!conta || conta.id !== contaId) throw new ErroCadastro(409, "A conta de recebimento mudou. Recarregue antes de confirmar.");
   if (conta.pedido !== "PRONTA") throw new ErroCadastro(409, "A abertura da conta ainda não terminou.");
-  if (conta.situacao === "ENCERRADA") throw new ErroCadastro(409, "O Asaas encerrou esta conta. O patrão precisa abrir ou informar outra.");
+  if (conta.situacao === "ENCERRADA") throw new ErroCadastro(409, "Esta conta foi encerrada no provedor. O patrão precisa ligar outra.");
   if (conta.situacao === "APROVADA" && conta.confirmacao_anual !== "VENCIDA") throw new ErroCadastro(409, "Esta conta já está aprovada.");
   await aprovarConta(tx, { conta, autor: { origem: "ADMINISTRACAO", actorId }, acao: "CONFIRMAR_CONTA_RECEBIMENTO", motivo, agora });
 }

@@ -19,7 +19,7 @@ try {
   etapa("Instalando a nuvem num servidor vazio.");
   certo(await nuvem(["instalar", "--dominio", DOMINIO, "--email", DONA]), `No ar: ${ORIGEM}`);
   certo(await nuvem(["email"], { respostas: [CORREIO.servidor, "465", CORREIO.usuario, CORREIO.senha, `Gestão Campeira <${CORREIO.usuario}>`, ""] }), `Teste enviado para ${DONA}.`);
-  certo(await nuvem(["pagamento"], { respostas: ["testes", asaas.chave, DONA] }), "Pronto."); Object.assign(asaas.combinado, { token: (await servidor.configuracao()).ASAAS_WEBHOOK_TOKEN, pedir: servidor.pedir });
+  certo(await nuvem(["pagamento"], { respostas: ["asaas", "testes", asaas.chave, DONA] }), "Pronto."); Object.assign(asaas.combinado, { token: (await servidor.configuracao()).ASAAS_WEBHOOK_TOKEN, pedir: servidor.pedir });
   const [entrada] = /https:\/\/\S+\/acesso#\S+/.exec(certo(await nuvem(["acesso", "Dona da Campeira", DONA])));
 
   navegador = await servidor.abrirNavegador();

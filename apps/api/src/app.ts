@@ -10,6 +10,7 @@ import { registrarAcesso } from "./acesso/rotas.js";
 import { criarEmail, emailConfigSchema } from "./adapters/email.js";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
 import { registrarMinhaEntidade } from "./gestaoctg/rotas.js";
+import { acompanharMercadoPago } from "./financeiro/mercado-pago.js";
 import { registrarRecebimento } from "./financeiro/rotas-recebimento.js";
 import { registrarPlataforma } from "./plataforma/rotas.js";
 import { criarSalas } from "./realtime/salas.js";
@@ -277,6 +278,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       registrarBuscaEntidades(api, db);
       registrarCadastroEntidades(api, db);
       registrarWebhooks(api, db, pagamentos);
+      acompanharMercadoPago(api, db, pagamentos);
       registrarFechamentoNuvem(api, db, erp);
       registrarPreFilaPublica(api, db);
       registrarRecompraPublica(api, db);

@@ -651,7 +651,7 @@ export const cobrancas_online = sqliteTable("cobrancas_online", {
   // Migração 0016: como a inscrição foi dividida.
   forma: text("forma").notNull().default("UNICA"),
 }, (t) => [
-  check("ck_cobrancas_online_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
+  check("ck_cobrancas_online_provider", sql`provider IN ('SANDBOX', 'ASAAS', 'MERCADO_PAGO')`),
   check("ck_cobrancas_online_status", sql`status IN ('CRIANDO', 'ABERTA', 'FALHOU', 'ENCERRADA')`),
   index("idx_cobrancas_online_rodeio").on(t.rodeio_id, t.status),
 ]);
@@ -674,7 +674,7 @@ export const webhooks_gateway = sqliteTable("webhooks_gateway", {
   // Preenchida quando o aviso fala da conta de recebimento ou da cobrança de teste dela, e não de uma inscrição.
   conta_id: text("conta_id").references((): AnySQLiteColumn => contas_recebimento.id),
 }, (t) => [
-  check("ck_webhooks_gateway_provider", sql`provider IN ('SANDBOX', 'ASAAS')`),
+  check("ck_webhooks_gateway_provider", sql`provider IN ('SANDBOX', 'ASAAS', 'MERCADO_PAGO')`),
   check("ck_webhooks_gateway_situacao", sql`situacao IN ('APLICADO', 'AGUARDANDO_HUB', 'IGNORADO', 'CONFERIR', 'DESCONHECIDO')`),
   unique("uq_webhooks_gateway_provider_evento").on(t.provider, t.evento_id),
   index("idx_webhooks_gateway_rodeio").on(t.rodeio_id, t.situacao),
@@ -682,7 +682,7 @@ export const webhooks_gateway = sqliteTable("webhooks_gateway", {
 ]);
 
 // Conta da entidade no provedor de pagamento, para onde vai a parte dela de cada inscrição. Trocar de conta aposenta a linha antiga e abre outra.
-// A chave de acesso à conta nunca é guardada, nem o endereço, o telefone e o faturamento que o provedor pede para abrir.
+// No Asaas, a chave de acesso à conta nunca é guardada. No Mercado Pago, a autorização do patrão fica cifrada em `credenciais_recebimento`. Nunca ficam aqui o endereço, o telefone e o faturamento que o provedor pede para abrir.
 export const contas_recebimento = sqliteTable("contas_recebimento", {
   id: text("id").primaryKey().notNull(),
   tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
@@ -707,8 +707,8 @@ export const contas_recebimento = sqliteTable("contas_recebimento", {
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
 }, (t) => [
-  check("ck_contas_recebimento_provider", sql`provider IN ('ASAAS')`),
-  check("ck_contas_recebimento_origem", sql`origem IN ('ABERTA', 'ENCONTRADA', 'INFORMADA')`),
+  check("ck_contas_recebimento_provider", sql`provider IN ('ASAAS', 'MERCADO_PAGO') AND (provider = 'MERCADO_PAGO') = (origem = 'AUTORIZADA')`),
+  check("ck_contas_recebimento_origem", sql`origem IN ('ABERTA', 'ENCONTRADA', 'INFORMADA', 'AUTORIZADA')`),
   check("ck_contas_recebimento_pedido", sql`pedido IN ('CRIANDO', 'FALHOU', 'PRONTA') AND (pedido = 'PRONTA') = (carteira IS NOT NULL) AND (pedido = 'CRIANDO' OR reservada_ate IS NULL)`),
   check("ck_contas_recebimento_externa", sql`conta_externa_id IS NULL OR (origem <> 'INFORMADA' AND pedido = 'PRONTA')`),
   check("ck_contas_recebimento_situacao", sql`situacao IN ('PENDENTE', 'EM_ANALISE', 'APROVADA', 'RECUSADA', 'ENCERRADA')`),
@@ -717,6 +717,34 @@ export const contas_recebimento = sqliteTable("contas_recebimento", {
   check("ck_contas_recebimento_vigente", sql`vigente IN (0, 1)`),
   uniqueIndex("uq_contas_recebimento_vigente").on(t.tenant_id).where(sql`vigente = 1`),
   uniqueIndex("uq_contas_recebimento_carteira").on(t.provider, t.carteira).where(sql`vigente = 1 AND carteira IS NOT NULL`),
+]);
+
+// Pedido do patrão para ligar a conta do CTG no Mercado Pago: vale uma vez e por poucos minutos, só para quem começou.
+export const autorizacoes_recebimento = sqliteTable("autorizacoes_recebimento", {
+  id: text("id").primaryKey().notNull(),
+  tenant_id: text("tenant_id").notNull().references((): AnySQLiteColumn => tenants.id),
+  criada_por: text("criada_por").notNull().references((): AnySQLiteColumn => usuarios.id),
+  motivo: text("motivo"),
+  expira_em: text("expira_em").notNull(),
+  usada_em: text("usada_em"),
+  created_at: text("created_at").notNull(),
+}, (t) => [
+  index("idx_autorizacoes_recebimento_tenant").on(t.tenant_id, t.created_at),
+]);
+
+// Autorização que o CTG deu no Mercado Pago, cifrada com uma senha que só existe na configuração da nuvem. Nunca sai daqui para o Hub nem para as telas.
+export const credenciais_recebimento = sqliteTable("credenciais_recebimento", {
+  conta_id: text("conta_id").primaryKey().notNull().references((): AnySQLiteColumn => contas_recebimento.id),
+  acesso_cifrado: text("acesso_cifrado").notNull(),
+  renovacao_cifrada: text("renovacao_cifrada").notNull(),
+  expira_em: text("expira_em").notNull(),
+  // RECONECTAR: o provedor não aceita mais a autorização e o patrão precisa ligar a conta de novo.
+  situacao: text("situacao").notNull().default("VALIDA"),
+  reservada_ate: text("reservada_ate"),
+  created_at: text("created_at").notNull(),
+  updated_at: text("updated_at").notNull(),
+}, () => [
+  check("ck_credenciais_recebimento_situacao", sql`situacao IN ('VALIDA', 'RECONECTAR')`),
 ]);
 
 // Pix de valor baixo, pago pelo próprio CTG, para provar que o dinheiro chega na conta dele. Não é inscrição e não entra no fechamento de rodeio nenhum.

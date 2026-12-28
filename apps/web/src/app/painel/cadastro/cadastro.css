@@ -9,7 +9,7 @@
 .busca-ctg { margin:10px 0 4px; }.busca-ctg label { display:block; font-weight:700; margin-bottom:4px; }.busca-ctg-campo { display:flex; flex-wrap:wrap; gap:10px; }.busca-ctg-campo input { flex:1 1 260px; min-width:0; max-width:460px; }
 /* Conta de recebimento: a barra ao lado mostra de longe se o dinheiro entra, se falta algo ou se parou. */
 .situacao-conta { border-left:5px solid #8a7a3f; background:#fffdf8; border-radius:0 8px 8px 0; padding:10px 14px; margin:10px 0; }.situacao-conta-certo { border-color:var(--verde); }.situacao-conta-falha { border-color:#a23b24; background:#fff6f1; }.cadastro .situacao-conta :is(h4, p) { margin:0; }.situacao-conta h4 { font-size:18px; }.cadastro .situacao-conta p { margin-top:4px; }
-.recebimento > section { margin-top:18px; }.etapas > li { padding:5px 0; }.cadastro .marca-asaas { margin:14px 0 0; }
+.recebimento > section { margin-top:18px; }.etapas > li { padding:5px 0; }.cadastro .marca-provedor { margin:14px 0 0; }
 .pix { max-width:460px; margin:12px 0; }.pix > label { display:block; font-weight:700; }.pix textarea { width:100%; font-size:15px; overflow-wrap:anywhere; resize:none; margin-top:4px; }.pix > button { margin-top:8px; }.pix > p { min-height:1.45em; }.pix figure { margin:8px 0 0; }.pix .qr { width:min(240px,100%); height:auto; border:1px solid var(--borda); border-radius:8px; background:#fff; }.pix figcaption { font-size:15px; color:#465348; }
 
 .formulario { flex:1 1 100%; min-width:0; }.painel .conjunto { display:block; border:0; padding:0; margin:0; }.terminal .conjunto:disabled { opacity:1; }

@@ -30,7 +30,7 @@ Depois, um de cada vez. Cada comando pergunta o que precisa, confere antes de ap
 | `sudo nuvem email` | Liga o envio de e-mail e manda um teste. |
 | `sudo nuvem copia-externa` | Liga a cópia fora do servidor e faz a primeira. O endereço tem o formato `s3:https://servidor/balde`. |
 | `sudo nuvem folha` | Mostra a **folha de recuperação**. Anote e guarde fora do servidor. |
-| `sudo nuvem pagamento` | Liga o Asaas, de testes ou de produção ([conta de recebimento](conta-de-recebimento.md)). |
+| `sudo nuvem pagamento` | Liga o Asaas ou o Mercado Pago, de testes ou de produção. Rodado uma vez para cada, ficam os dois ([conta de recebimento](conta-de-recebimento.md)). |
 | `sudo nuvem gestaoctg` | Liga o GestãoCTG ([ligação](ligacao-gestaoctg.md)). |
 | `sudo nuvem ajustar VIGIA_SINAL_URL` | Endereço de um serviço de fora que avisa quando o servidor inteiro some. |
 
@@ -134,5 +134,5 @@ A SPEC (seções 0 e 2) cita `sqld` ou Turso no banco da nuvem. Aqui o banco é 
 
 - **Hospedagem, domínio e Let's Encrypt de verdade.** O teste usa uma autoridade de certificados e um DNS locais.
 - **Provedor de e-mail e balde S3 de verdade.** O teste usa servidores locais que falam os mesmos protocolos.
-- **Asaas de verdade**, com avisos chegando pela internet.
+- **Asaas e Mercado Pago de verdade**, com avisos chegando pela internet.
 - **Carga de um dia de inscrição.** Não houve teste de carga.

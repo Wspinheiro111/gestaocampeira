@@ -227,11 +227,11 @@ export function registrarPlataforma(api: FastifyInstance, banco: Banco, segredo:
       return { gestaoctg: await apresentarGestaoCtg(tx, entidadeId, gestaoctg !== undefined) };
     } });
 
-  // Para a conta que o Asaas aprovou e cujo aviso não chegou: quem confirma olhou no painel do provedor, e isso fica registrado.
+  // Para a conta que o provedor aprovou e cujo aviso não chegou: quem confirma olhou no painel do provedor, e isso fica registrado.
   mutacao({ caminho: "/:id/recebimento/confirmar", acao: "confirmar-recebimento", codigo: 200, corpo: confirmarContaSchema, resultado: recebimentoSalvoSchema,
     aplicar: async (contexto, { conta_id, motivo }) => {
       const { tx, entidadeId, agora } = contexto;
-      if (!pagamentos?.contas) throw new ErroCadastro(409, "Esta instalação não usa conta de recebimento.");
+      if (!pagamentos?.some(({ adapter }) => adapter.exigeSubconta)) throw new ErroCadastro(409, "Esta instalação não usa conta de recebimento.");
       await lerEntidade(tx, entidadeId);
       await confirmarConta(tx, { tenantId: entidadeId, actorId: autor(contexto).actorId, contaId: conta_id, motivo, agora });
       return { recebimento: await apresentarRecebimento(tx, entidadeId, pagamentos) };

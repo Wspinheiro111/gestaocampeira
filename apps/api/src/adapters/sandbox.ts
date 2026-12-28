@@ -20,7 +20,7 @@ export function assinarSandbox(corpo: string | Buffer, segredo: string): string 
  */
 export function criarSandbox(segredo: string): PaymentGatewayAdapter {
   return {
-    provider: "SANDBOX", exigeSubconta: false,
+    provider: "SANDBOX", exigeSubconta: false, exigeEmail: false, parcelaNaPagina: false, demonstracao: true,
     // O identificador deriva da referência; por isso repetir a criação devolve a mesma cobrança.
     async obterOuCriar({ referencia, metodo, parcelas: referencias }) {
       const identificar = (id: string) => `sbx_${uuidV7Schema.parse(id)}`;
@@ -39,7 +39,7 @@ export function criarSandbox(segredo: string): PaymentGatewayAdapter {
       const aviso = avisoSandboxSchema.safeParse(conteudo);
       if (!aviso.success) throw new AvisoIlegivel();
       const { id, sentido, gateway_payment_id, valor_centavos, liquido_centavos, disponivel } = aviso.data;
-      return { evento_id: id, tipo: `SANDBOX_${sentido}`, sentido, gateway_payment_id, referencia: gateway_payment_id.slice(4), valor_centavos, liquido_centavos, repasses: [], plano: null, disponivel };
+      return { evento_id: id, tipo: `SANDBOX_${sentido}`, sentido, gateway_payment_id, referencia: gateway_payment_id.slice(4), valor_centavos, liquido_centavos, repasses: [], plano: null, disponivel, disponivel_em: null, divisao: null };
     },
   };
 }

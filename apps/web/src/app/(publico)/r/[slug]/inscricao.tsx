@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { cobrancaPublicaSchema } from "@gestao-campeira/contracts";
 import type { CobrancaPublica, EntidadeOpcao, RodeioPublico } from "@gestao-campeira/contracts";
 import { faixaDaCategoria, integranteVazio, reais } from "../../../../lib/balcao-secretaria";
-import { FORMAS, avisoDoLote, caminhoPublico, categoriaDoFormulario, enviarAoPortal, formacao, guardarInscricao, inscricoesGuardadas, insistir, montarInscricao, opcoesDePagamento, pagadorDoIntegrante, pagadoresPossiveis, pedidoPortal, precoDe, vendaDaModalidade } from "../../../../lib/portal";
+import { FORMAS, avisoDoCartao, avisoDoLote, caminhoPublico, categoriaDoFormulario, enviarAoPortal, formacao, guardarInscricao, inscricoesGuardadas, insistir, montarInscricao, opcoesDePagamento, pagadorDoIntegrante, pagadoresPossiveis, pedidoPortal, precoDe, vendaDaModalidade } from "../../../../lib/portal";
 import type { FormaEscolhida, InscricaoGuardada, ModalidadePublica, PedidoPortal, Pessoa, RascunhoPortal } from "../../../../lib/portal";
 import { CampoCpf, CampoEntidade, Lacador } from "./campos";
 import { Recompra } from "./recompra";
@@ -12,11 +12,12 @@ import { Recompra } from "./recompra";
 type Propriedades = { slug: string; base: string; rodeio: RodeioPublico; aoRecusar: () => void; aoInscrever: (inscricaoId: string) => void };
 const OUTRA = "OUTRA", NINGUEM: Pessoa = { cpf: "", nome: "" };
 type QuemPagaParte = { quem: string; outra: Pessoa };
+/** O texto do cartão depende do provedor do CTG: ver `avisoDoCartao`. */
 const ROTULOS: Readonly<Record<FormaEscolhida, { nome: string; texto: string }>> = {
   PIX: { nome: "Pix", texto: "Recomendado. Disponível até o rodeio começar, com confirmação na hora." },
   PIX_DIVIDIDO: { nome: "Pix dividido pela equipe", texto: "Cada integrante paga a parte dele. A equipe só está inscrita quando todos pagarem." },
   PIX_PARCELADO: { nome: "Pix em parcelas", texto: "Um código por mês. A equipe só está inscrita depois da última parcela." },
-  CARTAO: { nome: "Cartão de crédito", texto: "Pagamento na página segura do provedor." },
+  CARTAO: { nome: "Cartão de crédito", texto: "" },
   CARTAO_PARCELADO: { nome: "Cartão parcelado", texto: "Pagamento na página segura do provedor. A inscrição vale assim que o cartão é aprovado." },
 };
 
@@ -36,7 +37,7 @@ export function Inscricao(propriedades: Propriedades) {
   </>;
 }
 
-const vazio = (): RascunhoPortal => ({ modalidadeId: "", categoriaId: "", integrantes: [], palavrasCavalo: [], entidadeId: null, metodo: "PIX", pagador: null, aceitouTermo: false, cienteSemReembolso: false });
+const vazio = (): RascunhoPortal => ({ modalidadeId: "", categoriaId: "", integrantes: [], palavrasCavalo: [], entidadeId: null, metodo: "PIX", pagador: null, emailPagador: "", aceitouTermo: false, cienteSemReembolso: false });
 
 function Formulario({ slug, base, rodeio, aoRecusar, aoInscrever }: Propriedades) {
   const [rascunho, setRascunho] = useState(vazio), [entidade, setEntidade] = useState<EntidadeOpcao | null>(null);
@@ -106,7 +107,7 @@ function Formulario({ slug, base, rodeio, aoRecusar, aoInscrever }: Propriedades
             const oferta = escolhida(forma), variacoes = daForma(forma), marcada = opcao?.forma === forma, { nome, texto } = ROTULOS[forma];
             // Só o cartão explica por que não está: as outras formas são escolha de cada rodeio.
             if (!oferta && forma !== "CARTAO") return null;
-            return <div key={forma}><label className={`opcao${forma === "PIX" ? " opcao-destaque" : ""}`}><input type="radio" name="metodo" disabled={!oferta} checked={marcada} onChange={() => { setForma(forma); setRecusa(""); }} /><span><strong>{nome}</strong><small>{oferta ? texto : rodeio.pagamento_online.motivo_bloqueio_cartao ?? "Não disponível para esta prova."}</small></span>{oferta && <b>{reais(oferta.total_centavos)}</b>}</label>
+            return <div key={forma}><label className={`opcao${forma === "PIX" ? " opcao-destaque" : ""}`}><input type="radio" name="metodo" disabled={!oferta} checked={marcada} onChange={() => { setForma(forma); setRecusa(""); }} /><span><strong>{nome}</strong><small>{oferta ? forma === "CARTAO" ? avisoDoCartao(rodeio.pagamento_online) : texto : rodeio.pagamento_online.motivo_bloqueio_cartao ?? "Não disponível para esta prova."}</small></span>{oferta && <b>{reais(oferta.total_centavos)}</b>}</label>
               {marcada && variacoes.length > 1 && <label>Em quantas vezes<select value={String(oferta?.parcelas)} onChange={(evento) => { setParcelas({ ...parcelas, [forma]: Number(evento.target.value) }); setRecusa(""); }}>{variacoes.map((item) => <option key={item.parcelas} value={String(item.parcelas)}>{forma === "CARTAO_PARCELADO" ? item.detalhe : `${item.parcelas} parcelas`}</option>)}</select></label>}
               {marcada && oferta?.detalhe && <p className="nota">{oferta.detalhe}.</p>}</div>;
           })}
@@ -120,6 +121,7 @@ function Formulario({ slug, base, rodeio, aoRecusar, aoInscrever }: Propriedades
           <label className="opcao opcao-simples"><input type="radio" name="pagador" checked={quemPaga === OUTRA} onChange={() => setQuemPaga(OUTRA)} /><span>Outra pessoa</span></label>
           {quemPaga === OUTRA && <div className="dois-campos"><label>Nome de quem paga<input autoComplete="name" maxLength={200} value={outra.nome} onChange={(evento) => setOutra({ ...outra, nome: evento.target.value })} /></label><CampoCpf rotulo="CPF de quem paga" valor={outra.cpf} aoMudar={(cpf) => setOutra({ ...outra, cpf })} /></div>}
           </>}
+          {rodeio.pagamento_online.exige_email && <label>E-mail de quem paga<input type="email" inputMode="email" autoComplete="email" autoCapitalize="none" maxLength={254} value={rascunho.emailPagador} onChange={(evento) => mudar({ emailPagador: evento.target.value })} /></label>}
           <p className="nota">Usado só para emitir a cobrança. O sistema do rodeio não guarda estes dados.</p>
         </fieldset>
         <fieldset className="opcoes"><legend>Termo de inscrição</legend><p id="termo-inscricao">{rodeio.termo.texto}</p>

@@ -86,6 +86,7 @@ export async function lerFechamento(tx: Transacao, escopo: { tenant_id: string; 
     pagamentos.set(id, { faltaCentavos, aMaisCentavos: Math.max(0, pagoCentavos - devido) });
   }
   const totais = consolidarFechamento({
+    agora: new Date().toISOString(),
     pago_a_mais_centavos: [...pagamentos.values()].reduce((soma, { aMaisCentavos }) => soma + aMaisCentavos, 0),
     status_rodeio: rodeio.status, modelo_cobranca: modeloCobrancaSchema.parse(rodeio.modelo_cobranca), piso_minimo_centavos: rodeio.piso_minimo_centavos, lancamentos,
     premios: premios.map(({ modalidade_id, valor_centavos, pago }) => ({ modalidade_id, valor_centavos, pago: pago === 1 })),

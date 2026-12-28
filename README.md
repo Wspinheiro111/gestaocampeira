@@ -15,7 +15,7 @@ Leia primeiro `SPEC_GESTAO_CAMPEIRA_v2.1.md`, que manda no produto, e `AGENTS.md
 | 5. Pré-voo, telão, portal e painel | Telas prontas, com testes automatizados em navegador. Aguarda revisão e uso no parque, no OBS e em telão real. |
 | 6. Teste de caos e ponta a ponta | Código e testes automatizados no [mapa dos cenários](docs/cenarios-obrigatorios.md#gate-da-etapa-6). Aguarda revisão. |
 
-**Não use em rodeio oficial.** Teste automatizado verde não aprova impressora, tablet, rede do parque, certificado HTTPS, cobrança real no Asaas nem segurança. Os textos do termo de inscrição e da autorização do responsável por menor são provisórios e precisam de revisão jurídica.
+**Não use em rodeio oficial.** Teste automatizado verde não aprova impressora, tablet, rede do parque, certificado HTTPS, cobrança real no Asaas ou no Mercado Pago nem segurança. Os textos do termo de inscrição e da autorização do responsável por menor são provisórios e precisam de revisão jurídica.
 
 ## Rodar no computador
 

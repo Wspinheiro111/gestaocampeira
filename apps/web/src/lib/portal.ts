@@ -1,6 +1,6 @@
 import { v7 } from "uuid";
 import { z } from "zod";
-import { cpfSchema, rodeioPublicoSchema } from "@gestao-campeira/contracts";
+import { cpfSchema, emailSchema, rodeioPublicoSchema } from "@gestao-campeira/contracts";
 import type { CobrancaPublica, MetodoOnline, PlacarPortal, PlanoPagamento, PrecoPublico, RodeioPublico } from "@gestao-campeira/contracts";
 import { ErroHttp, requisitar } from "./api";
 import { dataBrasileira, idadeNoRodeio, montarEquipe, reais } from "./balcao-secretaria";
@@ -78,6 +78,11 @@ export function opcoesDePagamento(preco: PrecoPublico): OpcaoPagamento[] {
     ...cartao_parcelado.map(({ parcelas, valor_parcela_centavos, total_centavos }) => ({ forma: "CARTAO_PARCELADO" as const, metodo: "CARTAO_CREDITO" as const, parcelas, total_centavos, detalhe: `${parcelas} vezes de ${reais(valor_parcela_centavos)}` })),
   ];
 }
+/** O parcelamento que se escolhe na página do provedor: quem paga precisa saber dos juros antes de ir. */
+export function avisoDoCartao({ provedor, cartao_vezes_na_pagina: vezes }: RodeioPublico["pagamento_online"]): string {
+  const onde = provedor === "MERCADO_PAGO" ? "na página do Mercado Pago" : "na página segura do provedor";
+  return vezes !== null && vezes > 1 ? `Pagamento ${onde}, em até ${vezes} vezes. Se parcelar, os juros são de quem paga e aparecem lá antes de confirmar.` : `Pagamento ${onde}.`;
+}
 /** O lote em vigor, em uma frase. */
 export const avisoDoLote = ({ lote }: Pick<PrecoPublico, "lote">) => lote ? `Preço de lote até ${dataBrasileira(lote.ate)}. Depois a inscrição passa a ${reais(lote.proximo_centavos)}, mais as taxas quando houver.` : "";
 export function planoDaOpcao({ forma, parcelas }: OpcaoPagamento, demais: readonly Pessoa[]): PlanoPagamento {
@@ -90,7 +95,7 @@ export const chaveDoCavalo = (palavra: string) => { const limpa = palavra.normal
 
 export type RascunhoPortal = {
   modalidadeId: string; categoriaId: string; integrantes: Integrante[]; palavrasCavalo: string[]; entidadeId: string | null;
-  metodo: MetodoOnline; pagador: Pessoa | null;
+  metodo: MetodoOnline; pagador: Pessoa | null; /** Só entra no pedido quando o provedor do rodeio exige. */ emailPagador?: string;
   /** Sem opção escolhida, a cobrança é uma só. `demaisPagadores` só vale no Pix dividido, um por integrante a partir do segundo. */
   opcao?: OpcaoPagamento | null; demaisPagadores?: readonly (Pessoa | null)[]; aceitouTermo: boolean; cienteSemReembolso: boolean;
 };
@@ -101,10 +106,12 @@ export function montarInscricao(rodeio: RodeioPublico, rascunho: RascunhoPortal)
     integrantes: rascunho.integrantes, parcerias: [], dataInicio: rodeio.data_inicio, pelaInternet: true });
   const { pagador } = rascunho, pendencias = [...faltas];
   const opcao = rascunho.opcao ?? null, dividido = opcao?.forma === "PIX_DIVIDIDO", serve = (pessoa: Pessoa | null | undefined): pessoa is Pessoa => !!pessoa?.nome.trim() && cpfSchema.safeParse(pessoa.cpf).success;
+  const exigeEmail = rodeio.pagamento_online.exige_email, email = emailSchema.safeParse(rascunho.emailPagador ?? "");
   const demais = dividido ? rascunho.integrantes.slice(1).map((_, indice) => rascunho.demaisPagadores?.[indice] ?? null) : [];
   if (modalidade) {
     if (!serve(pagador)) pendencias.push(dividido ? "Parte 1: informe quem vai pagar, com nome e CPF válido." : "Informe quem vai pagar, com nome e CPF válido.");
     demais.forEach((pessoa, indice) => { if (!serve(pessoa)) pendencias.push(`Parte ${indice + 2}: informe quem vai pagar, com nome e CPF válido.`); });
+    if (exigeEmail && !email.success) pendencias.push("Informe o e-mail de quem vai pagar.");
     if (!rascunho.aceitouTermo) pendencias.push("Leia e aceite o termo de inscrição.");
     if (!rascunho.cienteSemReembolso) pendencias.push("Confirme que está ciente de que não há reembolso depois do início da prova.");
   }
@@ -112,7 +119,7 @@ export function montarInscricao(rodeio: RodeioPublico, rascunho: RascunhoPortal)
   const membros = corpo.membros.map((membro, indice) => { const chave = chaveDoCavalo(rascunho.palavrasCavalo[indice] ?? ""); return chave ? { ...membro, chave_cavalo_compartilhado: chave } : membro; });
   return { faltas: pendencias, corpo: { ...corpo, membros, ...(rascunho.entidadeId ? { entidade_representada_id: rascunho.entidadeId } : {}), metodo: opcao?.metodo ?? rascunho.metodo,
     ...(opcao ? { plano: planoDaOpcao(opcao, demais.filter(serve)), valor_previsto_centavos: opcao.total_centavos } : {}),
-    pagador: { nome: pagador.nome.trim(), cpf: pagador.cpf }, termo_aceite_versao: rodeio.termo.versao, ciente_sem_reembolso: true } };
+    pagador: { nome: pagador.nome.trim(), cpf: pagador.cpf }, ...(exigeEmail && email.success ? { email_pagador: email.data } : {}), termo_aceite_versao: rodeio.termo.versao, ciente_sem_reembolso: true } };
 }
 
 export type RespostaPortal<T> = { tipo: "CONFIRMADO"; dados: T } | { tipo: "RECUSADO"; mensagem: string } | { tipo: "INCERTO"; mensagem: string };

@@ -62,7 +62,7 @@ export async function iniciarOperacao(modelo: Modelo, preparar?: (nuvem: Banco["
   const nuvem = await openDatabase({ url: copia.url("cloud.db") }), local = await openDatabase({ url: copia.url("hub.db") });
   const opcoes = { jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", portalUrl: "https://rodeio.example" };
   const cloud = await criarApi({ ...opcoes, databaseUrl: copia.url("cloud.db"), hubSyncCredentials: [{ tenantId: TENANT, token: syncToken }], ...(instalacao ? { instalacao } : {}),
-    pagamentos: { provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } });
+    pagamentos: [{ provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } }] });
   await preparar?.(nuvem.db, cloud);
   const cloudApiUrl = await cloud.listen({ host: "127.0.0.1", port: 0 });
   const hub = await criarApi({ ...opcoes, databaseUrl: copia.url("hub.db"), servico: "HUB", cloudApiUrl, hubSyncToken: syncToken, hubDeviceId });

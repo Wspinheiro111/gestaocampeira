@@ -8,7 +8,7 @@ const online = (liquido: number, split: number, campos: Partial<LancamentoFinanc
 const balcao = (valor: number, campos: Partial<LancamentoFinanceiro> = {}) => lancamento({ valor_bruto_centavos: valor, valor_liquido_ctg_centavos: valor, ...campos });
 type Entrada = Parameters<typeof consolidarFechamento>[0];
 const consolidar = (lancamentos: readonly LancamentoFinanceiro[], extra: Partial<Entrada> = {}) => consolidarFechamento({
-  status_rodeio: "ENCERRADO", modelo_cobranca: "SPLIT_COM_PISO", piso_minimo_centavos: 40000, lancamentos, premios: [], modalidades: [{ modalidade_id: LACO, nome: "Laço", inscricoes: 0, recompras: 0 }, { modalidade_id: DUPLA, nome: "Dupla", inscricoes: 0, recompras: 0 }], ...extra });
+  agora: "2026-12-28T12:00:00.000Z", status_rodeio: "ENCERRADO", modelo_cobranca: "SPLIT_COM_PISO", piso_minimo_centavos: 40000, lancamentos, premios: [], modalidades: [{ modalidade_id: LACO, nome: "Laço", inscricoes: 0, recompras: 0 }, { modalidade_id: DUPLA, nome: "Dupla", inscricoes: 0, recompras: 0 }], ...extra });
 
 describe("Piso da plataforma (cenário 19)", () => {
   it("zera quando o split online chega ao piso e cobra a diferença exata quando não chega", () => {
@@ -66,8 +66,10 @@ describe("Fechamento do rodeio", () => {
   });
   it("separa o cartão que ainda não caiu na conta e soma à devolução o que foi pago a mais", () => {
     const cartao = (campos: Partial<LancamentoFinanceiro>) => online(5000, 100, { metodo: "CARTAO_CREDITO", ...campos });
-    const { saldo } = consolidar([cartao({}), cartao({ disponivel_em: "2027-02-20T12:00:00.000Z" }), cartao({ status: "ESTORNADO" }), online(3000, 60)], { pago_a_mais_centavos: 700 });
-    expect(saldo.a_cair_centavos).toBe(5000);
+    // Sem data ainda não caiu; com data, só conta como caído depois que ela passa.
+    const { saldo } = consolidar([cartao({}), cartao({ disponivel_em: "2027-02-20T12:00:00.000Z" }), cartao({ disponivel_em: "2026-12-28T11:59:00.000Z" }), cartao({ status: "ESTORNADO" }), online(3000, 60)], { pago_a_mais_centavos: 700 });
+    expect(saldo.a_cair_centavos).toBe(10000);
+    expect(consolidar([cartao({ disponivel_em: "2027-02-20T12:00:00.000Z" })], { agora: "2027-02-20T12:00:01.000Z" }).saldo.a_cair_centavos).toBe(0);
     expect(saldo.a_devolver_centavos).toBe(700);
   });
   it("trata a parte paga de uma inscrição incompleta como dinheiro sem decisão", () => {

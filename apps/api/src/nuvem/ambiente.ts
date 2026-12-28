@@ -53,7 +53,7 @@ export function conferirConfiguracao(env: Readonly<Record<string, string | undef
       const lido = ler();
       if (lido === undefined) return;
       const conferido = schema.safeParse(lido);
-      if (!conferido.success) problemas.push(...conferido.error.issues.map(({ path, message }) => `${parte}, ${path.join(".")}: ${message}`));
+      if (!conferido.success) problemas.push(...conferido.error.issues.map(({ path, message }) => `${[parte, ...path.filter((nome) => typeof nome === "string")].join(", ")}: ${message}`));
     } catch (erro) { problemas.push(erro instanceof Error ? erro.message : String(erro)); }
   };
   conferir("E-mail", () => lerEmail(env), emailConfigSchema);

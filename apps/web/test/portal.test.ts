@@ -6,7 +6,7 @@ import type { PlacarPortal, RodeioPublico } from "@gestao-campeira/contracts";
 import { ErroHttp } from "../src/lib/api";
 import { integranteVazio } from "../src/lib/balcao-secretaria";
 import type { Integrante } from "../src/lib/balcao-secretaria";
-import { SITUACOES, abaDe, agruparResultados, aindaMuda, avisoDoLote, categoriaDoFormulario, chaveDoCavalo, codigoDaInscricao, enviarAoPortal, guardarInscricao, inscricoesGuardadas, insistir, momento, montarInscricao, opcoesDePagamento, origemDosDados, pagadorDoIntegrante, pagadoresPossiveis, pedidoPortal, periodo, precoDe, procurarEquipe, vendaDaModalidade } from "../src/lib/portal";
+import { SITUACOES, abaDe, agruparResultados, aindaMuda, avisoDoCartao, avisoDoLote, categoriaDoFormulario, chaveDoCavalo, codigoDaInscricao, enviarAoPortal, guardarInscricao, inscricoesGuardadas, insistir, momento, montarInscricao, opcoesDePagamento, origemDosDados, pagadorDoIntegrante, pagadoresPossiveis, pedidoPortal, periodo, precoDe, procurarEquipe, vendaDaModalidade } from "../src/lib/portal";
 import type { RascunhoPortal, RespostaPortal } from "../src/lib/portal";
 
 const ANA = "52998224725", BENTO = "11144477735", MAE = "39053344705", INICIO = "2027-01-15";
@@ -16,7 +16,7 @@ const individual = { id: v7(), nome: "Individual", tipo_motor: "TIRO_DE_LACO", t
 const dupla = { ...individual, id: v7(), nome: "Laço Dupla", tamanho_equipe: 2 }, mirim = { ...individual, id: v7(), nome: "Mirim", categorias: [vaca] };
 const rodeio: RodeioPublico = rodeioPublicoSchema.parse({
   nome: "38º Rodeio", slug: "38-rodeio", entidade: "CTG Teste", local_parque: "Parque", cidade: "Santo Ângelo", uf: "RS", data_inicio: INICIO, data_fim: "2027-01-17", status: "INSCRICOES_ABERTAS", inscricoes_abertas: true, termo: TERMO_INSCRICAO,
-  pagamento_online: { disponivel: true, demonstracao: true, cartao: true, motivo_bloqueio_cartao: null, dias_ate_inicio: 24 }, modalidades: [individual, dupla, mirim],
+  pagamento_online: { disponivel: true, demonstracao: true, cartao: true, motivo_bloqueio_cartao: null, dias_ate_inicio: 24, provedor: "SANDBOX", exige_email: false, cartao_vezes_na_pagina: null }, modalidades: [individual, dupla, mirim],
 });
 const pessoa = (cpf: string, nome: string, dados: Partial<Integrante> = {}): Integrante => ({ ...integranteVazio(), cpf, nome, nascimento: "1990-05-10", ...dados });
 const rascunho = (dados: Partial<RascunhoPortal> = {}): RascunhoPortal => ({ modalidadeId: individual.id, categoriaId: "", integrantes: [pessoa(ANA, " Ana Prates ")], palavrasCavalo: [], entidadeId: null, metodo: "PIX", pagador: { cpf: ANA, nome: "Ana Prates" }, aceitouTermo: true, cienteSemReembolso: true, ...dados });
@@ -94,7 +94,7 @@ it("lê o código como a pessoa escreve e guarda no aparelho só código e prova
   expect([" sec 12", "SEC-0012", "on0007", "ON 12345"].map(codigoDaInscricao)).toEqual(["SEC-0012", "SEC-0012", "ON-0007", "ON-12345"]);
   expect(["", "0012", "ABC-1", "sec"].map(codigoDaInscricao)).toEqual([null, null, null, null]);
   const dados = new Map<string, string>(), armario = { getItem: (chave: string) => dados.get(chave) ?? null, setItem: (chave: string, valor: string) => { dados.set(chave, valor); } };
-  const cobranca = cobrancaPublicaSchema.parse({ inscricao_id: v7(), codigo_formacao: "ON-0007", modalidade: "Individual", situacao: "AGUARDANDO_PAGAMENTO", metodo: "PIX", valor_inscricao_centavos: 12_000, valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null, demonstracao: true, forma: "UNICA", partes: [{ numero: 1, parcelas: 1, situacao: "AGUARDANDO_PAGAMENTO", valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null }] });
+  const cobranca = cobrancaPublicaSchema.parse({ inscricao_id: v7(), codigo_formacao: "ON-0007", modalidade: "Individual", situacao: "AGUARDANDO_PAGAMENTO", metodo: "PIX", valor_inscricao_centavos: 12_000, valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null, demonstracao: true, provedor: "SANDBOX", forma: "UNICA", partes: [{ numero: 1, parcelas: 1, situacao: "AGUARDANDO_PAGAMENTO", valor_total_centavos: 12_199, vence_em: "2027-01-14", pix_copia_e_cola: "00020126", url_pagamento: null }] });
   guardarInscricao(armario, "a", cobranca); guardarInscricao(armario, "a", cobranca); guardarInscricao(armario, "b", { ...cobranca, inscricao_id: v7() });
   expect(inscricoesGuardadas(armario, "a")).toEqual([{ inscricao_id: cobranca.inscricao_id, codigo: "ON-0007", modalidade: "Individual" }]);
   dados.set("gestaocampeira:inscricoes:a", "{estragado"); expect(inscricoesGuardadas(armario, "a")).toEqual([]);
@@ -131,4 +131,14 @@ it("oferece só as formas que o rodeio aceita e monta o pedido com o plano e o v
   expect(pedir({ opcao: opcao("CARTAO_PARCELADO", 3) }).lido).toMatchObject({ metodo: "CARTAO_CREDITO", valor_previsto_centavos: 25_200, plano: { forma: "CARTAO_PARCELADO", parcelas: 3 } });
   expect(pedir({ opcao: opcao("PIX", 1) }).lido).toMatchObject({ metodo: "PIX", valor_previsto_centavos: 24_199, plano: { forma: "UNICA" } });
   expect(pagadorDoIntegrante(pessoa(BENTO, "Bento"), INICIO)).toEqual({ cpf: BENTO, nome: "Bento" });
+});
+
+it("no Mercado Pago pede o e-mail de quem paga e avisa dos juros antes de sair da página", () => {
+  const pelo: RodeioPublico = { ...rodeio, pagamento_online: { ...rodeio.pagamento_online, provedor: "MERCADO_PAGO", exige_email: true, cartao_vezes_na_pagina: 6 } };
+  expect(montarInscricao(pelo, rascunho({ emailPagador: "ana@" }))).toEqual({ faltas: ["Informe o e-mail de quem vai pagar."], corpo: null });
+  const { corpo } = montarInscricao(pelo, rascunho({ emailPagador: " Ana@Exemplo.com.br " })); expect(checkoutSchema.parse({ ...corpo, client_mutation_id: v7() }).email_pagador).toBe("ana@exemplo.com.br");
+  // Com os outros provedores o e-mail digitado não sai do aparelho.
+  expect(montarInscricao(rodeio, rascunho({ emailPagador: "ana@exemplo.com.br" })).corpo).not.toHaveProperty("email_pagador");
+  expect(avisoDoCartao(pelo.pagamento_online)).toBe("Pagamento na página do Mercado Pago, em até 6 vezes. Se parcelar, os juros são de quem paga e aparecem lá antes de confirmar.");
+  expect(avisoDoCartao({ ...pelo.pagamento_online, cartao_vezes_na_pagina: 1 })).toBe("Pagamento na página do Mercado Pago."); expect(avisoDoCartao(rodeio.pagamento_online)).toBe("Pagamento na página segura do provedor.");
 });

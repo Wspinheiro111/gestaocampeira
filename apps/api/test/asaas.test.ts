@@ -19,7 +19,7 @@ beforeEach(async () => {
   const databaseUrl = copia.url("cloud.db");
   banco = await openDatabase({ url: databaseUrl });
   await banco.db.update(tenants).set({ gateway_provider: "ASAAS", gateway_subaccount_id: carteira, kyc_subconta_aprovado: 1 }).where(eq(tenants.id, tenantId));
-  api = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl, pagamentos: asaas.config });
+  api = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl, pagamentos: [asaas.config] });
 }, 40_000);
 afterEach(async () => { banco.client.close(); await api.close(); await copia.apagar(); });
 
@@ -118,14 +118,14 @@ it("lê a configuração do ambiente e recusa o que é incompleto ou inseguro", 
   const base = { GATEWAY_PIX_FEE_CENTAVOS: "199", GATEWAY_PIX_FEE_BPS: "0", GATEWAY_CARD_FEE_CENTAVOS: "49", GATEWAY_CARD_FEE_BPS: "299" };
   const sandbox = { ...base, PAYMENT_PROVIDER: "SANDBOX", SANDBOX_WEBHOOK_SECRET: "s".repeat(32) };
   expect(lerPagamentos({})).toBeUndefined();
-  expect(lerPagamentos(sandbox)).toEqual({ provedor: "SANDBOX", segredoWebhook: "s".repeat(32), taxas });
+  expect(lerPagamentos(sandbox)).toEqual([{ provedor: "SANDBOX", segredoWebhook: "s".repeat(32), taxas }]);
   expect(() => lerPagamentos({ ...sandbox, NODE_ENV: "production" })).toThrow("não pode ser usado em produção");
   expect(() => lerPagamentos({ ...sandbox, GATEWAY_PIX_FEE_CENTAVOS: "1,99" })).toThrow("GATEWAY_PIX_FEE_CENTAVOS");
   expect(() => lerPagamentos({ ...base, PAYMENT_PROVIDER: "ASAAS" })).toThrow("ASAAS_API_URL");
   const asaasCompleto = { ...base, PAYMENT_PROVIDER: "ASAAS", ASAAS_API_URL: "https://api-sandbox.asaas.com", ASAAS_API_KEY: "$aact_hmlg_chave", ASAAS_WEBHOOK_TOKEN: tokenWebhook, PUBLIC_API_URL: "https://api.exemplo.com.br", ASAAS_ALERT_EMAIL: "avisos@exemplo.com.br" };
-  expect(lerPagamentos(asaasCompleto)).toEqual({ provedor: "ASAAS", apiUrl: "https://api-sandbox.asaas.com", chaveApi: "$aact_hmlg_chave", tokenWebhook, apiPublica: "https://api.exemplo.com.br", emailAvisos: "avisos@exemplo.com.br", taxas });
+  expect(lerPagamentos(asaasCompleto)).toEqual([{ provedor: "ASAAS", apiUrl: "https://api-sandbox.asaas.com", chaveApi: "$aact_hmlg_chave", tokenWebhook, apiPublica: "https://api.exemplo.com.br", emailAvisos: "avisos@exemplo.com.br", taxas }]);
   for (const falta of ["ASAAS_API_KEY", "ASAAS_WEBHOOK_TOKEN", "PUBLIC_API_URL", "ASAAS_ALERT_EMAIL"]) expect(() => lerPagamentos({ ...asaasCompleto, [falta]: undefined }), falta).toThrow(falta);
-  expect(() => lerPagamentos({ PAYMENT_PROVIDER: "OUTRO", ...base })).toThrow("SANDBOX ou ASAAS");
+  expect(() => lerPagamentos({ PAYMENT_PROVIDER: "OUTRO", ...base })).toThrow("SANDBOX, ASAAS ou MERCADO_PAGO");
   expect(lerProxies({ TRUSTED_PROXIES: " 10.0.0.0/8, loopback ," })).toEqual(["10.0.0.0/8", "loopback"]);
 });
 

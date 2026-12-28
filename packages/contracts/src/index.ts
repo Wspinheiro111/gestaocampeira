@@ -345,10 +345,19 @@ export const membroEquipeSchema = z.strictObject({ id: uuidV7Schema, nome: z.str
 export type MembroEquipe = z.infer<typeof membroEquipeSchema>;
 export const equipeRodeioSchema = z.strictObject({ equipe: z.array(membroEquipeSchema), eu: uuidV7Schema, pode_editar: z.boolean() });
 export type EquipeRodeio = z.infer<typeof equipeRodeioSchema>;
+/** Tirar e devolver o acesso de um jurado no computador do parque, durante o rodeio, mesmo sem internet. */
+const acaoAcessoSchema = z.enum(["RETIRAR", "DEVOLVER"]);
+export const acessoParqueSchema = z.strictObject({ client_mutation_id: uuidV7Schema, device_id: z.string().trim().min(1).max(200), acao: acaoAcessoSchema, motivo: motivoCadastroSchema, pin: pinSchema });
+export const acessoParqueEventoSchema = z.strictObject({ usuario_id: uuidV7Schema, audit_id: uuidV7Schema, acao: acaoAcessoSchema, motivo: motivoCadastroSchema, registrado_em: utcTimestampSchema });
+export type AcessoParqueEvento = z.infer<typeof acessoParqueEventoSchema>;
+/** `corte` diz quem tirou o acesso aqui no parque. Sem acesso e sem corte, quem tirou foi o patrão, pela internet, e só ele devolve. */
+export const acessosParqueSchema = z.strictObject({ jurados: z.array(z.strictObject({ id: uuidV7Schema, nome: nomeSchema, ativo: flagSchema, tem_pin: z.boolean(),
+  corte: z.strictObject({ motivo: z.string(), em: utcTimestampSchema, responsavel: nomeSchema }).nullable() })) });
+export type AcessosParque = z.infer<typeof acessosParqueSchema>;
 
 export const enderecoErpSchema = z.strictObject({ client_mutation_id: uuidV7Schema, url: z.string().trim().max(2_000).nullable(), motivo: motivoCadastroSchema });
 export const canchaEventTypeSchema = z.enum([
-  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "INSCRICAO_WO_PIN", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
+  "INSCRICAO_PRESENCIAL_CRIADA", "PRE_FILA_RESGATADA", "RECOMPRA_CRIADA", "CHECKIN_CANCHA_REGISTRADO", "CAIXA_MOVIMENTO_REGISTRADO", "ORDEM_VOLTA_GERADA", "INSCRICAO_ENCAIXADA_FILA_VIVA", "BRETE_PONTEIRO_ATUALIZADO", "INSCRICAO_PULADA_FILA", "INSCRICAO_RECHAMADA_FILA", "INSCRICAO_WO_PIN", "JULGAMENTO_REGISTRADO", "JULGAMENTO_DESFEITO", "JULGAMENTO_OFFLINE_DESFEITO", "JULGAMENTO_REVISADO", "ARMADA_RECUSADA_DESCONSIDERADA", "VOLTA_HOMOLOGADA_PIN", "FORCA_ENCERRADA_RACHA_PIN", "PREMIACAO_HOMOLOGADA_PIN", "PORTEIRA_MODALIDADE_ATUALIZADA", "ACESSO_EQUIPE_ATUALIZADO", "INSCRICAO_ONLINE_DECIDIDA", "CREDITOS_CHUVA_CONVERTIDOS_PIN", "OPERACAO_ENCERRADA",
 ]);
 export type CanchaEventType = z.infer<typeof canchaEventTypeSchema>;
 // The SPEC deliberately leaves payload open; reject non-JSON values and never send PINs in the event stream.
@@ -974,6 +983,7 @@ export const ACOES_AUDITORIA = {
   GERAR_LINK_ACESSO: ["CADASTRO", "Link de acesso gerado"], DEFINIR_PIN: ["CADASTRO", "PIN definido"], RETIRAR_PIN: ["CADASTRO", "PIN retirado"], DEFINIR_SENHA: ["CADASTRO", "Senha definida"], RETIRAR_SENHA: ["CADASTRO", "Senha retirada"], DEFINIR_ERP: ["CADASTRO", "Endereço da contabilidade alterado"], CRIAR_ENTIDADE: ["CADASTRO", "Entidade tradicionalista incluída"],
   CONFERIR_CADASTRO: ["CADASTRO", "Cadastro conferido no balcão"], CADASTRO_DIVERGENTE: ["CADASTRO", "Cadastro diferente entre nuvem e Hub"],
   ABRIR_INSCRICOES: ["OPERACAO", "Inscrições abertas"], INICIAR_OPERACAO: ["OPERACAO", "Rodeio iniciado"], OVERRIDE_PREFLIGHT: ["OPERACAO", "Rodeio iniciado sem o pré-voo aprovado"], ENCERRAR_OPERACAO: ["OPERACAO", "Rodeio encerrado"], TROCAR_HUB: ["OPERACAO", "Computador do parque trocado"],
+  RETIRAR_ACESSO: ["OPERACAO", "Acesso de jurado retirado no parque"], DEVOLVER_ACESSO: ["OPERACAO", "Acesso de jurado devolvido no parque"],
   LIBERAR_PREFLIGHT: ["OPERACAO", "Pré-voo liberado"], REABRIR_PREFLIGHT: ["OPERACAO", "Pré-voo reaberto"], CONFIRMAR_IMPRESSORA_PREFLIGHT: ["OPERACAO", "Impressora conferida no pré-voo"], CONFIRMAR_CONTINGENCIA_PREFLIGHT: ["OPERACAO", "Contingência conferida no pré-voo"], CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: ["OPERACAO", "Aparelho do jurado conferido no pré-voo"],
 } as const satisfies Record<string, readonly [GrupoAuditoria, string]>;
 const mudancaSchema = z.strictObject({ campo: z.string().min(1), de: z.string().nullable(), para: z.string().nullable() });

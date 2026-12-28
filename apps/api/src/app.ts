@@ -65,6 +65,7 @@ import { registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadas
 import { PAPEIS_CADASTRO } from "./rodeios/mutacao.js";
 import { registrarEquipe } from "./rodeios/equipe.js";
 import { registrarOrganizacao } from "./rodeios/organizacao.js";
+import { registrarAcessosDoParque } from "./rodeios/acessos.js";
 import { registrarAuditoria } from "./rodeios/auditoria.js";
 import { registrarPainel } from "./rodeios/painel.js";
 import { registrarPatrocinadores } from "./rodeios/patrocinadores.js";
@@ -238,6 +239,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       await registrarImpressoes(api, db, configuracao.portalUrl, configuracao.perfilTermico, entrada.enviarImpressora);
       registrarDecisoesOnline(api, db);
       registrarEncerramento(api, db);
+      registrarAcessosDoParque(api, db, configuracao.jwtSecret);
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {

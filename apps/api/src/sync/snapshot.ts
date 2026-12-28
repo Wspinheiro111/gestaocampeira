@@ -62,7 +62,8 @@ export async function montarSnapshot(tx: Transacao, tenantId: string, rodeioId: 
   const idsOrigens = [...new Set(creditos.map(({ rodeio_origem_id }) => rodeio_origem_id))];
   return {
     versao: 1, gerado_em: new Date().toISOString(), tenant, rodeio,
-    usuarios: await tx.select().from(usuarios).where(eq(usuarios.tenant_id, tenant.id)),
+    // No parque só se entra com o PIN. A senha de cada um fica na nuvem, e o PIN de quem está sem acesso também.
+    usuarios: (await tx.select().from(usuarios).where(eq(usuarios.tenant_id, tenant.id))).map((pessoa) => ({ ...pessoa, password_hash: null, pin_cancha_hash: pessoa.ativo === 1 ? pessoa.pin_cancha_hash : null })),
     entidades: await tx.select().from(entidades_tradicionalistas),
     competidores: pessoas,
     preflight: preVoo ?? null,

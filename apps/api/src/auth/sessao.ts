@@ -18,12 +18,13 @@ const sessaoSchema = z.object({
 /** Segundo em que a pessoa criou a senha pelo link, ou zero. Quem redefine a senha pode ter perdido o aparelho: a sessão aberta antes disso não vale mais, nem a do PIN. */
 const senhaTrocadaEm = sql<number>`coalesce((select max(cast(strftime('%s', links_acesso.usado_em) as integer)) from links_acesso where links_acesso.usuario_id = ${usuarios.id}), 0)`;
 
-/** Identifica a senha usada na entrada sem revelar nada dela. O relógio da sessão conta segundos: só a marca distingue a senha antiga da nova quando a entrada e a troca caem no mesmo segundo. */
-const marcaDaSenha = (hash: string | null) => createHash("sha256").update(hash ?? "").digest("base64url").slice(0, 16);
+/** Identifica a senha ou o PIN da entrada sem revelar nada dele. O relógio da sessão conta segundos: só a marca distingue o antigo do novo quando a entrada e a troca caem no mesmo segundo. */
+const marcaDe = (hash: string | null) => createHash("sha256").update(hash ?? "").digest("base64url").slice(0, 16);
 /** O que toda conferência de sessão precisa ler da pessoa. */
-export const colunasDaSessao = { senha: usuarios.password_hash, senhaTrocadaEm };
-export const sessaoContinua = (sessao: { iat: number; marca?: string }, conta: { senha: string | null; senhaTrocadaEm: number }) =>
-  sessao.iat >= Number(conta.senhaTrocadaEm) && (sessao.marca === undefined || sessao.marca === marcaDaSenha(conta.senha));
+export const colunasDaSessao = { senha: usuarios.password_hash, pin: usuarios.pin_cancha_hash, senhaTrocadaEm };
+/** Só a sessão aberta com o PIN diz o rodeio dela: trocar o PIN encerra essa, e trocar a senha encerra a outra. */
+export const sessaoContinua = (sessao: { iat: number; marca?: string; rodeio_id?: string }, conta: { senha: string | null; pin: string | null; senhaTrocadaEm: number }) =>
+  sessao.iat >= Number(conta.senhaTrocadaEm) && (sessao.marca === undefined || sessao.marca === marcaDe(sessao.rodeio_id ? conta.pin : conta.senha));
 
 const loginSchema = z.strictObject({
   email: z.email().max(254).transform((email) => email.toLowerCase()),
@@ -87,7 +88,7 @@ export function registrarAutenticacao(api: FastifyInstance, banco: Banco, servic
     if (!usuario || !confere) return reply.code(401).send({ erro: "Credenciais inválidas." });
 
     reply.header("cache-control", "no-store");
-    return { token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, marca: marcaDaSenha(usuario.senha) }), papel: roleSchema.parse(usuario.role) };
+    return { token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, marca: marcaDe(usuario.senha) }), papel: roleSchema.parse(usuario.role) };
   });
 
   api.post("/api/v1/auth/login-pin", limite, async (request, reply) => {
@@ -109,7 +110,7 @@ export function registrarAutenticacao(api: FastifyInstance, banco: Banco, servic
     if (!usuario) return reply.code(401).send({ erro: "Credenciais inválidas." });
     reply.header("cache-control", "no-store");
     return {
-      token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, rodeio_id }),
+      token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, rodeio_id, marca: marcaDe(usuario.pin) }),
       papel: roleSchema.parse(usuario.role),
     };
   });

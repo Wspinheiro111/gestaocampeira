@@ -42,6 +42,7 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
   let trocado = false;
   let ciclosAteConferir = 0;
   let falhaDeConferencia: string | undefined;
+  const equipes: NonNullable<Parameters<typeof receberEntradas>[1]["equipes"]> = new Map();
 
   async function processar(): Promise<number> {
     envio = undefined;
@@ -139,12 +140,12 @@ export async function criarWorkerSync(entrada: ConfiguracaoSync, aoConcluirCiclo
     }
   }
 
-  /** Pré-filas e pagamentos que nasceram na nuvem. Uma falha aqui nunca segura o envio dos eventos, e o log só repete quando o motivo muda. */
+  /** Pré-filas, pagamentos e mudanças da equipe que nasceram na nuvem. Uma falha aqui nunca segura o envio dos eventos, e o log só repete quando o motivo muda. */
   async function receber(): Promise<void> {
     leitura = undefined;
     if (trocado) return;
     try {
-      const { leituras } = await receberEntradas(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal });
+      const { leituras } = await receberEntradas(db, { cloudApiUrl: config.cloudApiUrl, token: config.token, hubDeviceId: config.hubDeviceId, sinal: encerramento.signal, equipes });
       if (leituras) leitura = "ONLINE";
       falhaDeLeitura = undefined;
     } catch (erro) {

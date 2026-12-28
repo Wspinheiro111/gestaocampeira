@@ -7,6 +7,8 @@ import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { entradas_hub, entradas_hub_cursores, hub_authorities, inscricoes, lacadores_entidade, ligacoes_gestaoctg, openDatabase, pre_inscricoes_fila, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
 import { repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
+import { aplicarEquipe, equipeDaNuvemSchema, marcaConhecida, montarEquipe } from "./equipe-parque.js";
+import type { MemoriaDeEquipe } from "./equipe-parque.js";
 import { avisoDeTroca, trocaDe, trocaNaRecusa } from "./troca-registro.js";
 import type { AvisoDeTroca, Troca } from "./troca-registro.js";
 import type { CredenciaisHub } from "./credenciais.js";
@@ -29,7 +31,8 @@ const entradaSchema = z.discriminatedUnion("tipo", [
   z.object({ seq, tipo: z.literal("PRE_FILA"), prefila: createSelectSchema(pre_inscricoes_fila).nullable() }),
   z.object({ seq, tipo: z.literal("PAGAMENTO"), inscricao_id: uuidV7Schema, transacoes: z.array(createSelectSchema(transacoes_financeiras)).min(1) }),
 ]);
-const loteSchema = z.object({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS), /** O patrão continua autorizando a cópia do quadro social, aqui e no GestãoCTG. Sem isso, o Hub apaga a dele. */ quadro_social: z.boolean() });
+const loteSchema = z.object({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS), /** O patrão continua autorizando a cópia do quadro social, aqui e no GestãoCTG. Sem isso, o Hub apaga a dele. */ quadro_social: z.boolean(),
+  /** Só vem quando mudou, e só para o computador que perguntou por ela. */ equipe: equipeDaNuvemSchema.optional() });
 type Lote = z.infer<typeof loteSchema>;
 /** Definitivo quando repetir a leitura não resolve e alguém precisa olhar. */
 export class ErroEntradas extends Error {
@@ -54,8 +57,8 @@ export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciai
     if (!credencial) return reply.code(401).send({ erro: "Credencial de sincronização inválida." });
     const params = z.strictObject({ rodeioId: uuidV7Schema }).safeParse(request.params);
     const consulta = z.strictObject({ desde: z.coerce.number().int().nonnegative().safe() }).safeParse(request.query);
-    const hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]);
-    if (!params.success || !consulta.success || !hub.success) return reply.code(422).send({ erro: "Confira o rodeio, o Hub e a posição de leitura." });
+    const hub = uuidV7Schema.safeParse(request.headers["x-hub-device-id"]), marca = z.string().min(1).max(64).optional().safeParse(request.headers["x-equipe-marca"]);
+    if (!params.success || !consulta.success || !hub.success || !marca.success) return reply.code(422).send({ erro: "Confira o rodeio, o Hub e a posição de leitura." });
     const { rodeioId } = params.data;
     const lote = await banco.transaction(async (tx): Promise<Lote | AvisoDeTroca | null> => {
       const troca = await trocaDe(tx, credencial.tenantId, hub.data);
@@ -68,7 +71,8 @@ export function registrarEntradas(api: FastifyInstance, banco: Banco, credenciai
       const prefilas = codigos.length ? await tx.select().from(pre_inscricoes_fila).where(and(inArray(pre_inscricoes_fila.id, codigos), eq(pre_inscricoes_fila.status, "AGUARDANDO_BALCAO"), gt(pre_inscricoes_fila.expira_em, agora))) : [];
       const transacoes = pagas.length ? await tx.select().from(transacoes_financeiras).where(and(inArray(transacoes_financeiras.inscricao_id, pagas), eq(transacoes_financeiras.origem, "ONLINE"))).orderBy(asc(transacoes_financeiras.created_at), asc(transacoes_financeiras.id)) : [];
       const [quadro] = await tx.select({ tenant_id: ligacoes_gestaoctg.tenant_id }).from(ligacoes_gestaoctg).where(and(eq(ligacoes_gestaoctg.tenant_id, credencial.tenantId), isNotNull(ligacoes_gestaoctg.lacadores_autorizado_em), isNull(ligacoes_gestaoctg.lacadores_recusado_em)));
-      return { quadro_social: quadro !== undefined, entradas: anotadas.map((item) => item.tipo === "PRE_FILA" ? { seq: item.seq, tipo: "PRE_FILA", prefila: prefilas.find(({ id }) => id === item.registro_id) ?? null }
+      const equipe = marca.data ? await montarEquipe(tx, credencial.tenantId, hub.data, marca.data) : null;
+      return { ...(equipe ? { equipe } : {}), quadro_social: quadro !== undefined, entradas: anotadas.map((item) => item.tipo === "PRE_FILA" ? { seq: item.seq, tipo: "PRE_FILA", prefila: prefilas.find(({ id }) => id === item.registro_id) ?? null }
         : { seq: item.seq, tipo: "PAGAMENTO", inscricao_id: item.registro_id, transacoes: transacoes.filter(({ inscricao_id }) => inscricao_id === item.registro_id) }) };
     });
     if (!lote) return reply.code(403).send({ erro: "Hub sem autoridade para este rodeio." });
@@ -117,21 +121,27 @@ async function apagarQuadroSocial(banco: Banco, tenantId: string): Promise<void>
   if (ainda) await repetirTransacao(() => banco.delete(lacadores_entidade).where(eq(lacadores_entidade.tenant_id, tenantId)));
 }
 
-/** Lado do Hub: busca e aplica tudo o que falta de cada rodeio em andamento. `leituras` diz quantas vezes a nuvem respondeu. */
-export async function receberEntradas(banco: Banco, nuvem: { cloudApiUrl: string; token: string; hubDeviceId: string; sinal: AbortSignal }): Promise<{ entradas: number; leituras: number }> {
+/** Lado do Hub: busca e aplica tudo o que falta de cada rodeio em andamento. `leituras` diz quantas vezes a nuvem respondeu. Quem lembra de `equipes` entre as chamadas só recebe a equipe quando ela muda. */
+export async function receberEntradas(banco: Banco, { equipes = new Map(), ...nuvem }: { cloudApiUrl: string; token: string; hubDeviceId: string; sinal: AbortSignal; equipes?: MemoriaDeEquipe }): Promise<{ entradas: number; leituras: number }> {
   let entradas = 0, leituras = 0;
   for (const { id: rodeio_id, tenant_id } of await banco.select({ id: rodeios.id, tenant_id: rodeios.tenant_id }).from(rodeios).where(eq(rodeios.status, "EM_ANDAMENTO"))) {
     for (let cheio = true; cheio && !nuvem.sinal.aborted;) {
       const [cursor] = await banco.select({ seq: entradas_hub_cursores.seq }).from(entradas_hub_cursores).where(eq(entradas_hub_cursores.rodeio_id, rodeio_id));
       const desde = cursor?.seq ?? 0;
       const resposta = await fetch(new URL(`/api/v1/sync/entradas/${rodeio_id}?desde=${desde}`, nuvem.cloudApiUrl), {
-        headers: { authorization: `Bearer ${nuvem.token}`, "x-hub-device-id": nuvem.hubDeviceId }, redirect: "error", signal: AbortSignal.any([nuvem.sinal, AbortSignal.timeout(10_000)]) });
+        headers: { authorization: `Bearer ${nuvem.token}`, "x-hub-device-id": nuvem.hubDeviceId, "x-equipe-marca": await marcaConhecida(banco, tenant_id, equipes) }, redirect: "error", signal: AbortSignal.any([nuvem.sinal, AbortSignal.timeout(10_000)]) });
       if (!resposta.ok) {
         const troca = await trocaNaRecusa(resposta, nuvem.hubDeviceId);
         if (troca) throw new ErroHubTrocado(troca);
         throw new ErroEntradas(`A nuvem recusou a leitura de entradas (HTTP ${resposta.status}).`, recusaDefinitiva(resposta.status));
       }
       const lote = loteSchema.parse(await resposta.json());
+      const { equipe } = lote;
+      if (equipe) {
+        // Em transação própria e antes do resto: um pagamento que não entra não pode segurar o corte de um acesso.
+        const local = await repetirTransacao(() => banco.transaction((tx) => aplicarEquipe(tx, { tenant_id, rodeio_id }, equipe)));
+        if (local) equipes.set(tenant_id, { marca: equipe.marca, local }); else equipes.delete(tenant_id);
+      }
       if (!lote.quadro_social) await apagarQuadroSocial(banco, tenant_id);
       if (lote.entradas.length) await repetirTransacao(() => banco.transaction((tx) => aplicarEntradas(tx, { tenant_id, rodeio_id }, lote, desde)));
       entradas += lote.entradas.length;

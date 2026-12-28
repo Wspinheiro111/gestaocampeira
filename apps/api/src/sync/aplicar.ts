@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { canchaEventEnvelopeSchema, centavosSchema, porteiraEventoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { acessoParqueEventoSchema, canchaEventEnvelopeSchema, centavosSchema, porteiraEventoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
 import { canchas, modalidades, mutation_receipts, ordem_chamada, rodeios, sessoes_caixa, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { aplicarJulgamento, ErroApuracao } from "../cancha/apurar.js";
@@ -20,6 +20,7 @@ import { ErroOrdem, obterEntradas } from "../voltas/candidatas.js";
 import { auditarSorteio } from "../voltas/ordem.js";
 import { PAPEIS_CADASTRO } from "../rodeios/mutacao.js";
 import { aplicarEncerramento, encerramentoEventoSchema, ErroEncerramento, PAPEIS_ENCERRAMENTO } from "../rodeios/encerrar.js";
+import { aplicarAcesso, PAPEIS_ACESSO } from "../rodeios/acessos.js";
 import { aplicarPorteira } from "../rodeios/porteira.js";
 import { aplicarInscricaoBalcao, eventoBalcaoSchema, tipoEventoBalcao } from "../inscricoes/balcao.js";
 import { ErroInscricao } from "../inscricoes/equipe.js";
@@ -37,6 +38,7 @@ const papeisPremiacao: readonly string[] = PAPEIS_PREMIACAO;
 const papeisCaixa: readonly string[] = PAPEIS_CAIXA;
 const papeisCredito: readonly string[] = PAPEIS_CREDITO;
 const papeisEncerramento: readonly string[] = PAPEIS_ENCERRAMENTO;
+const papeisAcesso: readonly string[] = PAPEIS_ACESSO;
 const ordemSchema = z.strictObject({ volta_id: uuidV7Schema, modalidade_id: uuidV7Schema, cancha_id: uuidV7Schema, audit_id: uuidV7Schema,
   seed: z.number().int().nonnegative().max(2147483646), ordem: z.array(z.strictObject({ id: uuidV7Schema,
     inscricao_id: uuidV7Schema, posicao: z.number().int().positive(), competidor_atual_id: uuidV7Schema })).min(1) });
@@ -225,6 +227,11 @@ export async function aplicarEvento(tx: Transacao, evento: EventoDoHub, lado: "N
     if (!resultado.success) throw new ErroSync(422, "Evento de conversão em créditos inválido.");
     if (!papeisCredito.includes(ator.role) || resultado.data.convertido_em !== evento.occurred_at) throw new ErroSync(409, "Conversão em créditos fora do escopo do evento.");
     await aplicarConversao(tx, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id, client_mutation_id: evento.client_mutation_id }, resultado.data, ["EM_ANDAMENTO"]);
+  } else if (evento.event_type === "ACESSO_EQUIPE_ATUALIZADO") {
+    const resultado = acessoParqueEventoSchema.safeParse(payload);
+    if (!resultado.success) throw new ErroSync(422, "Evento de acesso da equipe inválido.");
+    if (!papeisAcesso.includes(ator.role) || resultado.data.registrado_em !== evento.occurred_at) throw new ErroSync(409, "Mudança de acesso fora do escopo do evento.");
+    await aplicarAcesso(tx, resultado.data, { tenant_id: evento.tenant_id, rodeio_id: evento.rodeio_id, actor_id: evento.actor_user_id, device_id: evento.device_id });
   } else if (evento.event_type === "OPERACAO_ENCERRADA") {
     const resultado = encerramentoEventoSchema.safeParse(payload);
     if (!resultado.success) throw new ErroSync(422, "Evento de encerramento inválido.");

@@ -3,6 +3,7 @@ import { TERMO_RESPONSAVEL } from "@gestao-campeira/contracts";
 import { cobrancas_online, inscricao_membros, inscricoes, transacoes_financeiras } from "@gestao-campeira/db";
 import { hojeEmBrasilia } from "../rodeios/mutacao.js";
 import { mesmoPrimeiroNome } from "./cadastro-balcao.js";
+import { tiraDeRegra } from "./elegibilidade.js";
 import { ErroInscricao, localizarPorCpf, reconciliarCadastro } from "./equipe.js";
 import type { CadastroConferido, Competidor, Membro, Transacao } from "./equipe.js";
 
@@ -32,19 +33,28 @@ async function semConfirmacao(tx: Transacao, competidorId: string, agora: string
     && equipes.every(({ id }) => lancamentos.some(({ inscricao_id, vence_em }) => inscricao_id === id && vence_em !== null && vence_em < hoje));
 }
 
+/** O responsável já autorizou esta pessoa em alguma inscrição. O registro é a prova desse aceite: um formulário aberto a qualquer um não o apaga. */
+const temAutorizacao = ({ responsavel_legal_cpf, consentimento_lgpd_em }: Competidor) => responsavel_legal_cpf !== null || consentimento_lgpd_em !== null;
+
 /**
  * No balcão, quem está na frente da pessoa decide a divergência. No portal não há quem decida: primeiro nome diferente do registrado também recusa,
  * porque costuma ser CPF digitado errado, que inscreveria outra pessoa. A resposta é a de um dado inválido: o portal não confirma o que existe no cadastro de um CPF.
+ * Trocado ou só completado, o cadastro novo ainda tem de servir às inscrições que a pessoa já tem: um Pix antigo pode cair depois.
  */
 async function reconciliarNoPortal(tx: Transacao, existente: Competidor | undefined, membro: Membro, agora: string): Promise<CadastroConferido> {
   const cadastro = reconciliarCadastro(existente, membro, agora);
-  if (!("conflitos" in cadastro) && (!existente || mesmoPrimeiroNome(existente.nome, membro.nome))) return cadastro;
-  const novo = reconciliarCadastro(undefined, membro, agora);
-  if (!existente || "conflitos" in novo || !await semConfirmacao(tx, existente.id, agora)) {
+  const resolver = async (): Promise<CadastroConferido | null> => {
+    if (!("conflitos" in cadastro) && (!existente || mesmoPrimeiroNome(existente.nome, membro.nome))) return cadastro;
+    const novo = reconciliarCadastro(undefined, membro, agora);
+    if (!existente || "conflitos" in novo || temAutorizacao(existente) || !await semConfirmacao(tx, existente.id, agora)) return null;
+    // O pedido de esconder o nome em público continua valendo; retirar a máscara exige decisão de quem cuida do cadastro.
+    return { situacao: "COMPLETADO", competidor: { ...novo.competidor, id: existente.id, created_at: existente.created_at, mascarar_nome_publico: Math.max(existente.mascarar_nome_publico, novo.competidor.mascarar_nome_publico) } };
+  };
+  const resolvido = await resolver();
+  if (!resolvido || (existente && resolvido.situacao === "COMPLETADO" && await tiraDeRegra(tx, existente, resolvido.competidor))) {
     throw new ErroInscricao(422, "Confira o nome, o CPF e a idade de cada integrante e o consentimento do responsável. Se estiver tudo certo, procure a secretaria.");
   }
-  // O pedido de esconder o nome em público continua valendo; retirar a máscara exige decisão de quem cuida do cadastro.
-  return { situacao: "COMPLETADO", competidor: { ...novo.competidor, id: existente.id, created_at: existente.created_at, mascarar_nome_publico: Math.max(existente.mascarar_nome_publico, novo.competidor.mascarar_nome_publico) } };
+  return resolvido;
 }
 
 export async function cadastrosDoPortal(tx: Transacao, membros: readonly Membro[], agora: string): Promise<{ membro: Membro; cadastro: CadastroConferido }[]> {

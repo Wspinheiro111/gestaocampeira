@@ -1,14 +1,15 @@
-import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import {
-  abrirInscricoesSchema, calculateAgeOnDate, configuracaoRodeioSchema, criarRodeioSchema, dateCivilSchema, editarRodeioSchema, modeloCobrancaSchema, rodeioConfiguradoSchema, uuidV7Schema,
+  abrirInscricoesSchema, configuracaoRodeioSchema, criarRodeioSchema, dateCivilSchema, editarRodeioSchema, modeloCobrancaSchema, rodeioConfiguradoSchema, uuidV7Schema,
 } from "@gestao-campeira/contracts";
 import type { RodeioCadastro, RodeioConfigurado } from "@gestao-campeira/contracts";
-import { canchas, categorias, competidores, inscricao_membros, inscricoes, modalidades, rodeios, tenants } from "@gestao-campeira/db";
+import { canchas, inscricoes, modalidades, rodeios, tenants } from "@gestao-campeira/db";
 import { servidorErp } from "../adapters/erp.js";
 import { exigirSessao } from "../auth/sessao.js";
+import { conferirInscritos, listarCodigos } from "../inscricoes/elegibilidade.js";
 import { configuracaoMidia } from "../midia/configuracao.js";
 import { auditar, campo, camposInvalidos, comRecibo, ErroCadastro, hojeEmBrasilia, PAPEIS_CADASTRO, registrarMutacao, responderErro, semDetalhe, versaoSeguinte } from "./mutacao.js";
 import type { Banco, Contexto, Leitor, Transacao } from "./mutacao.js";
@@ -52,17 +53,9 @@ async function levantarPendencias(tx: Leitor, rodeio: RodeioConfigurado, agora: 
 
 /** A idade vale na data de início: mudar a data não pode deixar inscrito fora da categoria nem menor sem autorização do responsável. */
 async function conferirIdades({ tx, tenantId, rodeioId }: Contexto, dataInicio: string): Promise<void> {
-  const linhas = await tx.select({ codigo: inscricoes.codigo_formacao, nascimento: competidores.data_nascimento, consentimento: competidores.consentimento_lgpd_em, minima: categorias.idade_min, maxima: categorias.idade_max }).from(inscricoes)
-    .innerJoin(inscricao_membros, eq(inscricao_membros.inscricao_id, inscricoes.id)).innerJoin(competidores, eq(competidores.id, inscricao_membros.competidor_id)).leftJoin(categorias, eq(categorias.id, inscricoes.categoria_id))
-    .where(and(eq(inscricoes.rodeio_id, rodeioId), eq(inscricoes.tenant_id, tenantId), notInArray(inscricoes.status_pagamento, ["CANCELADO", "ESTORNADO"]))).orderBy(asc(inscricoes.codigo_formacao));
-  const conflitos = new Set<string>();
-  for (const { codigo, nascimento, consentimento, minima, maxima } of linhas) {
-    if (!nascimento) continue;
-    const idade = nascimento > dataInicio ? -1 : calculateAgeOnDate(nascimento, dataInicio);
-    if (idade < (minima ?? 0) || idade > (maxima ?? 200) || (idade < 18 && !consentimento)) conflitos.add(codigo);
-  }
-  const lista = [...conflitos];
-  if (lista.length) throw new ErroCadastro(409, `A nova data de início deixa ${lista.length === 1 ? "uma inscrição" : `${lista.length} inscrições`} fora da regra de idade: ${lista.slice(0, 5).join(", ")}${lista.length > 5 ? " e outras" : ""}. Resolva essas inscrições antes de mudar a data.`);
+  const { semAutorizacao, foraDaFaixa } = await conferirInscritos(tx, { tenant_id: tenantId, rodeio_id: rodeioId }, dataInicio);
+  const lista = [...new Set([...semAutorizacao, ...foraDaFaixa])].sort();
+  if (lista.length) throw new ErroCadastro(409, `A nova data de início deixa ${lista.length === 1 ? "uma inscrição" : `${lista.length} inscrições`} fora da regra de idade: ${listarCodigos(lista)}. Resolva essas inscrições antes de mudar a data.`);
 }
 
 /** Com gente inscrita ou o link divulgado, mudar isto afeta quem já se programou. */

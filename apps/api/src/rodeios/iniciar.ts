@@ -8,6 +8,7 @@ import { pinSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { audit_logs, homologacao_pin, mutation_receipts, openDatabase, preflight_checklists, rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
+import { impedimentoDaCarga } from "../inscricoes/elegibilidade.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 const entradaSchema = z.strictObject({
@@ -50,6 +51,9 @@ export function registrarInicioRodeio(api: FastifyInstance, banco: Banco, segred
           && checklist.check_impressora_ok === 1 && checklist.check_tablet_jurado_ok === 1
           && checklist.check_ensaio_5_armadas_ok === 1 && checklist.check_contingencia_pdf_ok === 1;
         if (!preVooAprovado && !override) return { status: 409, erro: "O pré-voo precisa ser aprovado antes do início." } as const;
+        // Depois daqui a nuvem para de aceitar mudanças. O que o parque recusaria precisa aparecer agora.
+        const impedimento = await impedimentoDaCarga(tx, rodeio);
+        if (impedimento) return { status: 409, erro: impedimento } as const;
 
         const agora = new Date().toISOString();
         if (!preVooAprovado && override) {

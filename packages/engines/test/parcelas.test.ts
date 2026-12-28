@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dividirEmCobrancas, parcelarNoCartao, precoComTaxas, precoDoLote, situacaoDoPagamento, somarMeses, valorDaParte, vencimentosMensais } from "../src/index.js";
+import { dividirEmCobrancas, parcelarNoCartao, precoComTaxas, precoDoLote, situacaoDoPagamento, somarMeses, valorDaParte, valorQueRestou, vencimentosMensais } from "../src/index.js";
 
 const PIX = { fixoCentavos: 199, percentualBps: 0 }, CARTAO = { fixoCentavos: 49, percentualBps: 349 };
 const soma = (valores: readonly number[]) => valores.reduce((total, valor) => total + valor, 0);
@@ -30,6 +30,17 @@ describe("partes", () => {
     // A diferença recebida no balcão fecha a conta pelo valor da inscrição, sem as taxas da internet.
     expect(situacaoDoPagamento(10_000, [parte(1, "PAGO"), { parcela_numero: null, parcela_total: null, origem: "SECRETARIA", status: "PAGO", valor_bruto_centavos: incompleta.faltaCentavos }])).toMatchObject({ status: "PAGO", faltaCentavos: 0, pagoCentavos: 10_000 });
     expect(situacaoDoPagamento(10_000, [parte(1, "ESTORNADO"), parte(2, "PAGO"), parte(3, "PAGO")]).status).toBe("PARCIAL");
+  });
+  it("contam o que restou depois das devoluções, sem as taxas da internet e sem tirar a equipe da prova", () => {
+    const parte = (numero: number, status: string, estornado_centavos = 0) => ({ parcela_numero: numero, parcela_total: 2, origem: "ONLINE", status, valor_bruto_centavos: 5_300, estornado_centavos });
+    const balcao = { parcela_numero: null, parcela_total: null, origem: "SECRETARIA", status: "PAGO", valor_bruto_centavos: 5_000 };
+    expect(valorQueRestou(10_000, [parte(1, "PAGO"), parte(2, "PAGO")])).toBe(10_000);
+    expect(valorQueRestou(10_000, [parte(1, "PAGO"), parte(2, "ESTORNADO")])).toBe(5_000);
+    expect(valorQueRestou(10_000, [parte(1, "PAGO"), parte(2, "PAGO"), balcao])).toBe(15_000);
+    // Devolver só a taxa não mexe no preço; daí em diante cada centavo devolvido conta.
+    expect(valorQueRestou(10_000, [parte(1, "PAGO", 300), parte(2, "PAGO", 1_300)])).toBe(9_000);
+    expect(valorQueRestou(10_000, [parte(1, "PAGO", 5_300)])).toBe(0);
+    expect(situacaoDoPagamento(10_000, [parte(1, "PAGO"), parte(2, "PAGO", 1_300)])).toMatchObject({ status: "PAGO", faltaCentavos: 0 });
   });
 });
 

@@ -30,6 +30,7 @@ O fechamento usa regime de caixa: conta o que foi pago, não o que foi combinado
 Detalhes que mudam a leitura:
 
 - **Estorno.** O pagamento original continua como entrada e o estorno entra como saída. O split de um pagamento estornado não abate o piso.
+- **Devolução parcial.** O pagamento continua como entrada, e só o que saiu da entidade abate o saldo, sem esperar a baixa. No Mercado Pago, a devolução é repartida na proporção de cada parte; no Asaas, vale o que ele diz ter tirado do repasse do CTG. O CSV mostra o valor já descontado em "Efeito no saldo". O split desse pagamento continua contando inteiro para o piso.
 - **Piso.** Só no modelo `SPLIT_COM_PISO`: `max(0, piso − split retido online)`. É um compromisso com a plataforma, então aparece no previsto e não no realizado. Continua sendo calculado em rodeio cancelado por chuva; se a entidade ficará isenta nesse caso é decisão comercial.
 - **Crédito de chuva** não movimenta dinheiro. O valor entrou no rodeio em que a inscrição foi paga. Gerados e usados aparecem à parte.
 - **Diferença de caixa** (contado menos esperado) aparece no turno e nos avisos, mas não altera o saldo.
@@ -44,6 +45,7 @@ O CSV traz um lançamento por linha, e a soma da coluna "Efeito no saldo" é o s
 |---|---|---|
 | `PAGAMENTO_SEM_DECISAO` | Sim | A secretaria inclui a equipe ou marca a devolução. |
 | `PAGAMENTO_A_DEVOLVER` | Sim | O provedor confirma o estorno. |
+| `PAGAMENTO_A_MAIS` | Sim | A tesouraria devolve o que passou do preço ou, depois da chuva, do que virou crédito. |
 | `ESTORNO_SEM_DECISAO` | Sim | A comissão mantém ou retira a equipe. |
 | `ESTORNO_EQUIPE_COMPETIU` | Não | Informação: a inscrição consta como paga e o dinheiro voltou. |
 | `PROVEDOR_CONFERIR` | Sim | A tesouraria confere no painel do provedor e dá baixa com motivo. |

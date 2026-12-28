@@ -17,7 +17,7 @@ const individual = { ...base, id: v7(), nome: "Individual" }, dupla = { ...base,
 const porCategoria = { ...base, id: v7(), nome: "Categorias", categorias: [vaca, categoria({ nome: "Prenda", genero: "F" }), categoria({ nome: "Veterano", idade_min: 60 }), categoria({})] };
 const rodeio: RodeioPublico = rodeioPublicoSchema.parse({
   nome: "38º Rodeio", slug: "38-rodeio", entidade: "CTG Teste", local_parque: "Parque", cidade: "Santo Ângelo", uf: "RS", data_inicio: INICIO, data_fim: "2027-01-17", status: "INSCRICOES_ABERTAS", inscricoes_abertas: true, termo: TERMO_INSCRICAO,
-  pagamento_online: { disponivel: true, demonstracao: true, cartao: false, motivo_bloqueio_cartao: null, dias_ate_inicio: 24 }, modalidades: [individual, dupla, porCategoria],
+  pagamento_online: { disponivel: true, demonstracao: true, cartao: false, motivo_bloqueio_cartao: null, dias_ate_inicio: 24, provedor: "SANDBOX", exige_email: false, cartao_vezes_na_pagina: null }, modalidades: [individual, dupla, porCategoria],
 });
 const responsavel = { nome: " Rosa Prates ", cpf: MAE, telefone: " 55 9999-0000 ", mascarar: true, aceite_em: "2026-12-22T12:00:00.000Z" };
 const pessoa = (dados: Partial<Integrante> = {}): Integrante => ({ ...leve.integranteVazio(), cpf: ANA, nome: " Ana Prates ", nascimento: "1990-05-10", ...dados });

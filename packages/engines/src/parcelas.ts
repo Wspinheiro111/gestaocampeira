@@ -18,13 +18,20 @@ export function valorDaParte(valorDevidoCentavos: number, numero: number | null,
   return valor;
 }
 
-export interface ParteDoPagamento { parcela_numero: number | null; parcela_total: number | null; origem: string; status: string; valor_bruto_centavos: number }
+export interface ParteDoPagamento { parcela_numero: number | null; parcela_total: number | null; origem: string; status: string; valor_bruto_centavos: number; estornado_centavos?: number }
 /** Soma o que já entrou para a inscrição. O que veio do balcão conta pelo valor recebido; o da internet, pela parte do preço, sem as taxas. */
 export function situacaoDoPagamento(valorDevidoCentavos: number, lancamentos: readonly ParteDoPagamento[]): { pagoCentavos: number; faltaCentavos: number; pagas: number; total: number; status: "PENDENTE" | "PARCIAL" | "PAGO" } {
   const pagos = lancamentos.filter(({ status }) => status === "PAGO"), online = lancamentos.filter(({ origem }) => origem === "ONLINE");
   const pagoCentavos = pagos.reduce((soma, item) => soma + (item.origem === "ONLINE" ? valorDaParte(valorDevidoCentavos, item.parcela_numero, item.parcela_total) : item.valor_bruto_centavos), 0);
   const faltaCentavos = Math.max(0, valorDevidoCentavos - pagoCentavos);
   return { pagoCentavos, faltaCentavos, pagas: online.filter(({ status }) => status === "PAGO").length, total: Math.max(1, ...online.map(({ parcela_total }) => parcela_total ?? 1)), status: pagos.length === 0 ? "PENDENTE" : faltaCentavos === 0 ? "PAGO" : "PARCIAL" };
+}
+/** Do que entrou, quanto continua com a entidade depois das devoluções, inclusive as de só um pedaço. O que resta de uma parte da internet nunca vale mais do que a parte do preço. */
+export function valorQueRestou(valorDevidoCentavos: number, lancamentos: readonly ParteDoPagamento[]): number {
+  return lancamentos.filter(({ status }) => status === "PAGO").reduce((soma, item) => {
+    const restante = Math.max(0, item.valor_bruto_centavos - (item.estornado_centavos ?? 0));
+    return soma + (item.origem === "ONLINE" ? Math.min(restante, valorDaParte(valorDevidoCentavos, item.parcela_numero, item.parcela_total)) : restante);
+  }, 0);
 }
 
 /** Mesmo dia nos meses seguintes. Quando o mês não tem o dia, vale o último dele. */

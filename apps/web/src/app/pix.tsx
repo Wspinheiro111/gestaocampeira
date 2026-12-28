@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import type { ProvedorPagamento } from "@gestao-campeira/contracts";
 import { Qr } from "./qr";
 
 /** O mesmo Pix de duas formas: copiar no aparelho em que se paga, ou apontar a câmera de outro. */
@@ -16,4 +17,5 @@ export function Pix({ codigo }: { codigo: string }) {
 }
 
 /** O contrato do provedor exige que ele apareça onde se paga e onde se recebe. */
-export const MarcaAsaas = () => <p className="dica marca-asaas">Pagamentos processados pelo Asaas Gestão Financeira Instituição de Pagamento S.A.</p>;
+const EMPRESA: Readonly<Record<ProvedorPagamento, string | null>> = { SANDBOX: null, ASAAS: "Asaas Gestão Financeira Instituição de Pagamento S.A.", MERCADO_PAGO: "Mercado Pago." };
+export const MarcaProvedor = ({ provedor }: { provedor: ProvedorPagamento }) => EMPRESA[provedor] && <p className="dica marca-provedor">Pagamentos processados pelo {EMPRESA[provedor]}</p>;

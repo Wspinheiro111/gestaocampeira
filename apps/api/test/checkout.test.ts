@@ -21,7 +21,7 @@ beforeEach(async () => {
   copia = await modelo.copiar();
   const databaseUrl = copia.url("cloud.db");
   banco = await openDatabase({ url: databaseUrl });
-  api = await criarApi({ ...configuracao, databaseUrl, pagamentos: { provedor: "SANDBOX", segredoWebhook: segredo, taxas } });
+  api = await criarApi({ ...configuracao, databaseUrl, pagamentos: [{ provedor: "SANDBOX", segredoWebhook: segredo, taxas }] });
 }, 40_000);
 afterEach(async () => { banco.client.close(); await api.close(); await copia.apagar(); });
 
@@ -319,7 +319,7 @@ it("identifica o aparelho atrás do proxy só quando o proxy é confiável", asy
   const cabecalhos = { "x-forwarded-for": "198.51.100.9" };
   const semConfianca = await api.inject({ method: "POST", url: `/api/v1/publico/rodeios/${slug}/checkout`, payload: pedido(), headers: cabecalhos, remoteAddress: "127.0.0.1" });
   expect((await estado(cobrancaPublicaSchema.parse(semConfianca.json()).inscricao_id)).inscricao.termo_aceite_ip).toBe("127.0.0.1");
-  const atras = await criarApi({ ...configuracao, databaseUrl: copia.url("cloud.db"), pagamentos: { provedor: "SANDBOX", segredoWebhook: segredo, taxas }, proxiesConfiaveis: ["loopback"] });
+  const atras = await criarApi({ ...configuracao, databaseUrl: copia.url("cloud.db"), pagamentos: [{ provedor: "SANDBOX", segredoWebhook: segredo, taxas }], proxiesConfiaveis: ["loopback"] });
   try {
     const enviar = (remoteAddress: string, cpf: string) => atras.inject({ method: "POST", url: `/api/v1/publico/rodeios/${slug}/checkout`, payload: pedido({ membros: [pessoa(cpf, "Outra pessoa")] }), headers: cabecalhos, remoteAddress });
     const peloProxy = cobrancaPublicaSchema.parse((await enviar("127.0.0.1", "11144477735")).json());

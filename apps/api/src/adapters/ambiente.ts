@@ -7,25 +7,38 @@ import type { instalacaoSchema } from "../parque/instalacao.js";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 
-/** Traduz as variáveis de ambiente. Provedor em branco desliga o pagamento online; provedor incompleto impede a API de subir. */
+/** Traduz as variáveis de ambiente. PAYMENT_PROVIDER traz um provedor ou uma lista separada por vírgula. Em branco desliga o pagamento online; provedor incompleto impede a API de subir. */
 export function lerPagamentos(env: Ambiente): z.input<typeof pagamentosSchema> | undefined {
-  const provedor = env.PAYMENT_PROVIDER?.trim();
-  if (!provedor) return undefined;
+  const provedores = (env.PAYMENT_PROVIDER ?? "").split(",").map((nome) => nome.trim()).filter(Boolean);
+  return provedores.length ? provedores.map((provedor) => lerProvedor(env, provedor)) : undefined;
+}
+function lerProvedor(env: Ambiente, provedor: string): z.input<typeof pagamentosSchema>[number] {
+  const opcional = (nome: string) => env[nome]?.trim() || undefined;
   const exigir = (nome: string) => {
-    const valor = env[nome]?.trim();
+    const valor = opcional(nome);
     if (!valor) throw new Error(`Defina ${nome} para usar o provedor de pagamento ${provedor}.`);
     return valor;
   };
-  const numero = (nome: string) => {
-    const valor = exigir(nome);
+  const numero = (nome: string, padrao?: number) => {
+    const valor = padrao === undefined ? exigir(nome) : opcional(nome) ?? String(padrao);
     if (!/^\d+$/.test(valor)) throw new Error(`${nome} deve ser um número inteiro.`);
     return Number(valor);
   };
+  if (provedor === "MERCADO_PAGO") {
+    const teste = opcional("MERCADO_PAGO_TESTE") ?? "nao";
+    if (teste !== "sim" && teste !== "nao") throw new Error("MERCADO_PAGO_TESTE deve ser sim ou nao.");
+    // Sem as taxas, valem as públicas para receber na hora. O parcelamento é cobrado de quem paga, na página deles.
+    return { provedor, clienteId: exigir("MERCADO_PAGO_CLIENT_ID"), clienteSegredo: exigir("MERCADO_PAGO_CLIENT_SECRET"), segredoWebhook: exigir("MERCADO_PAGO_WEBHOOK_SECRET"), senhaGuarda: exigir("MERCADO_PAGO_TOKEN_SECRET"),
+      portal: exigir("WEB_ORIGIN"), teste: teste === "sim", apiUrl: opcional("MERCADO_PAGO_API_URL"), autorizacaoUrl: opcional("MERCADO_PAGO_AUTH_URL"), taxas: {
+        pix: { fixoCentavos: numero("MERCADO_PAGO_PIX_FEE_CENTAVOS", 0), percentualBps: numero("MERCADO_PAGO_PIX_FEE_BPS", 99) },
+        cartao: { fixoCentavos: numero("MERCADO_PAGO_CARD_FEE_CENTAVOS", 0), percentualBps: numero("MERCADO_PAGO_CARD_FEE_BPS", 498) },
+      } };
+  }
   const taxas = {
     pix: { fixoCentavos: numero("GATEWAY_PIX_FEE_CENTAVOS"), percentualBps: numero("GATEWAY_PIX_FEE_BPS") },
     cartao: { fixoCentavos: numero("GATEWAY_CARD_FEE_CENTAVOS"), percentualBps: numero("GATEWAY_CARD_FEE_BPS") },
     // Sem as duas, vale a tarifa pública do Asaas para 2 a 6 parcelas.
-    ...(env.GATEWAY_CARD_INSTALLMENT_FEE_CENTAVOS?.trim() || env.GATEWAY_CARD_INSTALLMENT_FEE_BPS?.trim()
+    ...(opcional("GATEWAY_CARD_INSTALLMENT_FEE_CENTAVOS") || opcional("GATEWAY_CARD_INSTALLMENT_FEE_BPS")
       ? { cartao_parcelado: { fixoCentavos: numero("GATEWAY_CARD_INSTALLMENT_FEE_CENTAVOS"), percentualBps: numero("GATEWAY_CARD_INSTALLMENT_FEE_BPS") } } : {}),
   };
   if (provedor === "SANDBOX") {
@@ -34,7 +47,7 @@ export function lerPagamentos(env: Ambiente): z.input<typeof pagamentosSchema> |
   }
   if (provedor === "ASAAS") return { provedor, apiUrl: exigir("ASAAS_API_URL"), chaveApi: exigir("ASAAS_API_KEY"), tokenWebhook: exigir("ASAAS_WEBHOOK_TOKEN"),
     apiPublica: exigir("PUBLIC_API_URL"), emailAvisos: exigir("ASAAS_ALERT_EMAIL"), taxas };
-  throw new Error("PAYMENT_PROVIDER deve ser SANDBOX ou ASAAS.");
+  throw new Error("PAYMENT_PROVIDER deve ser SANDBOX, ASAAS ou MERCADO_PAGO.");
 }
 
 /** Sem segredo não há envio ao ERP. Endereço sem segredo impede a API de subir, porque o ERP não teria como conferir quem mandou. */

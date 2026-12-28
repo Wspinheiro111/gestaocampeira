@@ -126,6 +126,8 @@ jobs:
         run: pnpm --filter @gestao-campeira/web test:e2e:gestaoctg
       - name: Validar a conta de recebimento do CTG, da abertura ao Pix da inscrição
         run: pnpm --filter @gestao-campeira/web test:e2e:recebimento
+      - name: Validar o Mercado Pago ao lado do Asaas, da ligação da conta ao cartão
+        run: pnpm --filter @gestao-campeira/web test:e2e:mercado-pago
   fluxos:
     runs-on: ubuntu-latest
     timeout-minutes: 15

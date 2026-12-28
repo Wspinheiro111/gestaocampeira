@@ -11,17 +11,17 @@ A nuvem recebe inscrições e pagamentos online enquanto o rodeio está em `INSC
 | `GET /publico/rodeios/:slug/cobrancas/:inscricaoId` | Situação da cobrança. Só quem tem o identificador da inscrição consulta; a resposta não traz dado pessoal. |
 | `POST /publico/rodeios/:slug/pre-fila` | Guarda a equipe e devolve um código de quatro letras, válido por 12 horas, para pagar no balcão. Funciona também com o rodeio em andamento, enquanto a modalidade aceita inscrição. |
 | `POST /publico/rodeios/:slug/recompra` | Com o código da equipe e o CPF de um integrante, gera o código para pagar a recompra no balcão. |
-| `POST /financeiro/webhooks/:provider` | Aviso do provedor de pagamento, `asaas` ou `sandbox`. |
+| `POST /financeiro/webhooks/:provider` | Aviso do provedor de pagamento, `asaas`, `mercado-pago` ou `sandbox`. |
 
 ## Como a cobrança é criada
 
 1. Uma transação grava inscrição, equipe, lançamento `PENDENTE`, cobrança `CRIANDO` e o recibo da solicitação.
-2. A API pede a cobrança ao provedor, fora da transação. Uma reserva de 45 segundos impede dois pedidos simultâneos.
+2. A API pede a cobrança ao provedor, fora da transação. Uma reserva de 45 segundos impede dois pedidos simultâneos. Repetir o pedido recupera a cobrança que já existe no provedor; criar uma nova no cartão só vale enquanto o cartão está no prazo, e nunca quando uma parcela do plano já teve aviso.
 3. Se o provedor falhar, a inscrição fica guardada e a resposta é HTTP 502. A mesma solicitação pode ser repetida: antes de criar, a API procura no provedor uma cobrança com a mesma referência.
 
 O competidor aceita o termo e declara ciência de que não há reembolso depois do início da prova. Versão, data e IP do aceite ficam na inscrição e na pré-fila. Nome e CPF do pagador vão ao provedor e não são gravados.
 
-O valor cobrado soma a taxa da plataforma (só no modelo `SPLIT_COM_PISO`) e a taxa prevista do provedor quando a entidade repassa as taxas. O repasse da entidade é um valor fixo em centavos; a diferença entre a taxa prevista e a real fica com a plataforma.
+O valor cobrado soma a taxa da plataforma (só no modelo `SPLIT_COM_PISO`) e a taxa prevista do provedor quando a entidade repassa as taxas. O repasse da entidade é um valor fixo em centavos; a diferença entre a taxa prevista e a real fica com a plataforma. No Mercado Pago é o contrário: a parte da plataforma é a fixa, e o CTG recebe o resto depois da taxa. O lançamento guarda o que cada um recebeu de verdade.
 
 Se o CPF já tem cadastro com primeiro nome, nascimento, gênero ou responsável diferente, o portal recusa com a mesma mensagem de um dado inválido, para não confirmar o que existe no cadastro. A correção é feita pela secretaria. Acento, maiúscula e sobrenome a mais ou a menos não contam como diferença.
 
@@ -50,6 +50,8 @@ O Pix à vista vale sempre. As outras formas nascem desligadas, e a entidade lig
 - O navegador manda o valor que mostrou. Se o preço mudou nesse meio tempo, o serviço recusa e a tela mostra o novo.
 - **O cartão parcelado cai aos poucos:** o provedor deposita uma parcela a cada 32 dias, sem antecipação. A parcela aprovada fica paga; `disponivel_em` só é preenchido quando o dinheiro cai. O [fechamento financeiro](fechamento-financeiro.md) separa quanto do saldo ainda vai cair.
 
+**No Mercado Pago**, o Pix aparece na nossa página quando vence em até 29 dias. O Pix mais longo e o cartão abrem a página dele. O cartão é uma cobrança só: a direção define até quantas vezes, o laçador escolhe lá e paga os juros, e o dinheiro do CTG não cai aos poucos. O portal pede o e-mail de quem paga, que vai ao Mercado Pago e não é gravado. A página dele também aceita saldo em conta, que não pode ser retirado.
+
 ### Quando falta uma parte
 
 Nada é devolvido sozinho. Com o Hub no comando, a equipe paga em parte aparece para a secretaria, que decide: `COMPLETAR`, recebendo no caixa o que falta do preço da inscrição, ou `DEVOLVER`. Os códigos que ficaram abertos no provedor continuam pagáveis. Se um deles entrar depois, o fechamento avisa `PAGAMENTO_A_MAIS` com o valor a devolver.
@@ -66,7 +68,9 @@ Cada prova aceita lotes com data final e preço da equipe pela internet. Vale o 
 | Pago, valor diferente | Nada muda (`CONFERIR`) | Nada muda (`CONFERIR`) |
 | Pago depois do rodeio encerrado | Só o lançamento fica pago (`APLICADO`), e o fechamento lista a devolução devida | Igual |
 | Estorno total | Novo lançamento `ESTORNO`; o original fica `ESTORNADO`, e a inscrição também | Só os lançamentos (`AGUARDANDO_HUB`) |
-| Estorno parcial, contestação de cartão, baixa manual em dinheiro, segunda cobrança para a mesma inscrição | `CONFERIR` | `CONFERIR` |
+| Estorno parcial | `CONFERIR`. A cobrança continua `PAGO` e guarda quanto já voltou em `estornado_centavos`, que sai do crédito por chuva, e quanto disso saiu do CTG em `estornado_entidade_centavos`, que sai do saldo | Igual |
+| Aviso de pagamento ou de dinheiro liberado com valor diferente do cobrado | `CONFERIR`, sem mudar o lançamento | `CONFERIR` |
+| Contestação de cartão, baixa manual em dinheiro, segunda cobrança para a mesma inscrição | `CONFERIR` | `CONFERIR` |
 | Cobrança cancelada | Cobrança e inscrição canceladas | Só a cobrança (`AGUARDANDO_HUB`) |
 
 Cada aviso é gravado uma vez em `webhooks_gateway`, que não aceita edição nem exclusão. O mesmo aviso repetido responde `REPETIDO`. Dois eventos diferentes para o mesmo dinheiro (confirmado e recebido) contam um pagamento.
@@ -103,11 +107,11 @@ As variáveis estão em `.env.example`. Sem `PAYMENT_PROVIDER`, o portal mostra 
 
 `TRUSTED_PROXIES` precisa listar o proxy HTTPS da nuvem. Sem isso, o IP do aceite e o limite de tentativas usam o endereço do proxy. O Hub confia só na própria máquina, onde o Caddy atende.
 
-No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `https://<api>/api/v1/financeiro/webhooks/asaas`. A entidade só recebe online com a conta dela aprovada ou provada, o que o patrão faz pela tela: veja [conta de recebimento](conta-de-recebimento.md).
+No Mercado Pago, o endereço é `https://<api>/api/v1/financeiro/webhooks/mercado-pago` e a assinatura é a de `MERCADO_PAGO_WEBHOOK_SECRET`. No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `https://<api>/api/v1/financeiro/webhooks/asaas`. A entidade só recebe online com a conta dela aprovada ou provada, o que o patrão faz pela tela: veja [conta de recebimento](conta-de-recebimento.md).
 
 ## Limites conhecidos
 
-- **O Asaas real não foi exercitado.** Os testes usam um servidor local escrito a partir da documentação pública. Antes de vender, é preciso repetir o fluxo com uma chave do sandbox do Asaas e depois com um pagamento real de valor baixo.
+- **Nem o Asaas nem o Mercado Pago reais foram exercitados.** Os testes usam um servidor local escrito a partir da documentação pública. Antes de vender, é preciso repetir o fluxo com as credenciais de teste do provedor escolhido e depois com um pagamento real de valor baixo.
 - **O texto do termo é provisório** (`TERMO_INSCRICAO`, versão 1). A organização e o jurídico precisam validar. Texto novo exige versão nova.
 - **No Asaas real, ainda falta provar no parcelado:** se cada parcela repete a referência da compra, se a página da primeira cobrança paga o plano inteiro, como a taxa fixa se reparte entre as parcelas e como sai a devolução do plano. O valor mínimo por cobrança também não foi conferido.
 - As taxas em `.env.example` são exemplos. Use as do contrato da entidade.
@@ -118,6 +122,6 @@ No Asaas, o webhook deve usar o token de `ASAAS_WEBHOOK_TOKEN` e o endereço `ht
 
 ## O que foi testado
 
-`apps/api/test/pagamento-facilitado.test.ts` cobre a venda em cada forma e os lotes; `asaas.test.ts`, o parcelamento no Asaas imitado, com resposta perdida e avisos fora de ordem; `pagamento-em-partes-hub.test.ts`, a diferença recebida no caixa, a devolução e o pagamento a mais, com nuvem e Hub conferidos. No navegador, `pnpm --filter @gestao-campeira/web test:e2e:pagamento` vai do cadastro até a secretaria.
+`apps/api/test/pagamento-facilitado.test.ts` cobre a venda em cada forma e os lotes; `mercado-pago.test.ts`, a venda, os avisos e a renovação no Mercado Pago imitado; `asaas.test.ts`, o parcelamento no Asaas imitado, com resposta perdida e avisos fora de ordem; `pagamento-em-partes-hub.test.ts`, a diferença recebida no caixa, a devolução e o pagamento a mais, com nuvem e Hub conferidos. No navegador, `pnpm --filter @gestao-campeira/web test:e2e:pagamento` vai do cadastro até a secretaria.
 
 `apps/api/test/checkout.test.ts` cobre a venda e os avisos antes do início. `apps/api/test/online-durante-rodeio.test.ts` roda nuvem e Hub reais, com bancos LibSQL em arquivo, e compara os dois lados depois de cada caso: código criado após o início, pagamento tardio incluído antes do sorteio e durante a volta, devolução, estorno com e sem equipe na ordem, recompra pelo celular, leitura em lotes, acesso sem autoridade e evento adulterado. `apps/hub-lan/test/sync.test.ts` derruba a conexão de leitura de verdade e confirma que os eventos continuam saindo.

@@ -41,7 +41,7 @@ def run():
         print('SQLite', sqlite3.sqlite_version, '|', len(statements), 'instruções da migration aplicadas')
         ok('WAL, FULL, FK, busy_timeout e recursive_triggers', [db.execute(f'PRAGMA {k}').fetchone()[0] for k in ('journal_mode','synchronous','foreign_keys','busy_timeout','recursive_triggers')] == ['wal',2,1,5000,1])
         total_tabelas = 25 + sum(f'CREATE TABLE `{nome}`' in SQL.read_text() for nome in (
-            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes', 'hub_cargas', 'hub_eventos', 'hub_substituicoes', 'links_acesso', 'auditoria_entidades', 'ligacoes_gestaoctg', 'lacadores_entidade', 'contas_recebimento', 'cobrancas_teste', 'codigos_instalacao', 'computadores_parque'))
+            'hub_authorities', 'preflight_impressoes', 'cobrancas_online', 'competidores_vinculos_hub', 'webhooks_gateway', 'entradas_hub', 'entradas_hub_cursores', 'impressoes', 'hub_cargas', 'hub_eventos', 'hub_substituicoes', 'links_acesso', 'auditoria_entidades', 'ligacoes_gestaoctg', 'lacadores_entidade', 'autorizacoes_recebimento', 'credenciais_recebimento', 'contas_recebimento', 'cobrancas_teste', 'codigos_instalacao', 'computadores_parque'))
         ok(f'{total_tabelas} tabelas de domínio', db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0] == total_tabelas)
         ok('2 views sem duplicação de armazenamento', db.execute("SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('prefila_balcao','sync_outbox')").fetchone()[0] == 2)
         for n in (1,2):

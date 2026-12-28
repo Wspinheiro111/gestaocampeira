@@ -107,6 +107,19 @@ it("numera as partes da inscrição sem repetir nem misturar planos", async () =
   await recusa("UPDATE cobrancas_online SET forma = 'PIX_DIVIDIDO' WHERE transacao_id = ?", [transacao], "a forma nao muda");
 });
 
+it("guarda a devolução parcial só no que veio da internet, sem diminuir nem passar do valor cobrado", async () => {
+  const mudar = "UPDATE transacoes_financeiras SET estornado_centavos = ? WHERE id = ?", alvo = novo(31), motivo = "Devolucao parcial invalida";
+  await client.execute({ sql: mudar, args: [2_000, alvo] });
+  for (const valor of [1_999, 5_300, -1, 2_000.5]) await recusa(mudar, [valor, alvo], motivo);
+  await client.execute({ sql: mudar, args: [5_299, alvo] });
+  const daEntidade = "UPDATE transacoes_financeiras SET estornado_entidade_centavos = ? WHERE id = ?";
+  await client.execute({ sql: daEntidade, args: [1_000, alvo] });
+  for (const valor of [999, 5_300, -1, 1_000.5]) await recusa(daEntidade, [valor, alvo], motivo);
+  const balcao = novo(33), inscricao = String((await client.execute({ sql: "SELECT inscricao_id FROM transacoes_financeiras WHERE id = ?", args: [alvo] })).rows[0]?.inscricao_id);
+  await client.execute({ sql: "INSERT INTO transacoes_financeiras (id, client_mutation_id, tenant_id, rodeio_id, inscricao_id, tipo, origem, metodo, valor_bruto_centavos, valor_liquido_ctg_centavos, status, created_at) VALUES (?, ?, ?, ?, ?, 'INSCRICAO', 'SECRETARIA', 'PIX', 5000, 5000, 'PAGO', ?)", args: [balcao, novo(133), tenant, rodeio, inscricao, agora] });
+  await recusa(mudar, [1, balcao], motivo);
+});
+
 it("nasce sem nenhuma facilidade ligada e recusa valor fora da faixa", async () => {
   expect({ ...(await client.execute({ sql: "SELECT pix_dividido, pix_parcelas_max, cartao_parcelas_max FROM rodeios WHERE id = ?", args: [rascunho] })).rows[0] }).toMatchObject({ pix_dividido: 0, pix_parcelas_max: 1, cartao_parcelas_max: 1 });
   for (const mudanca of ["pix_dividido = 2", "pix_parcelas_max = 0", "cartao_parcelas_max = 7", "cartao_parcelas_max = 2.5"]) await recusa(`UPDATE rodeios SET ${mudanca} WHERE id = ?`, [rascunho], "valor fora da faixa");

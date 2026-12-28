@@ -6,7 +6,7 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { AVISO_CREDITOS, converterCreditosSchema, creditoListadoSchema, motivoCadastroSchema, pinSchema, previaCreditosSchema, resultadoCreditosSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { PreviaCreditos } from "@gestao-campeira/contracts";
-import { dividirEmPartesIguais } from "@gestao-campeira/engines";
+import { dividirEmPartesIguais, valorQueRestou } from "@gestao-campeira/engines";
 import { audit_logs, competidores, creditos_competidores, homologacao_pin, hub_authorities, inscricao_membros, inscricoes, local_event_store, modalidades, mutation_receipts, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, transacoes_financeiras, voltas_baterias } from "@gestao-campeira/db";
 import { conferirPin, resumoDoPin } from "../auth/pin.js";
 import { exigirSessao } from "../auth/sessao.js";
@@ -33,6 +33,8 @@ export const conversaoEventoSchema = z.strictObject({
   modalidades: z.array(uuidV7Schema).min(1).max(200),
   /** Inscrições que ficaram de fora porque o dinheiro já voltou ao pagador. */
   excluidas: z.array(uuidV7Schema),
+  /** Inscrições com parte do dinheiro devolvida: o crédito é o que restou pago. Ausente quando não há nenhuma, como nos eventos de um Hub anterior. */
+  parciais: z.array(z.strictObject({ inscricao_id: uuidV7Schema, valor_centavos: z.number().int().positive().safe() })).optional(),
   audit_id: uuidV7Schema, pin_evidencia_id: uuidV7Schema, motivo: motivoCadastroSchema, conferencia: z.string().regex(/^[0-9a-f]{64}$/),
   totais: z.strictObject({ inscricoes: z.number().int().positive(), creditos: z.number().int().positive(), valor_centavos: z.number().int().positive().safe() }),
   convertido_em: utcTimestampSchema,
@@ -63,17 +65,28 @@ export async function temCampeao(tx: Transacao, volta: typeof voltas_baterias.$i
   try { return z.object({ campeao_inscricao_id: uuidV7Schema }).safeParse(JSON.parse(evidencia.valor_novo_json)).success; } catch { return false; }
 }
 
-/** Inscrições pagas de cada modalidade e o que cada integrante receberia. `excluidas` vem do Hub quando a nuvem repete a conta. */
-async function planejar(tx: Transacao, escopo: Escopo, excluidas?: readonly string[]) {
+/** Inscrições pagas de cada modalidade e o que cada integrante receberia. `doHub` traz o que o Hub apurou das devoluções quando a nuvem repete a conta: ela pode já saber de uma devolução mais nova. */
+async function planejar(tx: Transacao, escopo: Escopo, doHub?: Pick<Conversao, "excluidas" | "parciais">) {
   const daEntidade = (tabela: typeof modalidades | typeof inscricoes | typeof premiacoes_homologadas) => and(eq(tabela.tenant_id, escopo.tenant_id), eq(tabela.rodeio_id, escopo.rodeio_id));
   const provas = await tx.select({ id: modalidades.id, nome: modalidades.nome }).from(modalidades).where(daEntidade(modalidades)).orderBy(asc(modalidades.nome), asc(modalidades.id));
-  const pagas = await tx.select({ id: inscricoes.id, modalidade_id: inscricoes.modalidade_id, valor: inscricoes.valor_pago_centavos }).from(inscricoes)
+  const pagas = await tx.select({ id: inscricoes.id, modalidade_id: inscricoes.modalidade_id, valor: inscricoes.valor_pago_centavos, devido: inscricoes.valor_devido_centavos }).from(inscricoes)
     .where(and(daEntidade(inscricoes), eq(inscricoes.status_pagamento, "PAGO"), gt(inscricoes.valor_pago_centavos, 0))).orderBy(asc(inscricoes.id));
-  // Equipe mantida na prova depois de o dinheiro ter voltado ao pagador não tem o que receber.
-  const devolvidas = new Set((await tx.select({ id: transacoes_financeiras.inscricao_id }).from(transacoes_financeiras).where(and(eq(transacoes_financeiras.tenant_id, escopo.tenant_id), eq(transacoes_financeiras.rodeio_id, escopo.rodeio_id),
-    inArray(transacoes_financeiras.tipo, ["INSCRICAO", "RECOMPRA"]), eq(transacoes_financeiras.status, "ESTORNADO")))).map(({ id }) => id));
-  if (excluidas?.some((id) => !devolvidas.has(id))) throw new ErroCredito("O Hub excluiu da conversão uma inscrição sem estorno registrado.");
-  const fora = excluidas ? new Set<string | null>(excluidas) : devolvidas;
+  // O crédito é o que a entidade ainda tem da equipe: o que já voltou ao pagador não vira crédito, e devolver só o excedente não tira nada.
+  const lancamentos = new Map<string, (typeof transacoes_financeiras.$inferSelect)[]>();
+  for (const linha of await tx.select().from(transacoes_financeiras).where(and(eq(transacoes_financeiras.tenant_id, escopo.tenant_id), eq(transacoes_financeiras.rodeio_id, escopo.rodeio_id), inArray(transacoes_financeiras.tipo, ["INSCRICAO", "RECOMPRA"]))))
+    if (linha.inscricao_id) lancamentos.set(linha.inscricao_id, [...lancamentos.get(linha.inscricao_id) ?? [], linha]);
+  const devolvidas = new Set([...lancamentos].flatMap(([id, linhas]) => linhas.some(({ status, estornado_centavos }) => status === "ESTORNADO" || estornado_centavos > 0) ? [id] : []));
+  const valores = new Map(pagas.map(({ id, valor }) => [id, valor]));
+  if (doHub) {
+    for (const id of doHub.excluidas) {
+      if (!devolvidas.has(id)) throw new ErroCredito("O Hub excluiu da conversão uma inscrição sem estorno registrado.");
+      valores.set(id, 0);
+    }
+    for (const { inscricao_id, valor_centavos } of doHub.parciais ?? []) {
+      if (!devolvidas.has(inscricao_id) || valor_centavos >= (valores.get(inscricao_id) ?? 0)) throw new ErroCredito("O Hub reduziu o crédito de uma inscrição sem devolução correspondente.");
+      valores.set(inscricao_id, valor_centavos);
+    }
+  } else for (const { id, valor, devido } of pagas) if (devolvidas.has(id)) valores.set(id, Math.min(valor, valorQueRestou(devido, lancamentos.get(id) ?? [])));
   const membros = await tx.select({ inscricao_id: inscricao_membros.inscricao_id, competidor_id: inscricao_membros.competidor_id, ordem: inscricao_membros.ordem_na_equipe }).from(inscricao_membros)
     .innerJoin(inscricoes, eq(inscricoes.id, inscricao_membros.inscricao_id)).where(daEntidade(inscricoes)).orderBy(asc(inscricao_membros.ordem_na_equipe));
   const equipes = new Map<string, Item["titulares"]>();
@@ -84,8 +97,9 @@ async function planejar(tx: Transacao, escopo: Escopo, excluidas?: readonly stri
   const planos = [];
   for (const prova of provas) {
     const itens: Item[] = [];
-    for (const { id, modalidade_id, valor } of pagas) {
-      if (modalidade_id !== prova.id || fora.has(id)) continue;
+    for (const { id, modalidade_id } of pagas) {
+      const valor = valores.get(id) ?? 0;
+      if (modalidade_id !== prova.id || valor === 0) continue;
       const titulares = equipes.get(id);
       if (!titulares?.length) throw new ErroCredito("Há inscrição paga sem integrantes. Corrija o cadastro antes de converter.");
       itens.push({ inscricao_id: id, valor_centavos: valor, titulares });
@@ -97,7 +111,8 @@ async function planejar(tx: Transacao, escopo: Escopo, excluidas?: readonly stri
     const situacao: Situacao = concluida ? "CONCLUIDA" : daProva.some(({ status }) => status !== "PENDENTE") ? "EM_DISPUTA" : "NAO_INICIADA";
     planos.push({ ...prova, situacao, itens, impedimento: concluida ? "Já há campeão, acordo ou prêmio assinado nesta modalidade." : null });
   }
-  return { modalidades: planos, excluidas: pagas.flatMap(({ id }) => fora.has(id) ? [id] : []),
+  const parciais = pagas.flatMap(({ id, valor }) => { const restou = valores.get(id) ?? 0; return restou > 0 && restou < valor ? [{ inscricao_id: id, valor_centavos: restou }] : []; });
+  return { modalidades: planos, excluidas: pagas.flatMap(({ id }) => valores.get(id) === 0 ? [id] : []), parciais,
     versao: resumir("creditos-chuva-previa-v1", planos.map(({ id, situacao, itens }) => [id, situacao, conferirItens(itens)])) };
 }
 
@@ -111,7 +126,7 @@ export async function aplicarConversao(tx: Transacao, assinatura: Assinatura, co
   const doRodeio = and(eq(rodeios.id, rodeio_id), eq(rodeios.tenant_id, tenant_id));
   const [rodeio] = await tx.select({ status: rodeios.status }).from(rodeios).where(doRodeio);
   if (!rodeio || !situacoes.includes(rodeio.status)) throw new ErroCredito("Este rodeio não está aberto para conversão em créditos.");
-  const plano = await planejar(tx, assinatura, conversao.excluidas);
+  const plano = await planejar(tx, assinatura, conversao);
   const escolhidas = plano.modalidades.filter(({ id }) => conversao.modalidades.includes(id));
   if (new Set(conversao.modalidades).size !== conversao.modalidades.length || escolhidas.length !== conversao.modalidades.length) throw new ErroCredito("Uma das modalidades escolhidas não tem inscrição paga para converter.");
   const impedida = escolhidas.find(({ impedimento }) => impedimento);
@@ -121,7 +136,7 @@ export async function aplicarConversao(tx: Transacao, assinatura: Assinatura, co
 
   // A autorização vem primeiro: o banco só aceita crédito de inscrição já convertida e com esta auditoria.
   await tx.insert(audit_logs).values({ id: conversao.audit_id, tenant_id, rodeio_id, entidade_alvo: "rodeios", registro_id: rodeio_id, acao: "CONVERTER_CREDITOS", usuario_id: actor_id, pin_verificado: 1, valor_anterior_json: JSON.stringify({ status: rodeio.status }),
-    valor_novo_json: JSON.stringify({ status: "CANCELADO_CHUVA", modalidades: conversao.modalidades, excluidas: conversao.excluidas, conferencia: conversao.conferencia, ...conversao.totais }), motivo: conversao.motivo, device_id, created_at: quando });
+    valor_novo_json: JSON.stringify({ status: "CANCELADO_CHUVA", modalidades: conversao.modalidades, excluidas: conversao.excluidas, ...conversao.parciais ? { parciais: conversao.parciais } : {}, conferencia: conversao.conferencia, ...conversao.totais }), motivo: conversao.motivo, device_id, created_at: quando });
   await tx.insert(homologacao_pin).values({ id: conversao.pin_evidencia_id, client_mutation_id, tenant_id, rodeio_id, usuario_id: actor_id, audit_log_id: conversao.audit_id, acao: "CONVERTER_CREDITOS", verificado_em: quando });
   for (const lote of emLotes(itens)) {
     await tx.update(inscricoes).set({ status_pagamento: "CONVERTIDO_CREDITO", updated_at: quando }).where(and(inArray(inscricoes.id, lote.map(({ inscricao_id }) => inscricao_id)), eq(inscricoes.tenant_id, tenant_id), eq(inscricoes.rodeio_id, rodeio_id)));
@@ -142,7 +157,7 @@ export async function liberarReservas(tx: Transacao, { tenant_id, rodeio_id }: E
 
 export const plural = (quantidade: number, um: string, varios: string) => `${quantidade} ${quantidade === 1 ? um : varios}`;
 /** Coisas que a conversão não resolve sozinha e que ficam mais difíceis depois dela. */
-async function alertasDaConversao(tx: Transacao, escopo: Escopo, excluidas: number): Promise<string[]> {
+async function alertasDaConversao(tx: Transacao, escopo: Escopo, { excluidas, parciais }: { excluidas: readonly unknown[]; parciais: readonly unknown[] }): Promise<string[]> {
   const correndo = await tx.select({ id: voltas_baterias.id }).from(voltas_baterias).innerJoin(modalidades, eq(modalidades.id, voltas_baterias.modalidade_id))
     .where(and(eq(voltas_baterias.tenant_id, escopo.tenant_id), eq(modalidades.rodeio_id, escopo.rodeio_id), inArray(voltas_baterias.status, ["EM_ANDAMENTO", "PAUSADA"])));
   const turnos = await tx.select({ id: sessoes_caixa.id }).from(sessoes_caixa).where(and(eq(sessoes_caixa.tenant_id, escopo.tenant_id), eq(sessoes_caixa.rodeio_id, escopo.rodeio_id), isNull(sessoes_caixa.fechado_em)));
@@ -150,7 +165,8 @@ async function alertasDaConversao(tx: Transacao, escopo: Escopo, excluidas: numb
   return [
     ...correndo.length ? [`${plural(correndo.length, "volta em andamento", "voltas em andamento")}: armadas que ainda estão nos tablets não serão mais aceitas. Espere os aparelhos enviarem antes de converter.`] : [],
     ...pendentes.length ? [`${plural(pendentes.length, "pagamento online sem decisão", "pagamentos online sem decisão")}: essas equipes não recebem crédito. Inclua na prova ou marque para devolução antes de converter.`] : [],
-    ...excluidas ? [`${plural(excluidas, "inscrição ficou", "inscrições ficaram")} de fora porque o pagamento já foi estornado.`] : [],
+    ...excluidas.length ? [`${plural(excluidas.length, "inscrição ficou", "inscrições ficaram")} de fora porque o pagamento já foi estornado.`] : [],
+    ...parciais.length ? [`${plural(parciais.length, "inscrição recebe", "inscrições recebem")} crédito menor porque parte do pagamento já foi devolvida. O que restou é dividido por igual entre a equipe.`] : [],
     ...turnos.length ? [`${plural(turnos.length, "turno de caixa aberto", "turnos de caixa abertos")}: o fechamento continua disponível depois da conversão.`] : [],
   ];
 }
@@ -174,8 +190,8 @@ export function registrarCreditos(api: FastifyInstance, banco: Banco, segredo: s
     try {
       const previa = await banco.transaction(async (tx) => {
         await exigirAutoridade(tx, escopo);
-        const { modalidades: planos, excluidas, versao } = await planejar(tx, escopo);
-        return previaCreditosSchema.parse({ rodeio_id: escopo.rodeio_id, versao, aviso: AVISO_CREDITOS, alertas: await alertasDaConversao(tx, escopo, excluidas.length),
+        const { modalidades: planos, versao, ...devolucoes } = await planejar(tx, escopo);
+        return previaCreditosSchema.parse({ rodeio_id: escopo.rodeio_id, versao, aviso: AVISO_CREDITOS, alertas: await alertasDaConversao(tx, escopo, devolucoes),
           modalidades: planos.map(({ id, nome, situacao, impedimento, itens }) => ({ modalidade_id: id, nome, situacao, impedimento, ...totalizar(itens) })) });
       });
       return reply.header("cache-control", "no-store").send(previa);
@@ -214,7 +230,7 @@ export function registrarCreditos(api: FastifyInstance, banco: Banco, segredo: s
         const escolhidas = plano.modalidades.filter(({ id }) => decisoes.get(id));
         const itens = escolhidas.flatMap((modalidade) => modalidade.itens);
         if (!itens.length) return { status: 409, erro: "Escolha pelo menos uma modalidade para converter." } as const;
-        const evento = conversaoEventoSchema.parse({ modalidades: escolhidas.map(({ id }) => id), excluidas: plano.excluidas, audit_id: v7(), pin_evidencia_id: v7(), motivo: entrada.motivo, conferencia: conferirItens(itens), totais: totalizar(itens), convertido_em: new Date().toISOString() });
+        const evento = conversaoEventoSchema.parse({ modalidades: escolhidas.map(({ id }) => id), excluidas: plano.excluidas, ...plano.parciais.length ? { parciais: plano.parciais } : {}, audit_id: v7(), pin_evidencia_id: v7(), motivo: entrada.motivo, conferencia: conferirItens(itens), totais: totalizar(itens), convertido_em: new Date().toISOString() });
         const dados = await aplicarConversao(tx, { ...escopo, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id }, evento, situacoes);
         if (servico === "HUB") await tx.insert(local_event_store).values({ ...escopo, cancha_id: null, actor_user_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id, event_type: "CREDITOS_CHUVA_CONVERTIDOS_PIN", payload_json: JSON.stringify(evento), occurred_at: evento.convertido_em });
         await tx.insert(mutation_receipts).values({ client_mutation_id: entrada.client_mutation_id, tenant_id: sessao.tenantId, request_hash: hash, result_json: JSON.stringify(dados), created_at: evento.convertido_em });

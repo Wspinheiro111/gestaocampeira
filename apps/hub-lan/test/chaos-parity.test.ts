@@ -133,7 +133,7 @@ it(`cenário 1: 300 inscrições, ${ARMADAS} armadas em duas canchas e ${QUEDAS}
   const hub = await subirHub({
     contas: PINS,
     variaveis: { SYNC_PUSH_INTERVAL_MS: "500", PUBLIC_PORTAL_URL: PORTAL },
-    nuvem: { portalUrl: PORTAL, pagamentos: { provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } },
+    nuvem: { portalUrl: PORTAL, pagamentos: [{ provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } }] },
     intermediario: async (origemNuvem) => { internet = await ligarInternet(origemNuvem, quedas); return internet; },
     // As semanas antes do rodeio, na nuvem: o patrão cadastra as provas e o público compra e gera código pelo celular.
     antesDoInicio: async (cloud, tokenPatrao, db) => {

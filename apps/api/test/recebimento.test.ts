@@ -24,7 +24,7 @@ beforeEach(async () => {
   const databaseUrl = copia.url("cloud.db");
   banco = await openDatabase({ url: databaseUrl });
   await banco.db.update(tenants).set({ cnpj: CNPJ }).where(eq(tenants.id, TENANT));
-  api = await criarApi({ jwtSecret, webOrigin, databaseUrl, pagamentos: asaas.config });
+  api = await criarApi({ jwtSecret, webOrigin, databaseUrl, pagamentos: [asaas.config] });
   await liberarAdministrador(banco.db, { nome: "Administração", email: "admin@exemplo.com.br", segredo: jwtSecret, webOrigin });
   const pessoas = await banco.db.select().from(usuarios).where(inArray(usuarios.role, ["SUPER_ADMIN", "PATRAO"]));
   const token = (papel: string) => { const pessoa = pessoas.find(({ role }) => role === papel); if (!pessoa) throw new Error(`Conta ausente: ${papel}`); return { id: pessoa.id, token: api.jwt.sign({ sub: pessoa.id, tenant_id: pessoa.tenant_id }) }; };
@@ -67,7 +67,7 @@ const comprar = () => api.inject({ method: "POST", url: `/api/v1/publico/rodeios
 } });
 
 it("abre a conta no Asaas, acompanha a aprovação e só então deixa vender e testar", async () => {
-  expect(await recebimento()).toEqual({ modo: "CONTA", recebe: false, tem_cnpj: true, conta: null, teste: null });
+  expect(await recebimento()).toEqual({ modo: "CONTA", provedores: ["ASAAS"], recebe: false, tem_cnpj: true, conta: null, teste: null });
   const aberta = await abrir();
   expect(aberta.statusCode, aberta.body).toBe(200);
   expect(aberta.headers["cache-control"]).toBe("no-store");
@@ -324,10 +324,10 @@ it("não cobra a inscrição guardada se a conta do CTG saiu do ar, e avisa quan
 });
 
 it("sem conta própria no provedor, a demonstração segue como era", async () => {
-  const demonstracao = await criarApi({ jwtSecret, webOrigin, databaseUrl: copia.url("cloud.db"), pagamentos: { provedor: "SANDBOX", segredoWebhook: "s".repeat(32), taxas: TAXAS } }), desligado = await criarApi({ jwtSecret, webOrigin, databaseUrl: copia.url("cloud.db") });
+  const demonstracao = await criarApi({ jwtSecret, webOrigin, databaseUrl: copia.url("cloud.db"), pagamentos: [{ provedor: "SANDBOX", segredoWebhook: "s".repeat(32), taxas: TAXAS }] }), desligado = await criarApi({ jwtSecret, webOrigin, databaseUrl: copia.url("cloud.db") });
   try {
     const ler = async (em: Api) => minhaEntidadeSchema.parse((await em.inject({ method: "GET", url: "/api/v1/entidade", headers: { authorization: `Bearer ${patrao}` } })).json()).recebimento;
-    expect([(await ler(demonstracao)).modo, await ler(desligado)]).toEqual(["DEMONSTRACAO", { modo: "DESLIGADO", recebe: false, tem_cnpj: true, conta: null, teste: null }]);
+    expect([(await ler(demonstracao)).modo, await ler(desligado)]).toEqual(["DEMONSTRACAO", { modo: "DESLIGADO", provedores: [], recebe: false, tem_cnpj: true, conta: null, teste: null }]);
     for (const em of [demonstracao, desligado]) expect((await em.inject({ method: "POST", url: "/api/v1/entidade/recebimento/abrir", headers: { authorization: `Bearer ${patrao}` }, payload: { client_mutation_id: v7(), conta, aceite: true, senha } })).statusCode).toBe(409);
     expect((await demonstracao.inject({ method: "POST", url: `/api/v1/financeiro/webhooks/asaas/contas/${v7()}`, payload: {} })).statusCode).toBe(404);
   } finally { await Promise.all([demonstracao.close(), desligado.close()]); }

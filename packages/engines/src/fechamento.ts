@@ -13,6 +13,13 @@ function somar<T>(itens: readonly T[], valorDe: (item: T) => number): number {
 const movimentou = ({ status }: LancamentoFinanceiro) => status === "PAGO" || status === "ESTORNADO";
 const deInscricao = ({ tipo }: LancamentoFinanceiro) => tipo === "INSCRICAO" || tipo === "RECOMPRA";
 
+/** Devolução parcial repartida pelo provedor na proporção de cada parte. */
+export const parteDaEntidade = (liquidoCentavos: number, estornadoCentavos: number, brutoCentavos: number): number => brutoCentavos > 0 ? Number((BigInt(liquidoCentavos) * BigInt(estornadoCentavos) * 2n + BigInt(brutoCentavos)) / (BigInt(brutoCentavos) * 2n)) : 0;
+/** Devolvido só em parte. Depois do estorno inteiro, que tem lançamento próprio, a devolução parcial já está contada nele. */
+const devolvidoEmParte = ({ status, estornado_centavos }: LancamentoFinanceiro) => status === "PAGO" && estornado_centavos > 0;
+/** O que continua com a entidade de um lançamento pago. */
+export const liquidoQueRestou = (lancamento: LancamentoFinanceiro): number => lancamento.valor_liquido_ctg_centavos - (devolvidoEmParte(lancamento) ? lancamento.estornado_entidade_centavos : 0);
+
 /**
  * Quanto o lançamento muda o dinheiro da entidade. Um pagamento estornado conta como entrada e o estorno, em lançamento próprio, como saída.
  * Crédito de chuva não movimenta dinheiro: o valor entrou quando a inscrição original foi paga.
@@ -20,7 +27,7 @@ const deInscricao = ({ tipo }: LancamentoFinanceiro) => tipo === "INSCRICAO" || 
 export function efeitoNoSaldo(lancamento: LancamentoFinanceiro): number {
   if (!movimentou(lancamento) || lancamento.metodo === "CREDITO") return 0;
   switch (lancamento.tipo) {
-    case "INSCRICAO": case "RECOMPRA": case "PATROCINIO": return lancamento.valor_liquido_ctg_centavos;
+    case "INSCRICAO": case "RECOMPRA": case "PATROCINIO": return liquidoQueRestou(lancamento);
     case "ESTORNO": case "PREMIO_PAGO": return 0 - lancamento.valor_liquido_ctg_centavos;
     case "CREDITO_CHUVA": return 0;
   }
@@ -38,6 +45,8 @@ type Totais = Pick<FechamentoFinanceiro, "online" | "balcao" | "patrocinio_centa
 
 /** Consolida os lançamentos do rodeio. Regime de caixa: vale o que foi pago, não o que foi combinado. */
 export function consolidarFechamento(entrada: {
+  /** Instante da conta: separa o dinheiro do cartão que já caiu do que ainda tem dia para cair. */
+  agora: string;
   status_rodeio: string;
   modelo_cobranca: FechamentoFinanceiro["piso"]["modelo_cobranca"];
   piso_minimo_centavos: number;
@@ -55,6 +64,10 @@ export function consolidarFechamento(entrada: {
     taxa_plataforma_centavos: somar(itens, (item) => item.taxa_plataforma_centavos), liquido_centavos: somar(itens, (item) => item.valor_liquido_ctg_centavos),
   });
   const balcao = secretaria.filter(deProva);
+  // O que não saiu da entidade em uma devolução parcial saiu da plataforma ou do provedor, que não separam os dois.
+  const emParte = online.filter((item) => deInscricao(item) && devolvidoEmParte(item)), inteiros = parcela(online.filter(({ tipo }) => tipo === "ESTORNO"));
+  const estornado = { ...inteiros, quantidade: inteiros.quantidade + emParte.length, bruto_centavos: inteiros.bruto_centavos + somar(emParte, (item) => item.estornado_centavos),
+    taxa_plataforma_centavos: inteiros.taxa_plataforma_centavos + somar(emParte, (item) => item.estornado_centavos - item.estornado_entidade_centavos), liquido_centavos: inteiros.liquido_centavos + somar(emParte, (item) => item.estornado_entidade_centavos) };
   const porMetodo = (metodo: LancamentoFinanceiro["metodo"]) => somar(balcao.filter((item) => item.metodo === metodo), efeitoNoSaldo);
   const patrocinio_centavos = somar(validos.filter(({ tipo }) => tipo === "PATROCINIO"), efeitoNoSaldo);
   const split_online_centavos = somar(online.filter((item) => deInscricao(item) && item.status === "PAGO"), (item) => item.taxa_plataforma_centavos);
@@ -64,12 +77,12 @@ export function consolidarFechamento(entrada: {
   const a_pagar_centavos = somar(entrada.premios.filter(({ pago }) => !pago), ({ valor_centavos }) => valor_centavos);
   const pagos_centavos = somar(validos.filter(({ tipo }) => tipo === "PREMIO_PAGO"), (item) => item.valor_liquido_ctg_centavos);
   const realizado_centavos = somar(validos, efeitoNoSaldo);
-  const a_devolver_centavos = somar(validos.filter((item) => pagamentoSemProva(item, entrada.status_rodeio) === "A_DEVOLVER"), (item) => item.valor_liquido_ctg_centavos) + (entrada.pago_a_mais_centavos ?? 0);
+  const a_devolver_centavos = somar(validos.filter((item) => pagamentoSemProva(item, entrada.status_rodeio) === "A_DEVOLVER"), liquidoQueRestou) + (entrada.pago_a_mais_centavos ?? 0);
   // Só o cartão demora: o Pix cai no mesmo dia. O estorno abate o que ainda cairia.
-  const a_cair_centavos = somar(online.filter((item) => deInscricao(item) && item.status === "PAGO" && item.metodo === "CARTAO_CREDITO" && item.disponivel_em === null), (item) => item.valor_liquido_ctg_centavos);
+  const a_cair_centavos = somar(online.filter((item) => deInscricao(item) && item.status === "PAGO" && item.metodo === "CARTAO_CREDITO" && (item.disponivel_em === null || item.disponivel_em > entrada.agora)), liquidoQueRestou);
   const creditos = validos.filter(({ metodo }) => metodo === "CREDITO");
   return {
-    online: { recebido: parcela(online.filter(deInscricao)), estornado: parcela(online.filter(({ tipo }) => tipo === "ESTORNO")), liquido_centavos: somar(online.filter(deProva), efeitoNoSaldo) },
+    online: { recebido: parcela(online.filter(deInscricao)), estornado, liquido_centavos: somar(online.filter(deProva), efeitoNoSaldo) },
     balcao: { quantidade: balcao.filter(deInscricao).length, metodos_centavos: { DINHEIRO: porMetodo("DINHEIRO"), PIX: porMetodo("PIX"), CARTAO_CREDITO: porMetodo("CARTAO_CREDITO"), CARTAO_DEBITO: porMetodo("CARTAO_DEBITO") }, total_centavos: somar(balcao, efeitoNoSaldo) },
     patrocinio_centavos,
     creditos: { usados_centavos: somar(creditos.filter(deInscricao), (item) => item.valor_bruto_centavos), gerados_centavos: somar(creditos.filter(({ tipo }) => tipo === "CREDITO_CHUVA"), (item) => item.valor_bruto_centavos) },

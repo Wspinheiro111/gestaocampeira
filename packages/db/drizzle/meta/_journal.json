@@ -120,6 +120,13 @@
       "when": 1798401564290,
       "tag": "0016_pagamento_facilitado",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798419334146,
+      "tag": "0017_mercado_pago",
+      "breakpoints": true
     }
   ]
 }

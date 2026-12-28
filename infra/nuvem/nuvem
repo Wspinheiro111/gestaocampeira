@@ -14,8 +14,8 @@ VERSOES=$DADOS/versoes
 ABERTA=$DADOS/publicacao-aberta
 DONO=10001:10001
 SERVICOS=(api telas vigia)
-# Trocar estes por engano perde os computadores do parque ou as cópias. O domínio também está escrito dentro das telas.
-FIXOS=" DOMINIO EMAIL ENTRADA HUB_INSTALL_SECRET COPIA_SENHA "
+# Trocar estes por engano perde os computadores do parque, as cópias ou as contas do Mercado Pago ligadas. O domínio também está escrito dentro das telas.
+FIXOS=" DOMINIO EMAIL ENTRADA HUB_INSTALL_SECRET COPIA_SENHA MERCADO_PAGO_TOKEN_SECRET "
 
 dizer() { printf '%s\n' "$*"; }
 passo() { printf '\n> %s\n' "$*"; }
@@ -376,13 +376,38 @@ copia_externa() {
   dizer "Agora anote a folha de recuperação: sudo nuvem folha"
 }
 pagamento() {
-  local onde chave avisar url token
+  local qual onde lista
   instalada; travar
-  perguntar onde "Asaas de testes ou de producao" testes
-  case $onde in testes) url=https://api-sandbox.asaas.com ;; producao) url=https://api.asaas.com ;; *) parar "Responda testes ou producao." ;; esac
+  perguntar qual "Qual configurar agora: asaas ou mercadopago" mercadopago
+  lista=$(ler PAYMENT_PROVIDER)
+  case $qual in
+    asaas) perguntar onde "Asaas de testes ou de producao" testes ;;
+    mercadopago) perguntar onde "Mercado Pago de testes ou de producao" testes ;;
+    *) parar "Responda asaas ou mercadopago." ;;
+  esac
+  case $onde in testes|producao) ;; *) parar "Responda testes ou producao." ;; esac
+  # O outro, se já estava ligado, continua ligado: cada CTG escolhe com qual recebe.
+  if [ "$qual" = asaas ]; then pagamento_asaas "$onde" "$(juntar_provedor "$lista" ASAAS)"; else pagamento_mercado_pago "$onde" "$(juntar_provedor "$lista" MERCADO_PAGO)"; fi
+}
+juntar_provedor() { case ",$1," in ,,) printf '%s' "$2" ;; *",$2,"*) printf '%s' "$1" ;; *) printf '%s,%s' "$1" "$2" ;; esac; }
+pagamento_asaas() {
+  local chave avisar token url=https://api-sandbox.asaas.com
+  [ "$1" = testes ] || url=https://api.asaas.com
   esconder chave "Chave da API do Asaas"; perguntar avisar "E-mail que o Asaas avisa quando algo falha" "$(ler ASAAS_ALERT_EMAIL)"
   token=$(ler ASAAS_WEBHOOK_TOKEN)
-  mudar PAYMENT_PROVIDER ASAAS ASAAS_API_URL "$url" ASAAS_API_KEY "$chave" ASAAS_WEBHOOK_TOKEN "${token:-$(segredo)}" ASAAS_ALERT_EMAIL "$avisar"
+  mudar PAYMENT_PROVIDER "$2" ASAAS_API_URL "$url" ASAAS_API_KEY "$chave" ASAAS_WEBHOOK_TOKEN "${token:-$(segredo)}" ASAAS_ALERT_EMAIL "$avisar"
+}
+pagamento_mercado_pago() {
+  local numero senha assinatura guarda teste=nao dominio
+  [ "$1" = producao ] || teste=sim
+  dominio=$(ler DOMINIO)
+  dizer "Na aplicação do Mercado Pago, cadastre antes:"
+  dizer "  Endereço de volta   https://$dominio/painel/ctg/mercado-pago"
+  dizer "  Endereço dos avisos https://$dominio/api/v1/financeiro/webhooks/mercado-pago"
+  perguntar numero "Client ID, o número da aplicação" "$(ler MERCADO_PAGO_CLIENT_ID)"; esconder senha "Client Secret"; esconder assinatura "Assinatura secreta dos avisos"
+  # Fecha no banco a autorização de cada CTG. Nasce uma vez: outra no lugar obriga todos a ligar a conta de novo.
+  guarda=$(ler MERCADO_PAGO_TOKEN_SECRET)
+  mudar PAYMENT_PROVIDER "$2" MERCADO_PAGO_CLIENT_ID "$numero" MERCADO_PAGO_CLIENT_SECRET "$senha" MERCADO_PAGO_WEBHOOK_SECRET "$assinatura" MERCADO_PAGO_TOKEN_SECRET "${guarda:-$(segredo)}" MERCADO_PAGO_TESTE "$teste"
 }
 gestaoctg() {
   local url senha

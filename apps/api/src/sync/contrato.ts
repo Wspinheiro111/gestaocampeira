@@ -66,6 +66,8 @@ export const snapshotSchema = z.strictObject({
     || snapshot.pagamentos.some((row) => row.origem === "SECRETARIA" || row.sessao_caixa_id !== null)) erro();
 });
 export type SnapshotRodeio = z.infer<typeof snapshotSchema>;
+/** O caso comum é o reserva instalado dias antes, com a nuvem atualizada desde então. Sem rodeio nele, atualizar é seguro e resolve. */
+export const ERRO_DE_LEITURA = "Este computador não conseguiu ler o rodeio que a nuvem mandou, e nada foi gravado. Atualize o programa dele (sudo campeira atualizar) e tente de novo. Se continuar, procure o suporte.";
 
 const linhasSchema = z.array(z.record(z.string(), z.unknown()));
 

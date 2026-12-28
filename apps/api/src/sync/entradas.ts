@@ -20,12 +20,16 @@ type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Anotacao = { tenant_id: string; rodeio_id: string; tipo: "PRE_FILA" | "PAGAMENTO"; registro_id: string; criado_em: string };
 export const LOTE_ENTRADAS = 50;
 const seq = z.number().int().positive().safe();
+/*
+ * O computador do parque não muda de versão com rodeio em andamento, e a nuvem pode mudar. Por isso o que ele ainda não conhece é deixado de lado, em vez de parar
+ * a leitura: ele não teria onde guardar. O que falta, ou um tipo de entrada novo, continua sendo erro.
+ */
 const entradaSchema = z.discriminatedUnion("tipo", [
   // Nula quando o código já foi usado ou venceu: o Hub só precisa avançar.
-  z.strictObject({ seq, tipo: z.literal("PRE_FILA"), prefila: createSelectSchema(pre_inscricoes_fila).strict().nullable() }),
-  z.strictObject({ seq, tipo: z.literal("PAGAMENTO"), inscricao_id: uuidV7Schema, transacoes: z.array(createSelectSchema(transacoes_financeiras).strict()).min(1) }),
+  z.object({ seq, tipo: z.literal("PRE_FILA"), prefila: createSelectSchema(pre_inscricoes_fila).nullable() }),
+  z.object({ seq, tipo: z.literal("PAGAMENTO"), inscricao_id: uuidV7Schema, transacoes: z.array(createSelectSchema(transacoes_financeiras)).min(1) }),
 ]);
-const loteSchema = z.strictObject({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS), /** O patrão continua autorizando a cópia do quadro social, aqui e no GestãoCTG. Sem isso, o Hub apaga a dele. */ quadro_social: z.boolean() });
+const loteSchema = z.object({ entradas: z.array(entradaSchema).max(LOTE_ENTRADAS), /** O patrão continua autorizando a cópia do quadro social, aqui e no GestãoCTG. Sem isso, o Hub apaga a dele. */ quadro_social: z.boolean() });
 type Lote = z.infer<typeof loteSchema>;
 /** Definitivo quando repetir a leitura não resolve e alguém precisa olhar. */
 export class ErroEntradas extends Error {

@@ -10,7 +10,7 @@ import { lembrarTroca } from "../src/sync/troca-registro.js";
 import { prepararBancos } from "./apoio-bancos.js";
 import { avisarPagamento, CANCHA, comprar, DUELO, INDIVIDUAL, iniciarOperacao, prepararFinais, RODEIO, SLUG, TENANT } from "./apoio-operacao.js";
 import type { Compra, Operacao } from "./apoio-operacao.js";
-import { assinarTroca, copiarBanco, ligarComputador, MOTIVO, painel, trocar, verComputador } from "./apoio-troca.js";
+import { assinarTroca, comNuvemAtualizada, copiarBanco, ligarComputador, MOTIVO, painel, trocar, verComputador } from "./apoio-troca.js";
 import type { Computador } from "./apoio-troca.js";
 
 let modelo: Awaited<ReturnType<typeof prepararBancos>>;
@@ -285,6 +285,16 @@ it("refaz o rodeio com a carga guardada por uma versão anterior do sistema, sem
   const depois = await copiarBanco(novo.banco);
   expect({ ...depois, audit_logs: [], hub_substituicoes: [] }).toEqual({ ...antes, audit_logs: [], hub_substituicoes: [] });
   expect(await guardada(op)).toBe(antiga);
+}, 60_000);
+
+it("reserva em versão anterior à da nuvem: nada é gravado, a mensagem manda atualizar, e depois ele refaz o rodeio", async () => {
+  const op = await iniciar(), NOVO = v7();
+  await assinarTroca(op, NOVO);
+  const cedo = await comNuvemAtualizada(op, async (cloudApiUrl) => (await ligar(op, "novo.db", NOVO, { cloudApiUrl })).recuperar());
+  expect([cedo.statusCode, cedo.json().erro]).toEqual([502, expect.stringContaining("sudo campeira atualizar")]);
+  const atualizado = await ligar(op, "novo.db", NOVO);
+  expect(await atualizado.banco.db.$count(inscricoes)).toBe(0);
+  expect((await atualizado.recuperar()).statusCode).toBe(200);
 }, 60_000);
 
 it("não assina a troca quando a carga guardada não pode ser lida: o computador antigo continua valendo", async () => {

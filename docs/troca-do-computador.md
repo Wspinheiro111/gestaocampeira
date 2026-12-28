@@ -67,7 +67,9 @@ A nuvem guarda duas coisas de cada rodeio em operação: a carga que entregou ao
 
 A carga pode ter sido guardada por uma versão anterior do sistema. A nuvem completa o que faltava nela com o valor padrão da coluna, sem mudar o que está guardado, e confere se consegue lê-la **antes** de liberar a troca. Se não conseguir, o painel recusa a troca e o computador antigo continua valendo.
 
-**Ao criar uma migração:** coluna nova em tabela que vai na carga precisa ter valor padrão ou aceitar nulo; sem isso, a troca de um rodeio que já começou é recusada. Coluna nova em `competidores` pede também que os eventos antigos do balcão, que levam a linha inteira, continuem aceitos (`cadastroSchema`, em `apps/api/src/inscricoes/balcao.ts`).
+**Ao criar uma migração:** coluna nova em tabela que vai na carga precisa ter valor padrão ou aceitar nulo; sem isso, a troca de um rodeio que já começou é recusada. Coluna nova em `competidores` pede também que os eventos antigos do balcão, que levam a linha inteira, continuem aceitos (`cadastroSchema`, em `apps/api/src/inscricoes/balcao.ts`). O mesmo vale para `pre_inscricoes_fila` e o reenvio de códigos (`apps/api/src/sync/reenvio.ts`).
+
+O computador do parque não muda de versão com rodeio em andamento, mas a nuvem pode mudar. Ele continua recebendo pré-filas e pagamentos online e deixa de lado as colunas que ainda não conhece. Já para carregar ou refazer um rodeio, ele precisa conhecer tudo: se não conhecer, nada é gravado, e a mensagem manda rodar `sudo campeira atualizar`. Por isso, atualize o reserva sempre que a nuvem for atualizada.
 
 - **Dados pessoais.** As duas cópias têm CPF e telefone. A nuvem apaga as duas quando o rodeio termina, o caixa fecha e os prêmios são pagos. Recibos, auditoria e resultados ficam.
 - **Códigos.** As inscrições de balcão pulam para outro milhar (`SEC-0131` é seguido de `SEC-1001`). Assim, um comprovante que o antigo imprimiu e a nuvem não conhece nunca se repete em outra pessoa.
@@ -96,7 +98,8 @@ A autoridade do rodeio continua imutável no banco, com uma única saída: uma t
 
 | Teste | O que prova |
 | :--- | :--- |
-| `apps/api/test/troca-hub.test.ts` | O banco refeito sai igual ao perdido, tabela por tabela. Papéis, registro novo no meio da conferência, identificação repetida, falha no meio, segunda perda, troca antes do primeiro registro, carga guardada por versão anterior, carga ilegível e a hora de apagar as cópias. |
+| `apps/api/test/troca-hub.test.ts` | O banco refeito sai igual ao perdido, tabela por tabela. Papéis, registro novo no meio da conferência, identificação repetida, falha no meio, segunda perda, troca antes do primeiro registro, carga guardada por versão anterior, carga ilegível, reserva em versão anterior à da nuvem e a hora de apagar as cópias. |
+| `apps/api/test/online-durante-rodeio.test.ts` | Pré-fila e pagamento online chegam ao parque mesmo com a nuvem em versão mais nova. |
 | `apps/api/test/segundo-rodeio.test.ts` | O mesmo Hub com dois rodeios: a troca de um não mistura o outro. |
 | `apps/hub-lan/test/troca-do-computador.test.ts` | Dois processos reais do Hub. O antigo cai sem internet, o novo assume, os aparelhos esperam enquanto ele está vazio e seguem com a mesma sessão, e o antigo, religado, não manda mais. Também a cópia do banco para outro computador, sem perda. |
 | `apps/hub-lan/test/chaos-parity.test.ts` | O rodeio de 1.200 armadas refeito em outro computador, com queda de energia no meio. Levou 6,4 segundos para 1.604 registros na máquina de testes. |

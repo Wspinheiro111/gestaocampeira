@@ -3,10 +3,9 @@ import { cobrancaPublicaSchema, TERMO_INSCRICAO, TERMO_RESPONSAVEL } from "@gest
 import { categorias, cobrancas_online, competidores, hub_authorities, inscricao_membros, inscricoes, modalidades, openDatabase, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { criarApi } from "../src/app.js";
 import { autorizacaoEmDia } from "../src/inscricoes/elegibilidade.js";
 import { prepararBancos } from "./apoio-bancos.js";
-import { avisarPagamento, CATEGORIA_VACA, INDIVIDUAL, iniciarOperacao, RODEIO, SEGREDO_WEBHOOK, SLUG, TENANT, VACA } from "./apoio-operacao.js";
+import { avisarPagamento, CATEGORIA_VACA, INDIVIDUAL, iniciarOperacao, RODEIO, SLUG, TENANT, VACA } from "./apoio-operacao.js";
 import type { Banco, Operacao } from "./apoio-operacao.js";
 
 /*
@@ -63,19 +62,16 @@ it("não deixa uma inscrição nova apagar a autorização do responsável de um
   expect(original).toMatchObject({ responsavel_legal_nome: "Mãe do João Pedro", responsavel_legal_cpf: "11144477735", data_nascimento: crianca.data_nascimento });
 }, 40_000);
 
-/** Banco da nuvem sozinho, sem começar o rodeio. */
-async function soNuvem() {
-  const copia = await modelo.copiar(), databaseUrl = copia.url("cloud.db"), banco = await openDatabase({ url: databaseUrl });
-  const cloud = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl, pagamentos: { provedor: "SANDBOX", segredoWebhook: SEGREDO_WEBHOOK, taxas: { pix: { fixoCentavos: 199, percentualBps: 0 }, cartao: { fixoCentavos: 49, percentualBps: 299 } } } });
-  const [rodeio] = await banco.db.select().from(rodeios).where(eq(rodeios.id, RODEIO));
+async function rodeioDe(db: Db) {
+  const [rodeio] = await db.select().from(rodeios).where(eq(rodeios.id, RODEIO));
   if (!rodeio) throw new Error("Rodeio ausente.");
-  return { db: banco.db, cloud, rodeio, encerrar: async () => { banco.client.close(); await cloud.close(); await copia.apagar(); } };
+  return rodeio;
 }
 const deslocar = (dia: string, dias: number) => new Date(Date.parse(dia) + dias * 86_400_000).toISOString().slice(0, 10);
 
 it("não troca nem completa o cadastro quando isso tira outra inscrição da categoria ou da idade", async () => {
-  const { db, cloud, rodeio, encerrar } = await soNuvem();
-  try {
+  operacao = await iniciarOperacao(modelo, async (db, cloud) => {
+    const rodeio = await rodeioDe(db);
     // Categoria só por idade, sem responsável: nenhum consentimento guardado segura a troca.
     const veteranos = v7();
     await db.insert(categorias).values({ id: veteranos, modalidade_id: VACA, nome: "Veteranos", idade_min: 40 });
@@ -106,11 +102,11 @@ it("não troca nem completa o cadastro quando isso tira outra inscrição da cat
     await db.update(rodeios).set({ status: "ENCERRADO" }).where(eq(rodeios.id, outro.id));
     await inscrever(cloud, db, { modalidade_id: INDIVIDUAL, membros: [faz18] });
     expect(await cadastroDe(db, cpf)).toMatchObject({ id: semData, data_nascimento: faz18.data_nascimento });
-  } finally { await encerrar(); }
+  });
 }, 40_000);
 
 it("decide igual ao banco quem pode ser integrante", async () => {
-  const { db, rodeio: { data_inicio }, encerrar } = await soNuvem();
+  const copia = await modelo.copiar(), { db, client } = await openDatabase({ url: copia.url("cloud.db") }), { data_inicio } = await rodeioDe(db);
   try {
     const pessoa = v7(), inscricao = v7(), regra = v7(), agora = new Date().toISOString(), ano = Number(data_inicio.slice(0, 4)), resto = data_inicio.slice(4);
     await db.insert(categorias).values({ id: regra, modalidade_id: VACA, nome: "Categoria do teste" });
@@ -138,7 +134,7 @@ it("decide igual ao banco quem pode ser integrante", async () => {
     }
     expect(contagem.aceitos + contagem.recusados).toBe(168);
     expect(Math.min(contagem.aceitos, contagem.recusados)).toBeGreaterThan(30);
-  } finally { await encerrar(); }
+  } finally { client.close(); await copia.apagar(); }
 }, 40_000);
 
 it("não começa o rodeio nem entrega o comando ao parque com integrante que o banco de lá recusaria", async () => {

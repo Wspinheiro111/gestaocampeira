@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { z } from "zod";
 import { roleSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { origemDoHub, requisitar } from "../lib/api";
+import { entrarComPin } from "../lib/acesso-pin";
+import { origemDoHub } from "../lib/api";
 import { lerClaims } from "../lib/sessao-jurado";
 import { SoNoParque } from "./so-no-parque";
 import type { Sessao } from "./terminal";
@@ -15,7 +16,7 @@ const loginSchema = z.object({ token: z.string().min(1), papel: roleSchema });
 async function entrar(rodeio: string, pin: string, { papeis, recusa, enderecoIncompleto }: AcessoPin): Promise<Sessao> {
   if (!uuidV7Schema.safeParse(rodeio).success) throw new Error(enderecoIncompleto);
   const base = origemDoHub();
-  const login = loginSchema.safeParse(await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin }, base, AbortSignal.timeout(10_000)));
+  const login = loginSchema.safeParse(await entrarComPin(rodeio, pin, { base, sinal: AbortSignal.timeout(10_000) }));
   const claims = login.success && papeis.includes(login.data.papel) ? lerClaims(login.data.token) : null;
   if (!login.success || !claims) throw new Error(recusa);
   return { token: login.data.token, base, servico: "HUB", usuario: claims.sub, papel: login.data.papel };

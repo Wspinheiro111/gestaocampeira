@@ -1,11 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
-import { compare } from "bcryptjs";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { pinSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { audit_logs, homologacao_pin, mutation_receipts, openDatabase, preflight_checklists, rodeios, tenants, usuarios } from "@gestao-campeira/db";
+import { conferirPin } from "../auth/pin.js";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { impedimentoDaCarga } from "../inscricoes/elegibilidade.js";
@@ -16,6 +16,8 @@ const entradaSchema = z.strictObject({
   override: z.strictObject({ pin: pinSchema, motivo: z.string().trim().min(10).max(1000) }).optional(),
 });
 
+const PAPEIS_DO_INICIO = ["PATRAO", "DIRETOR_CAMPEIRO"] as const;
+
 export function registrarInicioRodeio(api: FastifyInstance, banco: Banco, segredo: string): void {
   api.post("/api/v1/rodeios/:id/iniciar-operacao", {
     config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
@@ -24,14 +26,12 @@ export function registrarInicioRodeio(api: FastifyInstance, banco: Banco, segred
     const entrada = entradaSchema.safeParse(request.body);
     if (!params.success || !entrada.success) return reply.code(422).send({ erro: "Confira os dados da solicitação." });
     const { id } = params.data;
-    const sessao = await exigirSessao(banco, request, ["PATRAO", "DIRETOR_CAMPEIRO"], id);
+    const sessao = await exigirSessao(banco, request, PAPEIS_DO_INICIO, id);
     const { client_mutation_id, override } = entrada.data;
     const pinHash = override ? createHmac("sha256", segredo).update(override.pin).digest("hex") : null;
     const hash = createHash("sha256").update(JSON.stringify(["iniciar-operacao", id, sessao.actorId, override?.motivo ?? null, pinHash])).digest("hex");
 
-    const [atorAntes] = override ? await banco.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios)
-      .where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1))) : [];
-    const pinConfere = !!override && !!atorAntes?.pin && await compare(override.pin, atorAntes.pin);
+    const pinValido = override ? await conferirPin(banco, sessao, override.pin, PAPEIS_DO_INICIO) : null;
     try {
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios)
@@ -57,7 +57,7 @@ export function registrarInicioRodeio(api: FastifyInstance, banco: Banco, segred
 
         const agora = new Date().toISOString();
         if (!preVooAprovado && override) {
-          if (!pinConfere || !ator.pin || ator.pin !== atorAntes?.pin || ator.papel !== atorAntes.papel) return { status: 403, erro: "PIN inválido ou perfil alterado." } as const;
+          if (!await pinValido?.(tx)) return { status: 403, erro: "PIN inválido ou perfil alterado." } as const;
           const auditoriaId = v7();
           await tx.insert(audit_logs).values({
             id: auditoriaId, tenant_id: sessao.tenantId, rodeio_id: id, entidade_alvo: "rodeios", registro_id: id,

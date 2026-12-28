@@ -1,11 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
-import { compare } from "bcryptjs";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
 import { resultadoBinarioSchema, revisaoJulgamentoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
-import { audit_logs, canchas, homologacao_pin, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, rodeios, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, homologacao_pin, julgamentos, local_event_store, modalidades, mutation_receipts, openDatabase, rodeios, voltas_baterias } from "@gestao-campeira/db";
+import { conferirPin } from "../auth/pin.js";
 import { exigirSessao } from "../auth/sessao.js";
 import { ErroApuracao } from "./apurar.js";
 import { atualizarEliminacao } from "./eliminacao.js";
@@ -17,6 +17,7 @@ import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
+const PAPEIS_DA_DECISAO = ["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"] as const;
 const corpoSchema = revisaoJulgamentoSchema.extend({ device_id: z.string().trim().min(1).max(200) }).strict();
 export const revisaoEventoSchema = z.strictObject({ julgamento_id: uuidV7Schema, substituto_id: uuidV7Schema, audit_id: uuidV7Schema, pin_evidencia_id: uuidV7Schema, resultado_binario: resultadoBinarioSchema, motivo: z.string().trim().min(10).max(1000), revisado_em: utcTimestampSchema });
 type Revisao = z.infer<typeof revisaoEventoSchema> & { tenant_id: string; rodeio_id: string; cancha_id: string; actor_id: string; device_id: string; client_mutation_id: string };
@@ -54,23 +55,21 @@ export function registrarRevisao(api: FastifyInstance, banco: Banco, segredo: st
     try { await request.jwtVerify(); } catch { return reply.code(401).send({ erro: "Sessão inválida ou expirada." }); }
     const [cancha] = await banco.select().from(canchas).where(eq(canchas.id, params.data.canchaId));
     if (!cancha) return reply.code(404).send({ erro: "Cancha não encontrada." });
-    const sessao = await exigirSessao(banco, request, ["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"], cancha.rodeio_id);
+    const sessao = await exigirSessao(banco, request, PAPEIS_DA_DECISAO, cancha.rodeio_id);
     if (sessao.tenantId !== cancha.tenant_id) return reply.code(404).send({ erro: "Cancha não encontrada." });
     const entrada = corpo.data;
     const pinHash = createHmac("sha256", segredo).update(entrada.pin).digest("hex");
     const hash = createHash("sha256").update(JSON.stringify(["revisar-julgamento", cancha.id, params.data.id, sessao.actorId, entrada.client_mutation_id, entrada.device_id, entrada.resultado_binario, entrada.motivo, pinHash])).digest("hex");
     try {
       // A conferência bcrypt ocorre fora da trava; hash e perfil são revalidados na transação.
-      const [atorAntes] = await banco.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
-      const pinConfere = !!atorAntes?.pin && ["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(atorAntes.papel) && await compare(entrada.pin, atorAntes.pin);
+      const pinValido = await conferirPin(banco, sessao, entrada.pin, PAPEIS_DA_DECISAO);
       const resultado = await repetirTransacao(() => banco.transaction(async (tx) => {
         const [recibo] = await tx.select().from(mutation_receipts).where(eq(mutation_receipts.client_mutation_id, entrada.client_mutation_id));
         if (recibo) {
           if (recibo.tenant_id !== sessao.tenantId || recibo.request_hash !== hash) return { status: 409, erro: "Identificador da solicitação já utilizado." } as const;
           return { status: 200, dados: z.strictObject({ julgamento_id: uuidV7Schema }).parse(JSON.parse(recibo.result_json)), replay: true } as const;
         }
-        const [ator] = await tx.select({ pin: usuarios.pin_cancha_hash, papel: usuarios.role }).from(usuarios).where(and(eq(usuarios.id, sessao.actorId), eq(usuarios.tenant_id, sessao.tenantId), eq(usuarios.ativo, 1)));
-        if (!pinConfere || !ator?.pin || ator.pin !== atorAntes?.pin || ator.papel !== atorAntes?.papel || !["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(ator.papel)) return { status: 403, erro: "PIN inválido ou perfil sem autorização." } as const;
+        if (!await pinValido(tx)) return { status: 403, erro: "PIN inválido ou perfil sem autorização." } as const;
         const evento = { julgamento_id: params.data.id, substituto_id: v7(), audit_id: v7(), pin_evidencia_id: v7(), resultado_binario: entrada.resultado_binario, motivo: entrada.motivo, revisado_em: new Date().toISOString() };
         const detalhes = await aplicarRevisao(tx, { ...evento, tenant_id: sessao.tenantId, rodeio_id: cancha.rodeio_id, cancha_id: cancha.id, actor_id: sessao.actorId, device_id: entrada.device_id, client_mutation_id: entrada.client_mutation_id });
         const dados = { julgamento_id: evento.substituto_id };

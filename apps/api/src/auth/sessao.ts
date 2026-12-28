@@ -6,6 +6,7 @@ import { z } from "zod";
 import { pinSchema, roleSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { rodeios, tenants, usuarios } from "@gestao-campeira/db";
 import type { openDatabase } from "@gestao-campeira/db";
+import { tentarPin } from "./tentativas.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Papel = z.infer<typeof roleSchema>;
@@ -31,7 +32,11 @@ const loginSchema = z.strictObject({
   senha: z.string().min(1).refine((senha) => Buffer.byteLength(senha, "utf8") <= 72),
   tenant_slug: z.string().trim().min(1).max(100).optional(),
 });
-const loginPinSchema = z.strictObject({ rodeio_id: uuidV7Schema, pin: pinSchema });
+/** `aparelho` é o papel que o Hub deu a este aparelho na última vez que alguém entrou por ele. Um papel que não vale não é erro: o aparelho só conta como desconhecido. */
+const loginPinSchema = z.strictObject({ rodeio_id: uuidV7Schema, pin: pinSchema, aparelho: z.string().max(4096).optional() });
+/** Não tem `sub` nem entidade, então não abre nada: só diz de quem é o aparelho, para os erros de um desconhecido não deixarem um jurado de fora no meio da prova. */
+const aparelhoSchema = z.object({ aparelho_de: uuidV7Schema, rodeio_id: uuidV7Schema });
+const VALIDADE_DO_APARELHO = "30d";
 const hashSemUsuario = "$2b$12$El4K70Wp1n8QldN4a8P5XerGl1cNQKV5I5hKdhJvOy8n0lbbIYE6a";
 
 export class ErroDeSessao extends Error {
@@ -67,6 +72,14 @@ export async function exigirSessao(
   return { actorId: usuario.id, tenantId: sessao.tenant_id, papel };
 }
 
+function lerAparelho(api: FastifyInstance, papel: string | undefined, rodeioId: string): string | null {
+  if (!papel) return null;
+  try {
+    const dados = aparelhoSchema.parse(api.jwt.verify(papel));
+    return dados.rodeio_id === rodeioId ? dados.aparelho_de : null;
+  } catch { return null; }
+}
+
 /** Na internet, o PIN só abre o teste do tablet, que é do jurado. Seis dígitos de um patrão, adivinhados de vários endereços, abririam a equipe e a conta de recebimento: essas pessoas entram na nuvem com a senha. */
 const PAPEIS_DO_PIN_NA_NUVEM = ["JUIZ", "JUIZ_CHEFE"] satisfies Papel[];
 
@@ -95,6 +108,7 @@ export function registrarAutenticacao(api: FastifyInstance, banco: Banco, servic
     const entrada = loginPinSchema.safeParse(request.body);
     if (!entrada.success) return reply.code(422).send({ erro: "Informe o rodeio e um PIN de seis dígitos." });
     const { rodeio_id, pin } = entrada.data;
+    const donoDoAparelho = lerAparelho(api, entrada.data.aparelho, rodeio_id);
     const candidatos = await banco.select({
       id: usuarios.id, tenantId: usuarios.tenant_id, pin: usuarios.pin_cancha_hash, role: usuarios.role,
     }).from(rodeios).innerJoin(tenants, eq(tenants.id, rodeios.tenant_id))
@@ -102,15 +116,19 @@ export function registrarAutenticacao(api: FastifyInstance, banco: Banco, servic
       .where(and(eq(rodeios.id, rodeio_id), eq(usuarios.ativo, 1), eq(tenants.ativo, 1), isNotNull(usuarios.pin_cancha_hash),
         servico === "NUVEM" ? inArray(usuarios.role, PAPEIS_DO_PIN_NA_NUVEM) : undefined));
 
-    const correspondencias = [];
-    for (const usuario of candidatos) {
-      if (usuario.pin && await compare(pin, usuario.pin)) correspondencias.push(usuario);
-    }
+    const correspondencias: typeof candidatos = [];
+    const chave = candidatos.some(({ id }) => id === donoDoAparelho) ? `aparelho:${donoDoAparelho}` : `rodeio:${rodeio_id}`;
+    // Sem ninguém a conferir, o rodeio não existe aqui ou a equipe não tem PIN: não há o que adivinhar nem o que contar.
+    if (candidatos.length) await tentarPin(banco, chave, "entre por um aparelho que já entrou neste rodeio.", async () => {
+      for (const usuario of candidatos) if (usuario.pin && await compare(pin, usuario.pin)) correspondencias.push(usuario);
+      return correspondencias.length === 1;
+    });
     const usuario = correspondencias.length === 1 ? correspondencias[0] : undefined;
     if (!usuario) return reply.code(401).send({ erro: "Credenciais inválidas." });
     reply.header("cache-control", "no-store");
     return {
       token: api.jwt.sign({ sub: usuario.id, tenant_id: usuario.tenantId, rodeio_id, marca: marcaDe(usuario.pin) }),
+      aparelho: api.jwt.sign({ aparelho_de: usuario.id, rodeio_id }, { expiresIn: VALIDADE_DO_APARELHO }),
       papel: roleSchema.parse(usuario.role),
     };
   });

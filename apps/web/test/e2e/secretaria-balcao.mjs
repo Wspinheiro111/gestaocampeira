@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { v7 } from "uuid";
-import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
+import { aguardar, encerrar, exec, guardadoNoNavegador, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Executa somente com dados e PINs de demonstração em banco temporário. CAPTURAS=pasta grava as telas para conferência visual.
 const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000002", rascunho = "018f7f11-0000-7000-8000-000000000003", cancha = "018f7f11-0000-7000-8000-000000000004";
@@ -141,6 +141,16 @@ try {
   await recebida({ equipe: "Maria Aparecida Rolim", valor: 12_000 });
   assert.deepEqual(consultar("select nome, data_nascimento, cadastro_simplificado_turbo from competidores where cpf = '52998224725'"), [{ nome: "Maria Aparecida Rolim", data_nascimento: null, cadastro_simplificado_turbo: 1 }]);
 
+  // Hub lento: o que a pessoa tecla enquanto o cadastro abre vai para o campo certo. Número de CPF não vira forma de pagamento, nem o contrário.
+  const rotaCadastro = "**/competidores/cadastro", laçador2 = pagina.getByLabel("CPF ou nome do laçador 2");
+  await pagina.route(rotaCadastro, async rota => { await new Promise(pronto => setTimeout(pronto, 1200)); await rota.continue(); });
+  const escolherSemEsperar = async (nome, seguintes) => { await digitar(nome); await pagina.getByRole("option", { name: nome }).waitFor(); await tecla("Enter"); await digitar(seguintes); await pagina.getByText(`Abrindo o cadastro de ${nome}`, { exact: false }).waitFor(); };
+  await escolherModalidade("La"); await focoEm(pagina.getByLabel("CPF ou nome do laçador 1")); await escolherSemEsperar("Mariana Lopes", "129"); await focoEm(laçador2); assert.equal(await laçador2.inputValue(), "129"); assert.equal(await pagamento.locator(".metodo-ativo").count(), 0);
+  await tecla("Control+A"); await escolherSemEsperar("Gustavo Nunes", "3"); await pagamento.locator(".metodo-ativo").getByText("Cartão de crédito").waitFor(); await pagina.unroute(rotaCadastro);
+  await tecla("Escape", 2); await focoEm(codigo); assert.equal(await pagamento.locator(".metodo-ativo").count(), 0);
+  // A dupla não fica lembrada: digitar "La" com ela já escolhida pularia para a modalidade seguinte.
+  await modalidade.selectOption({ label: "Tiro de Laço Individual" }); await tecla("Escape"); await focoEm(codigo);
+
   // Dupla digitada em que os dois laçam no mesmo cavalo.
   await escolherModalidade("La"); await focoEm(pagina.getByLabel("CPF ou nome do laçador 1"));
   await digitar(codigos.cpfAntonio); await focoEm(pagina.getByLabel("CPF ou nome do laçador 2"));
@@ -246,7 +256,7 @@ try {
   await pagina.getByText("Faltam R$ 10,00 na gaveta.").waitFor(); await capturar("24-caixa-fechado"); await conferirLarguras("24-caixa-fechado");
   await acionar(botao("Imprimir turno de caixa")); await pagina.getByRole("region", { name: "Conferência do caixa" }).getByText("Enviado à impressora").waitFor();
 
-  const guardado = await pagina.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
+  const guardado = await guardadoNoNavegador(pagina);
   assert.ok(!/eyJ|52998224725|Rosa/u.test(guardado), "Sessão e dados pessoais não podem ficar gravados no computador do balcão.");
   await pagina.reload(); await focoEm(pagina.getByLabel("PIN da secretaria"));
   assert.deepEqual(errosPagina, []);

@@ -58,6 +58,7 @@ describe("o que falta em cada prova", () => {
     expect(podeFazer("DIRETOR_CAMPEIRO", "SORTEAR")).toBe(true);
     expect(podeFazer("PATRAO", "CONFERIR")).toBe(false);
     expect(quemFaz("CONFERIR")).toBe("diretor campeiro ou juiz chefe");
+    expect((["PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "JUIZ", "TESOUREIRO", "NARRADOR", "SECRETARIA"] as const).filter((papel) => podeFazer(papel, "ACESSOS"))).toEqual(["PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE"]);
   });
 });
 

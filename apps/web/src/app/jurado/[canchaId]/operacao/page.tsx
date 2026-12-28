@@ -8,6 +8,7 @@ import { escreverAncora, estadoJuradoSchema, situacaoArmadasSchema, uuidV7Schema
 import { ancoraDoEndereco, BancoJurado, desfazerArmadaLocal, drenarFilaLocal, ErroFilaLocal, ErroHistoricoDivergente, guardarRetrato, lerAncora, lerRetrato, listarFilaLocal, registrarArmadaLocal } from "../../../../lib/offline-db";
 import type { EscopoJurado, EstadoJurado, ItemArquivo, ItemOutbox } from "../../../../lib/offline-db";
 import { acompanharCancha } from "../../../../lib/acompanhar-cancha";
+import { entrarComPin } from "../../../../lib/acesso-pin";
 import { ehRegistro, ErroHttp, origemDoHub, requisitar } from "../../../../lib/api";
 import { adotarHistoricoDoHub, concluirDecididas, localizarAusentes, tentarNovamente } from "../../../../lib/conferencia-jurado";
 import type { ConsultarArmadas } from "../../../../lib/conferencia-jurado";
@@ -221,7 +222,7 @@ function ConsultaJurado() {
     try {
       if (!uuidV7Schema.safeParse(canchaId).success || !uuidV7Schema.safeParse(rodeio).success) throw new Error("O endereço da cancha está incompleto. Peça outro link à organização.");
       const hub = origemDoHub();
-      const login = await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin: pinInformado }, hub);
+      const login = await entrarComPin(rodeio, pinInformado, { base: hub });
       if (!ehRegistro(login) || typeof login.token !== "string" || !["JUIZ", "JUIZ_CHEFE"].includes(String(login.papel))) throw new Error("Este PIN não pertence a um jurado autorizado.");
       const retrato = await ler(login.token);
       if (ativa.current) { token.current = login.token; setEstado(retrato); setOrigemRetrato("HUB"); await guardarConsultaLocal(retrato, login.token); await verificarFila(retrato); }

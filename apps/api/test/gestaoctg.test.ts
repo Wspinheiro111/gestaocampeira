@@ -450,17 +450,22 @@ describe("no computador do parque", () => {
     });
     const copia = () => local.db.select().from(lacadores_entidade).orderBy(asc(lacadores_entidade.nome));
     expect(await copia()).toEqual([ANA, BENTO].map((pessoa) => ({ tenant_id: TENANT, ...pessoa })));
-    const buscar = async (busca: string) => { const resposta = await post(`rodeios/${RODEIO}/competidores/busca`, "SECRETARIA", { busca }); expect(resposta.statusCode, resposta.body).toBe(200); return resposta.json().competidores; };
-    const doQuadro = { ...ANA, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true };
-    expect(await buscar("ana lacadora")).toEqual([doQuadro]);
-    expect(await buscar("529.982.247-25")).toEqual([doQuadro]);
-    expect(await buscar("39053344705")).toEqual([]);
+    const consultar = async (rota: string, corpo: object) => { const resposta = await post(`rodeios/${RODEIO}/competidores/${rota}`, "SECRETARIA", corpo); expect(resposta.statusCode, resposta.body).toBe(200); return resposta.json(); };
+    const buscar = async (busca: string) => (await consultar("busca", { busca })).encontrados, abrir = async (corpo: object) => (await consultar("cadastro", corpo)).competidor;
+    const doQuadro = { ...ANA, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true }, achada = { nome: ANA.nome, cpf_parcial: ANA.cpf.slice(3, 9) };
+    expect(await buscar("ana lacadora")).toEqual([{ ...achada, do_quadro_social: true }]);
+    expect(await abrir(achada)).toEqual(doQuadro);
+    expect(await abrir({ cpf: "52998224725" })).toEqual(doQuadro);
+    expect(await abrir({ cpf: "39053344705" })).toBeNull();
 
     // Só vira cadastro daqui quando a secretaria inscreve. Daí em diante vale o que foi conferido no balcão.
     expect(await local.db.select().from(competidores).where(eq(competidores.cpf, ANA.cpf))).toEqual([]);
     const inscricao = await post(`rodeios/${RODEIO}/inscricoes/turbo`, "SECRETARIA", { client_mutation_id: v7(), sessao_caixa_id: await abrirCaixa(), device_id: "balcao", metodo: "DINHEIRO", modalidade_id: INDIVIDUAL, membros: [{ ...ANA, nome: "Ana Maria Laçadora" }] });
     expect(inscricao.statusCode, inscricao.body).toBe(201);
-    expect(await buscar(ANA.cpf)).toMatchObject([{ nome: "Ana Maria Laçadora", do_quadro_social: false }]);
+    expect(await abrir({ cpf: ANA.cpf })).toMatchObject({ nome: "Ana Maria Laçadora", do_quadro_social: false });
+    expect(await abrir(achada)).toBeNull();
+    // Uma vez só na lista, com o nome conferido no balcão.
+    expect(await buscar("lacadora")).toEqual([{ ...achada, nome: "Ana Maria Laçadora", do_quadro_social: false }]);
     await sincronizar();
 
     const consulta = await get(`rodeios/${RODEIO}/encerrar-operacao`, "PATRAO");

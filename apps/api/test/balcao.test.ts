@@ -358,17 +358,29 @@ it("completa o cadastro pelo CPF ou nome, com quem já participou de outros rode
     await db.insert(inscricao_membros).values({ id: v7(), inscricao_id: inscricao, competidor_id: antiga.id, ordem_na_equipe: 1 });
   });
   const buscar = (busca: string) => post(`rodeios/${RODEIO}/competidores/busca`, "SECRETARIA", { busca });
-  const esperado = { competidores: [{ cpf: antiga.cpf, nome: antiga.nome, data_nascimento: antiga.data_nascimento, genero: null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: false }] };
+  const abrir = (corpo: object) => post(`rodeios/${RODEIO}/competidores/cadastro`, "SECRETARIA", corpo);
+  // A lista só separa homônimos: quem não foi escolhido não tem CPF completo nem nascimento mostrados.
+  const achado = { nome: antiga.nome, cpf_parcial: antiga.cpf.slice(3, 9), do_quadro_social: false };
   const porNome = await buscar("conceicao av");
   expect(porNome.statusCode, porNome.body).toBe(200);
   expect(porNome.headers["cache-control"]).toBe("no-store");
-  expect(porNome.json()).toEqual(esperado);
-  expect((await buscar("529.982.247-25")).json()).toEqual(esperado);
+  expect(porNome.json()).toEqual({ encontrados: [achado] });
   // Cadastro de outra entidade não viaja para este Hub.
-  expect((await buscar("Conceição")).json()).toEqual(esperado);
-  expect((await buscar(alheia.cpf)).json()).toEqual({ competidores: [] });
-  expect((await buscar("silveira")).json().competidores.length).toBeGreaterThan(1);
-  for (const curta of ["ab", "529", "1 2 3"]) expect((await buscar(curta)).statusCode).toBe(422);
-  expect((await post(`rodeios/${RODEIO}/competidores/busca`, "NARRADOR", { busca: "silveira" })).statusCode).toBe(403);
-  expect((await hub.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/competidores/busca`, payload: { busca: "silveira" } })).statusCode).toBe(401);
+  expect((await buscar("Conceição")).json()).toEqual({ encontrados: [achado] });
+  expect((await buscar("silveira")).json().encontrados.length).toBeGreaterThan(1);
+  for (const recusada of ["ab", "529", "1 2 3", antiga.cpf]) expect((await buscar(recusada)).statusCode).toBe(422);
+
+  // O cadastro inteiro vem de uma pessoa por vez: a escolhida na lista ou a do CPF completo.
+  const cadastro = { competidor: { cpf: antiga.cpf, nome: antiga.nome, data_nascimento: antiga.data_nascimento, genero: null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: false } };
+  const escolhida = await abrir({ nome: achado.nome, cpf_parcial: achado.cpf_parcial });
+  expect(escolhida.statusCode, escolhida.body).toBe(200);
+  expect(escolhida.headers["cache-control"]).toBe("no-store");
+  expect(escolhida.json()).toEqual(cadastro);
+  expect((await abrir({ cpf: "52998224725" })).json()).toEqual(cadastro);
+  for (const ninguem of [{ cpf: alheia.cpf }, { nome: alheia.nome, cpf_parcial: alheia.cpf.slice(3, 9) }, { nome: achado.nome, cpf_parcial: "000000" }]) expect((await abrir(ninguem)).json()).toEqual({ competidor: null });
+  for (const incompleto of [{}, { nome: achado.nome }, { cpf_parcial: achado.cpf_parcial }, { cpf: "52998224724" }]) expect((await abrir(incompleto)).statusCode).toBe(422);
+  for (const [rota, corpo] of [["busca", { busca: "silveira" }], ["cadastro", { cpf: antiga.cpf }]] as const) {
+    expect((await post(`rodeios/${RODEIO}/competidores/${rota}`, "NARRADOR", corpo)).statusCode).toBe(403);
+    expect((await hub.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/competidores/${rota}`, payload: corpo })).statusCode).toBe(401);
+  }
 }, 30_000);

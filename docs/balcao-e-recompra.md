@@ -11,7 +11,8 @@ Com o rodeio em `EM_ANDAMENTO`, só o Hub recebe inscrição presencial, porque 
 | `POST /rodeios/:id/inscricoes/previa-balcao` | Mostra valor, posição na fila, equipes na frente e pendências de cadastro. Não grava nem reserva lugar. |
 | `GET /rodeios/:id/balcao` | O que a tela precisa ao abrir: rodeio, operador, turno de caixa aberto, entidades e se há impressora. |
 | `POST /rodeios/:id/inscricoes/busca` | Acha inscrições por código, CPF completo ou nome. Sem busca, as últimas do próprio operador. A resposta não traz CPF. |
-| `POST /rodeios/:id/competidores/busca` | Procura por CPF completo ou por três letras do nome, sem diferenciar acento. Até 10 pessoas. É `POST` para o CPF não ficar em endereço e histórico. |
+| `POST /rodeios/:id/competidores/busca` | Procura por três letras do nome, sem diferenciar acento. Até 10 pessoas, só com o nome e o miolo do CPF, o bastante para separar homônimos. |
+| `POST /rodeios/:id/competidores/cadastro` | Abre o cadastro de uma pessoa só: pelo CPF completo, ou pela escolha feita na lista. Duas pessoas com o mesmo nome e o mesmo miolo dão 409, e a secretaria pede o CPF. É `POST` para o CPF não ficar em endereço e histórico. |
 
 Toda inscrição de balcão nasce paga, ligada ao caixa aberto do próprio operador, com código `SEC-0001` e comprovante térmico na resposta. Para o papel sair na impressora do Hub, ou em PDF, use as rotas de [Impressão](impressao.md). A mesma solicitação repetida devolve a mesma resposta e não cobra de novo. Uma recusa não deixa nada gravado pela metade.
 

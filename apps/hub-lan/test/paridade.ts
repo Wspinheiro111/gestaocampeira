@@ -31,6 +31,9 @@ const TABELAS: Readonly<Record<string, "COMPARADA" | "SO_HUB" | "SO_NUVEM" | "PR
   mutation_receipts: "PROPRIA", __drizzle_migrations: "PROPRIA",
 };
 
+/** O que fica só na nuvem dentro de uma tabela que os dois lados têm. No parque a coluna precisa estar vazia: qualquer valor nela aparece como diferença. */
+const VAZIAS_NO_PARQUE: Readonly<Record<string, Linha>> = { usuarios: { password_hash: null } };
+
 export async function lerTabela(cliente: Cliente, tabela: string): Promise<Linha[]> {
   const { rows, columns } = await cliente.execute(`SELECT * FROM "${tabela}"`);
   return rows.map((linha) => Object.fromEntries(columns.map((coluna, indice) => [coluna, linha[indice]])));
@@ -68,7 +71,7 @@ export async function compararBancos(hub: Cliente, nuvem: Cliente, colunasLocais
   const diferencas: Diferenca[] = [], linhas: Record<string, number> = {};
   for (const tabela of tabelas.filter((nome) => TABELAS[nome] === "COMPARADA")) {
     const noHub = (await lerTabela(hub, tabela)).map((linha) => Object.fromEntries(Object.entries(linha).map(([coluna, valor]) => [coluna, traduzir(valor)])));
-    const { iguais, diferencas: daTabela } = compararLinhas(tabela, noHub, await lerTabela(nuvem, tabela), colunasLocais[tabela] ?? []);
+    const { iguais, diferencas: daTabela } = compararLinhas(tabela, noHub, (await lerTabela(nuvem, tabela)).map((linha) => ({ ...linha, ...VAZIAS_NO_PARQUE[tabela] })), colunasLocais[tabela] ?? []);
     diferencas.push(...daTabela);
     linhas[tabela] = iguais;
   }

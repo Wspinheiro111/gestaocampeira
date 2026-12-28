@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { v7, validate, version } from "uuid";
+import { entrarComPin } from "../../../lib/acesso-pin";
 import { ehRegistro, origemDoHub, requisitar } from "../../../lib/api";
 import { medirAmbiente } from "../../../lib/ambiente-jurado";
 import type { AmbienteJurado } from "../../../lib/ambiente-jurado";
@@ -33,7 +34,7 @@ function TelaConexao() {
       const identidade = await requisitar("/api/v1/preflight/identidade", undefined, undefined, hub);
       if (!ativa.current) return;
       if (!ehRegistro(identidade) || typeof identidade.hub_device_id !== "string") throw new Error("Identidade do Hub inválida.");
-      const login = await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin });
+      const login = await entrarComPin(rodeio, pin);
       if (!ativa.current) return;
       setPin("");
       if (!ehRegistro(login) || typeof login.token !== "string" || !["JUIZ", "JUIZ_CHEFE"].includes(String(login.papel))) throw new Error("Este PIN não pertence a um jurado autorizado.");

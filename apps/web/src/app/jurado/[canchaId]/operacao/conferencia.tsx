@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { v7 } from "uuid";
-import { ehRegistro, ErroHttp, origemDoHub, requisitar } from "../../../../lib/api";
+import { entrarComPin } from "../../../../lib/acesso-pin";
+import { ehRegistro, origemDoHub, requisitar } from "../../../../lib/api";
 import { montarDesconsideracao } from "../../../../lib/conferencia-jurado";
 import type { EstadoJurado, ItemArquivo, ItemOutbox, Julgamento } from "../../../../lib/offline-db";
 
@@ -66,7 +67,7 @@ export function DialogoComissao({ canchaId, rodeio, fila, retrato, aoDecidir, ao
     try {
       if (conflito && !parada.conflito_detalhes) throw new Error("Faltam os dados deste conflito. Preserve a fila e chame o suporte.");
       const hub = origemDoHub(), base = `/api/v1/canchas/${encodeURIComponent(canchaId)}`;
-      const login = await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin: informado }, hub, AbortSignal.timeout(10_000));
+      const login = await entrarComPin(rodeio, informado, { base: hub, sinal: AbortSignal.timeout(10_000), dePassagem: true });
       if (!ehRegistro(login) || typeof login.token !== "string" || !["JUIZ_CHEFE", "DIRETOR_CAMPEIRO"].includes(String(login.papel))) throw new Error("Só o juiz chefe ou a direção campeira podem assinar esta decisão.");
       // Repetir a mesma decisão reaproveita o identificador: se a resposta anterior se perdeu, o Hub não decide duas vezes.
       const assinatura = JSON.stringify([informado, motivo.trim(), resultado, incluidas.map((item) => item.client_mutation_id)]);
@@ -76,7 +77,7 @@ export function DialogoComissao({ canchaId, rodeio, fila, retrato, aoDecidir, ao
       await requisitar(pedido.current.caminho, login.token, pedido.current.corpo, hub, AbortSignal.timeout(15_000));
       aoDecidir();
     } catch (falha) {
-      setErro(falha instanceof ErroHttp && falha.status === 429 ? "Muitas tentativas de PIN. Aguarde um minuto." : falha instanceof Error ? falha.message : "Não foi possível registrar a decisão.");
+      setErro(falha instanceof Error ? falha.message : "Não foi possível registrar a decisão.");
       setEnviando(false);
     }
   }

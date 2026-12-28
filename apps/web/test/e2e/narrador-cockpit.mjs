@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { v7 } from "uuid";
-import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
+import { aguardar, encerrar, exec, guardadoNoNavegador, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Executa somente com dados e PINs de demonstração em banco temporário. CAPTURAS=pasta grava as telas para conferência visual.
 const rodeio = "018f7f11-0000-7000-8000-000000000002", cancha = "018f7f11-0000-7000-8000-000000000004", modalidade = "018f7f11-0000-7000-8000-000000000014";
@@ -186,7 +186,7 @@ try {
   await conferirSemRolagem("equipe-de-quatro");
   await contexto.unroute(ENDERECO_ESTADO);
 
-  const guardado = await pagina.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
+  const guardado = await guardadoNoNavegador(pagina);
   assert.ok(!guardado.includes("eyJ"), "A sessão não pode ficar gravada no aparelho.");
   await pagina.reload(); await pagina.getByLabel("PIN do narrador").waitFor();
   const respostas = await Promise.all(recebido); assert.ok(respostas.length > 5);

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, notExists, sql } from "drizzle-orm";
+import type { AnyColumn } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { v7 } from "uuid";
 import { z } from "zod";
-import { buscaCompetidorSchema, consultaBalcaoSchema, generoSchema, inscricaoBalcaoSchema, inscricaoRecebidaSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { buscaCompetidorSchema, consultaBalcaoSchema, consultaCadastroSchema, generoSchema, inscricaoBalcaoSchema, inscricaoRecebidaSchema, membroInscricaoSchema, recompraBalcaoSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { CampoCadastro, DecisaoCadastro, PreviaBalcao } from "@gestao-campeira/contracts";
 import { competidores, inscricoes, lacadores_entidade, local_event_store, mutation_receipts, openDatabase, pre_inscricoes_fila } from "@gestao-campeira/db";
 import { renderizarDocumento } from "@gestao-campeira/thermal";
@@ -27,6 +28,8 @@ type Pedido = z.infer<typeof consultaBalcaoSchema>;
 type Montagem = Pick<ComandoBalcao, "modalidade_id" | "categoria_id" | "prefila_id" | "inscricao_origem_id" | "cavalos_vinculados"> & { integrantes: Omit<ComandoBalcao["integrantes"][number], "id">[]; cadastros: (CadastroBalcao | CadastroPendente)[] };
 const rodeioSchema = z.strictObject({ id: uuidV7Schema });
 const recompraSchema = rodeioSchema.extend({ inscId: uuidV7Schema });
+/** Os seis números do meio: separam homônimos na lista sem mostrar o documento inteiro. */
+const trechoDoCpf = (cpf: AnyColumn) => sql<string>`substr(${cpf}, 4, 6)`;
 const pendente = (cadastro: CadastroBalcao | CadastroPendente): cadastro is CadastroPendente => cadastro.situacao === "CONFERIR";
 
 /** O cadastro do CPF contradiz o que foi informado. A tela mostra os campos e a secretaria decide pessoa por pessoa. */
@@ -172,24 +175,37 @@ export function registrarBalcao(api: FastifyInstance, banco: Banco, portalUrl: s
     } catch (erro) { return responderErro(reply, erro); }
   });
 
-  // Autocompletar da secretaria. POST porque CPF em endereço acaba em histórico e registro de acesso.
+  // Quem já laçou aqui tem cadastro próprio, conferido no balcão: ele vale mais que o do quadro social.
+  const semCadastro = notExists(banco.select({ cpf: competidores.cpf }).from(competidores).where(eq(competidores.cpf, lacadores_entidade.cpf)));
+
+  // Lista para escolher pelo nome. O banco devolve só o que ela mostra; o cadastro vem depois, na rota abaixo, só da pessoa escolhida.
   api.post("/api/v1/rodeios/:id/competidores/busca", async (request, reply) => {
-    const params = rodeioSchema.safeParse(request.params);
-    const corpo = buscaCompetidorSchema.safeParse(request.body);
-    const digitado = corpo.success ? corpo.data.busca : "";
-    const cpf = digitado.replace(/[.\-\s]/g, "");
-    const porCpf = /^\d{11}$/.test(cpf);
-    if (!params.success || !corpo.success || (!porCpf && !/\p{L}.*\p{L}.*\p{L}/u.test(digitado))) return reply.code(422).send({ erro: "Digite o CPF ou pelo menos três letras do nome." });
+    const params = rodeioSchema.safeParse(request.params), corpo = buscaCompetidorSchema.safeParse(request.body);
+    if (!params.success || !corpo.success || !/\p{L}.*\p{L}.*\p{L}/u.test(corpo.data.busca)) return reply.code(422).send({ erro: "Digite pelo menos três letras do nome." });
     const { tenantId } = await exigirSessao(banco, request, ["SECRETARIA"], params.data.id);
-    const termo = simplificarTexto(digitado), procurar = <T extends { nome: string }>(pessoas: T[]) => porCpf ? pessoas : pessoas.filter(({ nome }) => simplificarTexto(nome).includes(termo));
-    const cadastrados = await banco.select().from(competidores).where(porCpf ? eq(competidores.cpf, cpf) : undefined).orderBy(competidores.nome);
-    const doQuadro = await banco.select().from(lacadores_entidade).where(and(eq(lacadores_entidade.tenant_id, tenantId), porCpf ? eq(lacadores_entidade.cpf, cpf) : undefined)).orderBy(lacadores_entidade.nome);
-    // Quem já laçou aqui tem cadastro próprio, conferido no balcão: ele vale mais que o do quadro social.
-    const conhecidos = new Set(cadastrados.map((pessoa) => pessoa.cpf));
-    const encontradas = [
-      ...procurar(cadastrados).map((pessoa) => ({ cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: pessoa.entidade_padrao_id, responsavel_registrado: consentimentoDe(pessoa) !== undefined, do_quadro_social: false })),
-      ...procurar(doQuadro).filter((pessoa) => !conhecidos.has(pessoa.cpf)).map((pessoa) => ({ cpf: pessoa.cpf, nome: pessoa.nome, data_nascimento: pessoa.data_nascimento, genero: generoSchema.safeParse(pessoa.genero).data ?? null, entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true })),
+    const termo = simplificarTexto(corpo.data.busca), procurar = <T extends { nome: string }>(pessoas: T[]) => pessoas.filter(({ nome }) => simplificarTexto(nome).includes(termo));
+    const cadastrados = await banco.select({ nome: competidores.nome, cpf_parcial: trechoDoCpf(competidores.cpf) }).from(competidores).orderBy(competidores.nome);
+    const doQuadro = await banco.select({ nome: lacadores_entidade.nome, cpf_parcial: trechoDoCpf(lacadores_entidade.cpf) }).from(lacadores_entidade)
+      .where(and(eq(lacadores_entidade.tenant_id, tenantId), semCadastro)).orderBy(lacadores_entidade.nome);
+    const encontrados = [...procurar(cadastrados).map((pessoa) => ({ ...pessoa, do_quadro_social: false })), ...procurar(doQuadro).map((pessoa) => ({ ...pessoa, do_quadro_social: true }))];
+    return reply.header("cache-control", "no-store").send({ encontrados: encontrados.slice(0, 10) });
+  });
+
+  // POST porque CPF em endereço acaba em histórico e registro de acesso.
+  api.post("/api/v1/rodeios/:id/competidores/cadastro", async (request, reply) => {
+    const params = rodeioSchema.safeParse(request.params), corpo = consultaCadastroSchema.safeParse(request.body);
+    if (!params.success || !corpo.success) return reply.code(422).send({ erro: "Digite o CPF completo ou escolha a pessoa na lista." });
+    const { tenantId } = await exigirSessao(banco, request, ["SECRETARIA"], params.data.id), pedido = corpo.data;
+    const cadastrados = await banco.select().from(competidores)
+      .where("cpf" in pedido ? eq(competidores.cpf, pedido.cpf) : and(eq(competidores.nome, pedido.nome), eq(trechoDoCpf(competidores.cpf), pedido.cpf_parcial))).limit(2);
+    const doQuadro = await banco.select().from(lacadores_entidade).where(and(eq(lacadores_entidade.tenant_id, tenantId), semCadastro,
+      "cpf" in pedido ? eq(lacadores_entidade.cpf, pedido.cpf) : and(eq(lacadores_entidade.nome, pedido.nome), eq(trechoDoCpf(lacadores_entidade.cpf), pedido.cpf_parcial)))).limit(2);
+    const genero = (valor: string | null) => generoSchema.safeParse(valor).data ?? null;
+    const [pessoa, outra] = [
+      ...cadastrados.map((cadastro) => ({ cpf: cadastro.cpf, nome: cadastro.nome, data_nascimento: cadastro.data_nascimento, genero: genero(cadastro.genero), entidade_padrao_id: cadastro.entidade_padrao_id, responsavel_registrado: consentimentoDe(cadastro) !== undefined, do_quadro_social: false })),
+      ...doQuadro.map((lacador) => ({ cpf: lacador.cpf, nome: lacador.nome, data_nascimento: lacador.data_nascimento, genero: genero(lacador.genero), entidade_padrao_id: null, responsavel_registrado: false, do_quadro_social: true })),
     ];
-    return reply.header("cache-control", "no-store").send({ competidores: encontradas.slice(0, 10) });
+    if (outra) return reply.code(409).send({ erro: "Há mais de uma pessoa com este nome e este trecho de CPF. Digite o CPF completo." });
+    return reply.header("cache-control", "no-store").send({ competidor: pessoa ?? null });
   });
 }

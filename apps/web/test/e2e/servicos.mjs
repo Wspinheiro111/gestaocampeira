@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -41,3 +42,16 @@ export async function encerrar(servico) {
 
 /** O que a pessoa estava vendo quando o roteiro parou: endereço, títulos e avisos. Sem o que ela digitou. */
 export const naTela = async pagina => pagina.isClosed() ? "página fechada" : pagina.evaluate(() => `${location.pathname} (${document.visibilityState})\n${[...document.querySelectorAll("h1, h2, [role=alert], [role=status], dialog[open]")].map(item => item.textContent.trim()).filter(Boolean).join(" | ").slice(0, 600)}`).catch(erro => `sem resposta da página: ${erro.message}`);
+
+/**
+ * Tudo o que a tela deixou gravado no navegador, para o teste procurar sessão e dado pessoal. O papel do aparelho fica gravado de propósito e sai à parte,
+ * depois de conferir que ele só diz de quem é o aparelho. Que ele não serve de sessão quem prova é `tentativas-pin.test.ts`.
+ */
+export async function guardadoNoNavegador(pagina) {
+  const [local, ...resto] = await pagina.evaluate(() => [{ ...localStorage }, { ...sessionStorage }, document.cookie]);
+  for (const [chave, papel] of Object.entries(local)) if (chave.startsWith("gestaocampeira:aparelho:")) {
+    assert.deepEqual(Object.keys(JSON.parse(Buffer.from(papel.split(".")[1] ?? "", "base64url").toString())).sort(), ["aparelho_de", "aud", "exp", "iat", "iss", "rodeio_id"]);
+    delete local[chave];
+  }
+  return JSON.stringify([local, ...resto]);
+}

@@ -9,6 +9,7 @@ import { bancoOcupado, canchas, databaseUrl, openDatabase, preflight_checklists,
 import { registrarAcesso } from "./acesso/rotas.js";
 import { criarEmail, emailConfigSchema } from "./adapters/email.js";
 import { ErroDeSessao, exigirSessao, registrarAutenticacao } from "./auth/sessao.js";
+import { ErroDePin } from "./auth/tentativas.js";
 import { registrarMinhaEntidade } from "./gestaoctg/rotas.js";
 import { registrarRecebimento } from "./financeiro/rotas-recebimento.js";
 import { registrarPlataforma } from "./plataforma/rotas.js";
@@ -65,6 +66,7 @@ import { registrarCadastro, registrarConsultaModalidades } from "./rodeios/cadas
 import { PAPEIS_CADASTRO } from "./rodeios/mutacao.js";
 import { registrarEquipe } from "./rodeios/equipe.js";
 import { registrarOrganizacao } from "./rodeios/organizacao.js";
+import { registrarAcessosDoParque } from "./rodeios/acessos.js";
 import { registrarAuditoria } from "./rodeios/auditoria.js";
 import { registrarPainel } from "./rodeios/painel.js";
 import { registrarPatrocinadores } from "./rodeios/patrocinadores.js";
@@ -167,6 +169,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       statusCode: 429, erro: "Muitas tentativas. Aguarde um minuto.",
     }) });
     api.setErrorHandler((erro, request, reply) => {
+      if (erro instanceof ErroDePin) return reply.header("retry-after", String(erro.esperaSegundos)).code(erro.statusCode).send({ erro: erro.message });
       if (erro instanceof ErroDeSessao || erro instanceof ErroDeComputador || erro instanceof ErroDocumento) return reply.code(erro.statusCode).send({ erro: erro.message });
       if (typeof erro === "object" && erro !== null && "statusCode" in erro && typeof erro.statusCode === "number"
           && erro.statusCode >= 400 && erro.statusCode < 500) {
@@ -238,6 +241,7 @@ export async function criarApi(entrada: ConfiguracaoApi) {
       await registrarImpressoes(api, db, configuracao.portalUrl, configuracao.perfilTermico, entrada.enviarImpressora);
       registrarDecisoesOnline(api, db);
       registrarEncerramento(api, db);
+      registrarAcessosDoParque(api, db, configuracao.jwtSecret);
     }
     if (configuracao.servico === "NUVEM") {
       api.get("/api/v1/rodeios", async (request, reply) => {

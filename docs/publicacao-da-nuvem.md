@@ -73,6 +73,8 @@ A versão nova é baixada e compilada com a antiga no ar. Só então o sistema p
 
 Se a versão nova não ligar, a antiga volta sozinha com o banco de antes, e o comando mostra os registros do que falhou. Se a luz cair no meio, `sudo nuvem ligar` termina a volta.
 
+**A nuvem primeiro e o computador do parque logo em seguida**, com `sudo campeira atualizar`, antes de iniciar o próximo rodeio. Um parque mais novo que a nuvem pode ficar com o envio parado até ela ser atualizada.
+
 **Não publique durante um rodeio.** O computador do parque segue sem a nuvem, mas a inscrição online e o portal param nesse intervalo.
 
 ### Cópias de segurança

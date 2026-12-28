@@ -66,7 +66,7 @@ export function Equipe() {
   const ativas = consultaCanchas.dados?.canchas.filter(({ ativa }) => ativa === 1).length ?? 0, faltas = dados && consultaCanchas.dados ? faltasDaEquipe(dados.equipe, ativas) : [];
   const edita = dados?.pode_editar === true, parado = ocupado || !conectado;
   return <section aria-label="Equipe"><div className="titulo-acao"><h2>Equipe</h2>{edita && aberta === null && <button type="button" className="principal" disabled={parado} onClick={() => setAberta({ id: "", tela: "DADOS" })}>Incluir pessoa</button>}</div>
-    <p>A equipe é da entidade e vale para todos os rodeios dela. {!aberto && "O Hub já levou a equipe do dia do início: o que mudar aqui não chega ao parque neste rodeio."}</p>
+    <p>A equipe é da entidade e vale para todos os rodeios dela. {!aberto && "Com o parque na internet, tirar ou devolver um acesso e trocar um PIN chegam lá em instantes. Pessoa nova e mudança de função só valem no próximo rodeio."}</p>
     {dados && !edita && <p className="dica">Quem altera a equipe: {quemFaz("EQUIPE")}.</p>}
     <EstadoLeitura consultas={[consulta]}>{dados && <>
       {faltas.length > 0 && aberto && <ul className="faltas" aria-label="O que falta na equipe">{faltas.map((texto) => <li key={texto}>{texto}</li>)}</ul>}

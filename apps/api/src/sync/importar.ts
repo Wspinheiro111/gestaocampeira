@@ -24,7 +24,13 @@ export async function importarSnapshot(tx: Transacao, snapshot: SnapshotRodeio):
     }
   }
   await incluir([snapshot.tenant], { consultar: async (id) => tx.select().from(tenants).where(eq(tenants.id, id)), gravar: async (row) => tx.insert(tenants).values(row), atualizar: async (row) => tx.update(tenants).set(row).where(eq(tenants.id, row.id)) });
-  await incluir(snapshot.usuarios, { consultar: async (id) => tx.select().from(usuarios).where(eq(usuarios.id, id)), gravar: async (row) => tx.insert(usuarios).values(row), atualizar: async (row) => tx.update(usuarios).set(row).where(eq(usuarios.id, row.id)) });
+  // No parque só se entra com o PIN: senha que venha numa carga antiga fica de fora. O PIN de quem está sem acesso não vem, mas o que já está aqui continua, porque o acesso pode ser devolvido no parque.
+  const equipe: typeof snapshot.usuarios = [];
+  for (const pessoa of snapshot.usuarios) {
+    const [atual] = pessoa.ativo === 1 ? [pessoa] : await tx.select().from(usuarios).where(eq(usuarios.id, pessoa.id));
+    equipe.push({ ...pessoa, password_hash: null, pin_cancha_hash: atual?.pin_cancha_hash ?? null });
+  }
+  await incluir(equipe, { consultar: async (id) => tx.select().from(usuarios).where(eq(usuarios.id, id)), gravar: async (row) => tx.insert(usuarios).values(row), atualizar: async (row) => tx.update(usuarios).set(row).where(eq(usuarios.id, row.id)) });
   await incluir(snapshot.entidades, { consultar: async (id) => tx.select().from(entidades_tradicionalistas).where(eq(entidades_tradicionalistas.id, id)), gravar: async (row) => tx.insert(entidades_tradicionalistas).values(row),
     atualizar: async (row) => tx.update(entidades_tradicionalistas).set(row).where(eq(entidades_tradicionalistas.id, row.id)) });
   // Quem foi cadastrado neste balcão pode ter outro identificador na nuvem. Aqui continua valendo o do Hub, que a nuvem sabe traduzir.

@@ -8,6 +8,7 @@ import { escreverAncora, estadoNarradorSchema, uuidV7Schema } from "@gestao-camp
 import type { EstadoNarrador } from "@gestao-campeira/contracts";
 import { acompanharCancha } from "../../../lib/acompanhar-cancha";
 import type { Acompanhamento } from "../../../lib/acompanhar-cancha";
+import { entrarComPin } from "../../../lib/acesso-pin";
 import { ehRegistro, origemDoHub, requisitar } from "../../../lib/api";
 import { buscarContingencia, csvDoUltimoRetrato, nomeArquivo, salvarArquivo } from "../../../lib/contingencia-narrador";
 import { criarPedido, enviarPedido, idDispositivo, montarPainel } from "../../../lib/fila-narrador";
@@ -33,7 +34,7 @@ function Acesso({ canchaId, rodeio, aviso, aoEntrar }: { canchaId: string; rodei
     try {
       if (!uuidV7Schema.safeParse(canchaId).success || !uuidV7Schema.safeParse(rodeio).success) throw new Error("O endereço da cancha está incompleto. Peça outro link à organização.");
       const hub = origemDoHub();
-      const login = await requisitar("/api/v1/auth/login-pin", undefined, { rodeio_id: rodeio, pin: informado }, hub, AbortSignal.timeout(10_000));
+      const login = await entrarComPin(rodeio, informado, { base: hub, sinal: AbortSignal.timeout(10_000) });
       if (!ehRegistro(login) || typeof login.token !== "string" || !["NARRADOR", "DIRETOR_CAMPEIRO"].includes(String(login.papel))) throw new Error("Este PIN não pertence ao narrador nem à direção campeira.");
       aoEntrar({ token: login.token, hub });
     } catch (falha) { setErro(falha instanceof Error ? falha.message : "Não foi possível entrar."); setOcupado(false); }

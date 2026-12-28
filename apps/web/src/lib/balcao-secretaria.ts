@@ -1,11 +1,13 @@
 import { v7 } from "uuid";
 import { z } from "zod";
-import { TERMO_RESPONSAVEL, calculateAgeOnDate, campoCadastroSchema, cpfSchema, dateCivilSchema } from "@gestao-campeira/contracts";
-import type { DecisaoCadastro, MetodoBalcao, ModalidadeRodeio, PreviaBalcao, competidorBalcaoSchema, membroInscricaoSchema } from "@gestao-campeira/contracts";
+import { TERMO_RESPONSAVEL, calculateAgeOnDate, campoCadastroSchema, competidorBalcaoSchema, cpfSchema, dateCivilSchema } from "@gestao-campeira/contracts";
+import type { DecisaoCadastro, MetodoBalcao, ModalidadeRodeio, PreviaBalcao, membroInscricaoSchema } from "@gestao-campeira/contracts";
 import { ErroHttp, requisitar, TEXTO_SERVICO } from "./api";
 import type { Servico } from "./api";
 
 export type Competidor = z.infer<typeof competidorBalcaoSchema>;
+/** Resposta da consulta de uma pessoa: nulo quando ninguém daqui tem esse cadastro. */
+export const cadastroLidoSchema = z.object({ competidor: competidorBalcaoSchema.nullable() });
 export type Categoria = Pick<ModalidadeRodeio["categorias"][number], "id" | "nome" | "idade_min" | "idade_max" | "genero" | "exige_responsavel_menor">;
 type Membro = z.infer<typeof membroInscricaoSchema>;
 export type Responsavel = { nome: string; cpf: string; telefone: string; mascarar: boolean; aceite_em: string | null };
@@ -176,8 +178,8 @@ export async function enviarAoHub<T>(pedido: PedidoBalcao<T>, token: string, bas
   } catch (falha) {
     if (falha instanceof ErroHttp && falha.status < 500 && falha.status !== 408 && falha.status !== 429)
       return { tipo: "RECUSADO", status: falha.status, mensagem: falha.message, conferir: recusaSchema.safeParse(falha.corpo).data?.conferir ?? [], campos: camposSchema.safeParse(falha.corpo).data?.campos ?? [] };
-    // Repetir sozinho um PIN gastaria as poucas tentativas por minuto. O limite barra o pedido antes de qualquer gravação.
-    if (pedido.comPin && falha instanceof ErroHttp && falha.status === 429) return { tipo: "RECUSADO", status: 429, mensagem: "Muitas assinaturas seguidas. Espere um minuto e tente de novo.", conferir: [], campos: [] };
+    // Repetir sozinho um PIN gastaria as poucas tentativas que a pessoa tem. O limite barra o pedido antes de qualquer gravação.
+    if (pedido.comPin && falha instanceof ErroHttp && falha.status === 429) return { tipo: "RECUSADO", status: 429, mensagem: falha.message, conferir: [], campos: [] };
     return { tipo: "INCERTO", mensagem: falha instanceof ErroHttp ? falha.message : `${TEXTO_SERVICO[servico].quem} não respondeu.` };
   }
 }

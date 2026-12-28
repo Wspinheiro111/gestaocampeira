@@ -8,7 +8,7 @@ const COMISSAO = ["DIRETOR_CAMPEIRO", "JUIZ_CHEFE"] as const, DIRECAO = ["PATRAO
 /** Quem pode o quê. A API confere de novo em cada pedido; aqui serve para a tela dizer quem chamar em vez de oferecer um botão que será recusado. */
 const QUEM = {
   SORTEAR: ["DIRETOR_CAMPEIRO"], CONFERIR: COMISSAO, PREMIAR: COMISSAO, RACHA: DIRECAO, PORTEIRA: DIRECAO, ENCERRAR: DIRECAO,
-  CHUVA: TESOURARIA, FECHAMENTO: TESOURARIA, AUDITORIA: DIRECAO, CADASTRO: DIRECAO, EQUIPE: ["PATRAO"],
+  CHUVA: TESOURARIA, FECHAMENTO: TESOURARIA, AUDITORIA: DIRECAO, ACESSOS: [...DIRECAO, "JUIZ_CHEFE"], CADASTRO: DIRECAO, EQUIPE: ["PATRAO"],
 } as const satisfies Record<string, readonly Papel[]>;
 export type Acao = keyof typeof QUEM;
 export const PAPEIS_PAINEL = ["PATRAO", "DIRETOR_CAMPEIRO", "JUIZ_CHEFE", "TESOUREIRO"] as const satisfies readonly Papel[];

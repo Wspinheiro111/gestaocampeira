@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { v7 } from "uuid";
-import { C1, DUELO, INDIVIDUAL, PINS, RODEIO, montarAmbiente } from "./ambiente.mjs";
+import { C1, DUELO, INDIVIDUAL, PINS, RODEIO, VP, montarAmbiente } from "./ambiente.mjs";
 
 // Painel do rodeio com nuvem, Hub e web reais: do sorteio ao encerramento, passando por W.O., divergência, revisão, finais, racha, premiação e pagamento.
 const ambiente = await montarAmbiente("painel", { preparar: db => {
@@ -76,7 +76,7 @@ try {
 
   // Recarregar pede o PIN outra vez e volta ao mesmo lugar. Quem segue é o juiz chefe.
   await mesa.reload(); await abrirPainel(mesa, PINS.JUIZ_CHEFE); await mesa.getByRole("heading", { name: `${PROVA}: 1ª volta classificatória` }).waitFor();
-  assert.deepEqual(await mesa.getByRole("navigation", { name: "Áreas do painel" }).getByRole("button").allTextContents(), ["Provas", "Prêmios"]);
+  assert.deepEqual(await mesa.getByRole("navigation", { name: "Áreas do painel" }).getByRole("button").allTextContents(), ["Provas", "Jurados", "Prêmios"]);
   const [laçador] = consultar("hub", "select nome from competidores where id = ?", divergente.competidor_atual_id);
   await mesa.getByRole("region", { name: "Resultados divergentes" }).getByRole("button", { name: `Decidir a armada 2 de ${laçador.nome}` }).click();
   const revisao = mesa.locator(".linha-revisao"); await revisao.getByText("Chegou diferente:", { exact: false }).waitFor(); await capturar(mesa, "6-divergencia");
@@ -102,6 +102,22 @@ try {
   assert.equal(enviados.length, 2); assert.deepEqual(enviados[0], enviados[1]);
   assert.equal(consultar("hub", "select count(*) as total from homologacao_pin where acao = 'HOMOLOGAR_VOLTA'")[0].total, 1);
   await prova.getByText("Quem decide: diretor campeiro.").first().waitFor(); assert.equal(await mesa.getByRole("button", { name: `Sortear a ordem de ${PROVA}` }).count(), 0); await capturar(mesa, "8-finais");
+
+  // Um jurado sai no meio do rodeio: o tablet dele deixa a cancha na hora, o PIN para de valer e só volta quando a comissão devolve.
+  const barraDeAreas = mesa.getByRole("navigation", { name: "Áreas do painel" });
+  const tablet = await (await ambiente.novoAparelho()).newPage(); await tablet.goto(`${origemWeb}/jurado/${VP}/operacao?rodeio=${RODEIO}`);
+  const entrarNoTablet = () => entrar(tablet, PINS.JUIZ_VP, "Consultar cancha", "PIN do jurado"), antigo = await entrarNoTablet(); await tablet.getByRole("heading", { name: "Fila deste aparelho" }).waitFor();
+  const [dispensado] = consultar("hub", "select id, nome from usuarios where id = ?", JSON.parse(Buffer.from(antigo.split(".")[1], "base64url").toString()).sub);
+  await barraDeAreas.getByRole("button", { name: "Jurados" }).click(); const jurado = mesa.getByRole("listitem").filter({ has: mesa.getByRole("heading", { name: dispensado.nome, level: 3 }) });
+  await jurado.getByText("Com acesso").waitFor(); await jurado.getByRole("button", { name: `Tirar o acesso de ${dispensado.nome}` }).click(); await capturar(mesa, "8a-tirar-acesso"); await semRolagemLateral(mesa, "jurados");
+  await assinar(jurado, "Tirar o acesso agora", "Deixou a cancha e não volta hoje", "999999"); await jurado.getByRole("alert").getByText("PIN inválido", { exact: false }).waitFor(); assert.equal(consultar("hub", "select ativo from usuarios where id = ?", dispensado.id)[0].ativo, 1);
+  await jurado.getByLabel("Seu PIN").fill(PINS.JUIZ_CHEFE); await jurado.getByRole("button", { name: "Tirar o acesso agora" }).click(); await recado(mesa, `${dispensado.nome} está sem acesso`);
+  await tablet.getByText("A sessão foi recusada pelo Hub.", { exact: false }).waitFor({ timeout: 5000 }); assert.equal(await entrarNoTablet(), null); await capturar(tablet, "8b-tablet-sem-acesso");
+  await jurado.getByText("Deixou a cancha e não volta hoje", { exact: false }).waitFor(); await capturar(mesa, "8c-sem-acesso");
+  await esperar(() => consultar("nuvem", "select ativo from usuarios where id = ?", dispensado.id)[0].ativo === 0, "a nuvem receber o corte");
+  await jurado.getByRole("button", { name: `Devolver o acesso de ${dispensado.nome}` }).click(); await assinar(jurado, "Devolver o acesso", "Voltou a trabalhar na cancha", PINS.JUIZ_CHEFE); await recado(mesa, `${dispensado.nome} já pode entrar de novo`); await jurado.getByText("Com acesso").waitFor();
+  const novo = await entrarNoTablet(); assert.ok(novo && novo !== antigo); await tablet.getByRole("heading", { name: "Fila deste aparelho" }).waitFor(); await tablet.close();
+  await barraDeAreas.getByRole("button", { name: "Provas" }).click(); await prova.waitFor();
 
   // Final da Força A: as duas equipes racham. O pote é digitado por quem assina.
   await mesa.getByRole("button", { name: "Sair" }).click(); await abrirPainel(mesa, PINS.DIRETOR);
@@ -163,5 +179,5 @@ try {
   assert.equal(await celular.getByRole("button", { name: /^Revisar armada/ }).count(), 0);
   assert.deepEqual([a1, a2].map(({ codigo }) => consultar("hub", "select p.por_acordo_racha as racha from premiacoes_homologadas p join inscricoes i on i.id = p.inscricao_id where i.codigo_formacao = ?", codigo)[0].racha), [1, 1]);
   assert.deepEqual(ambiente.errosPagina, []);
-  console.log("Painel do rodeio: sorteio, W.O., divergência, revisão, homologação com resposta perdida, racha, campeã, premiação, pagamento, auditoria, queda do Hub e encerramento conferidos.");
+  console.log("Painel do rodeio: sorteio, W.O., divergência, revisão, homologação com resposta perdida, acesso de jurado tirado e devolvido, racha, campeã, premiação, pagamento, auditoria, queda do Hub e encerramento conferidos.");
 } catch (erro) { await ambiente.falhou(); throw erro; } finally { await ambiente.fechar(); }

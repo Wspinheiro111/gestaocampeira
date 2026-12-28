@@ -144,9 +144,13 @@ it("crédito parcial fecha a conta sem sobra nem falta", async () => {
 
 it("devolução de um pedaço do pagamento diminui o crédito e continua para a tesouraria conferir", async () => {
   const caso = await comDupla(2), { op, partes: [, segunda] } = caso;
+  const antes = (await fechamento(op.cloud)).saldo.realizado_centavos;
   expect(await avisarPagamento(op.cloud, segunda.id, segunda.valor, "CONFERIR", 5_000)).toBe("CONFERIR");
   await op.receber();
   expect(await op.retrato(op.nuvem)).toEqual(await op.retrato(op.local));
+  // O saldo já desconta a parte da entidade, igual nos dois lados e antes de qualquer baixa.
+  const saiu = Math.round(12_000 * 5_000 / segunda.valor);
+  for (const lado of [op.hub, op.cloud]) expect((await fechamento(lado)).saldo.realizado_centavos).toBe(antes - saiu);
   // A equipe continua paga e na prova: devolver um pedaço por acordo não é deixar de pagar.
   expect((await fechamento(op.hub)).avisos.map(({ codigo }) => codigo)).not.toContain("ESTORNO_SEM_DECISAO");
   const restou = 12_000 + Math.min(12_000, segunda.valor - 5_000);

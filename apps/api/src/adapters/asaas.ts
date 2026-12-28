@@ -21,7 +21,8 @@ const cobrancaSchema = z.object({ id: idSchema, deleted: z.boolean().optional(),
 const listaSchema = z.object({ data: z.array(cobrancaSchema) });
 const pixSchema = z.object({ payload: z.string().trim().min(20).max(2_000) });
 const splitSchema = z.object({ id: z.string().nullish(), walletId: z.string().nullish(), status: z.string().nullish() });
-const devolucaoSchema = z.object({ status: z.string().nullish(), value: z.number().finite().nonnegative().nullish() });
+const devolucaoSchema = z.object({ status: z.string().nullish(), value: z.number().finite().nonnegative().nullish(),
+  refundedSplits: z.array(z.object({ value: z.number().finite().nonnegative().nullish(), done: z.boolean().nullish() })).nullish() });
 const avisoSchema = z.object({
   id: idSchema, event: z.string().trim().min(1).max(120),
   payment: z.object({ id: idSchema, value: z.number().finite().nonnegative(), netValue: z.number().finite().nullish(), externalReference: z.string().nullish(), status: z.string().nullish(), split: z.array(splitSchema).nullish(), refunds: z.array(devolucaoSchema).nullish(),
@@ -31,6 +32,12 @@ const avisoSchema = z.object({
 
 const emReais = (centavos: number) => Number((centavos / 100).toFixed(2));
 const emCentavos = (reais: number) => Math.round(reais * 100);
+/** O único repasse de uma cobrança é o do CTG. No Asaas a devolução parcial só mexe nele quando quem devolveu pediu; senão, sai da conta da plataforma. */
+function daEntidade(devolucoes: readonly z.infer<typeof devolucaoSchema>[]): number | null {
+  const feitas = devolucoes.filter(({ status }) => status === "DONE");
+  if (feitas.some(({ refundedSplits }) => !refundedSplits)) return null;
+  return feitas.flatMap(({ refundedSplits }) => refundedSplits ?? []).reduce((soma, { value, done }) => soma + (done ? emCentavos(value ?? 0) : 0), 0);
+}
 
 /** O Asaas repete no cabeçalho o token combinado na criação do webhook. */
 export function conferirTokenAsaas(cabecalhos: IncomingHttpHeaders, token: string): void {
@@ -80,7 +87,7 @@ export function criarAsaas({ chamar, tokenWebhook }: { chamar: ChamarAsaas; toke
       const aviso = avisoSchema.safeParse(conteudo);
       if (!aviso.success) throw new AvisoIlegivel();
       const { id, event, payment, additionalInfo } = aviso.data;
-      if (!payment) return { evento_id: id, tipo: event, sentido: "INFORMATIVO", gateway_payment_id: null, referencia: null, valor_centavos: null, liquido_centavos: null, estornado_centavos: null, repasses: [], plano: null, disponivel: false, disponivel_em: null, divisao: null };
+      if (!payment) return { evento_id: id, tipo: event, sentido: "INFORMATIVO", gateway_payment_id: null, referencia: null, valor_centavos: null, liquido_centavos: null, estornado_centavos: null, estornado_entidade_centavos: null, repasses: [], plano: null, disponivel: false, disponivel_em: null, divisao: null };
       // Baixa manual em dinheiro não passou pelo provedor e não teve repasse: alguém precisa conferir.
       const sentido = payment.status === "RECEIVED_IN_CASH" ? "CONFERIR" : SENTIDOS[event] ?? "INFORMATIVO";
       return {
@@ -88,6 +95,7 @@ export function criarAsaas({ chamar, tokenWebhook }: { chamar: ChamarAsaas; toke
         valor_centavos: emCentavos(payment.value), liquido_centavos: typeof payment.netValue === "number" ? emCentavos(payment.netValue) : null,
         // Devolução pedida e ainda não feita não conta: o dinheiro continua com a entidade.
         estornado_centavos: payment.refunds ? payment.refunds.reduce((soma, { status, value }) => soma + (status === "DONE" ? emCentavos(value ?? 0) : 0), 0) : null,
+        estornado_entidade_centavos: daEntidade(payment.refunds ?? []),
         plano: payment.installment ? { parcela: payment.installmentNumber ?? null } : null, disponivel: sentido === "PAGO" && event === "PAYMENT_RECEIVED", disponivel_em: null, divisao: null,
         repasses: (payment.split ?? []).flatMap((item) => {
           // O aviso de liquidação aponta qual repasse foi pago; os outros do mesmo pagamento podem estar esperando.

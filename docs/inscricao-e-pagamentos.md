@@ -68,7 +68,7 @@ Cada prova aceita lotes com data final e preço da equipe pela internet. Vale o 
 | Pago, valor diferente | Nada muda (`CONFERIR`) | Nada muda (`CONFERIR`) |
 | Pago depois do rodeio encerrado | Só o lançamento fica pago (`APLICADO`), e o fechamento lista a devolução devida | Igual |
 | Estorno total | Novo lançamento `ESTORNO`; o original fica `ESTORNADO`, e a inscrição também | Só os lançamentos (`AGUARDANDO_HUB`) |
-| Estorno parcial | `CONFERIR`. A cobrança continua `PAGO` e guarda quanto já voltou em `estornado_centavos`, que sai do crédito por chuva | Igual |
+| Estorno parcial | `CONFERIR`. A cobrança continua `PAGO` e guarda quanto já voltou em `estornado_centavos`, que sai do crédito por chuva, e quanto disso saiu do CTG em `estornado_entidade_centavos`, que sai do saldo | Igual |
 | Aviso de pagamento ou de dinheiro liberado com valor diferente do cobrado | `CONFERIR`, sem mudar o lançamento | `CONFERIR` |
 | Contestação de cartão, baixa manual em dinheiro, segunda cobrança para a mesma inscrição | `CONFERIR` | `CONFERIR` |
 | Cobrança cancelada | Cobrança e inscrição canceladas | Só a cobrança (`AGUARDANDO_HUB`) |

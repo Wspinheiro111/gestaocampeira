@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, max } from "drizzle-orm";
 import { fechamentoFinanceiroSchema, lancamentoFinanceiroSchema, modeloCobrancaSchema } from "@gestao-campeira/contracts";
 import type { FechamentoFinanceiro, LancamentoFinanceiro } from "@gestao-campeira/contracts";
-import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, rodeioEmCurso, situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
+import { consolidarFechamento, efeitoNoSaldo, liquidoQueRestou, pagamentoSemProva, rodeioEmCurso, situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
 import { audit_logs, hub_sync_receipts, inscricoes, modalidades, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
 import type { ErpWebhookAdapter } from "../adapters/erp.js";
 import { conferirTurno } from "../caixa/turno.js";
@@ -27,7 +27,7 @@ function levantarAvisos({ status, lancamentos, pagamentos, mantidas, doProvedor,
   // Quem pagou em partes tem vários lançamentos: a equipe conta uma vez só.
   const codigos = (itens: readonly LancamentoDoRodeio[]) => [...new Set(itens.flatMap(({ inscricao }) => inscricao ? [inscricao] : []))];
   const avisar = (codigo: Aviso["codigo"], exige_acao: boolean, itens: readonly LancamentoDoRodeio[], mensagem: string) => {
-    if (itens.length) avisos.push({ codigo, exige_acao, mensagem, valor_centavos: somar(itens.map((item) => item.valor_liquido_ctg_centavos)), inscricoes: codigos(itens), aviso_provedor_id: null });
+    if (itens.length) avisos.push({ codigo, exige_acao, mensagem, valor_centavos: somar(itens.map(liquidoQueRestou)), inscricoes: codigos(itens), aviso_provedor_id: null });
   };
   const semDecisao = lancamentos.filter((item) => pagamentoSemProva(item, status) === "SEM_DECISAO"), aDevolver = lancamentos.filter((item) => pagamentoSemProva(item, status) === "A_DEVOLVER");
   avisar("PAGAMENTO_SEM_DECISAO", true, semDecisao, `${plural(semDecisao.length, "pagamento online espera", "pagamentos online esperam")} a secretaria incluir a equipe na prova ou marcar para devolução.`);

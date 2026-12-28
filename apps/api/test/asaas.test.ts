@@ -275,11 +275,15 @@ it("guarda quanto já voltou em uma devolução parcial, contando só o que foi 
   if (!transacao) throw new Error("Transação ausente.");
   expect((await avisar(evento("PAYMENT_RECEIVED", transacao.id))).json().situacao).toBe("APLICADO");
   const devolver = async (refunds: object[]) => { expect((await avisar(evento("PAYMENT_PARTIALLY_REFUNDED", transacao.id, { refunds }))).json().situacao).toBe("CONFERIR"); return (await online())[0]; };
-  const feita = (value: number) => ({ dateCreated: "2026-12-22 10:00:00", status: "DONE", value, description: null, refundedSplits: [] });
+  const feita = (value: number) => ({ dateCreated: "2026-12-22 10:00:00", status: "DONE", value, description: null, refundedSplits: [] as { id: string; value: number; done: boolean }[] });
   expect(await devolver([{ ...feita(20), status: "PENDING" }])).toMatchObject({ status: "PAGO", estornado_centavos: 0 });
-  expect(await devolver([feita(20)])).toMatchObject({ status: "PAGO", estornado_centavos: 2_000 });
+  expect(await devolver([feita(20)])).toMatchObject({ status: "PAGO", estornado_centavos: 2_000, estornado_entidade_centavos: 0 });
   expect(await devolver([feita(20), feita(10.5)])).toMatchObject({ estornado_centavos: 3_050 });
+  // Só sai da entidade o que o Asaas diz ter tirado do repasse dela, e depois de tirado.
+  const comRepasse = (done: boolean) => [feita(20), { ...feita(10.5), refundedSplits: [{ id: "split_1", value: 10, done }] }];
+  expect(await devolver(comRepasse(false))).toMatchObject({ estornado_centavos: 3_050, estornado_entidade_centavos: 0 });
+  expect(await devolver(comRepasse(true))).toMatchObject({ estornado_centavos: 3_050, estornado_entidade_centavos: 1_000 });
   // Aviso antigo que chega depois não diminui o que já voltou.
-  expect(await devolver([feita(20)])).toMatchObject({ estornado_centavos: 3_050 });
+  expect(await devolver([feita(20)])).toMatchObject({ estornado_centavos: 3_050, estornado_entidade_centavos: 1_000 });
   expect((await banco.db.select().from(inscricoes).where(eq(inscricoes.id, transacao.inscricao_id ?? "")))[0]).toMatchObject({ status_pagamento: "PAGO", valor_pago_centavos: 10_000 });
 });

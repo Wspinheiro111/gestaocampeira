@@ -112,6 +112,9 @@ it("guarda a devolução parcial só no que veio da internet, sem diminuir nem p
   await client.execute({ sql: mudar, args: [2_000, alvo] });
   for (const valor of [1_999, 5_300, -1, 2_000.5]) await recusa(mudar, [valor, alvo], motivo);
   await client.execute({ sql: mudar, args: [5_299, alvo] });
+  const daEntidade = "UPDATE transacoes_financeiras SET estornado_entidade_centavos = ? WHERE id = ?";
+  await client.execute({ sql: daEntidade, args: [1_000, alvo] });
+  for (const valor of [999, 5_300, -1, 1_000.5]) await recusa(daEntidade, [valor, alvo], motivo);
   const balcao = novo(33), inscricao = String((await client.execute({ sql: "SELECT inscricao_id FROM transacoes_financeiras WHERE id = ?", args: [alvo] })).rows[0]?.inscricao_id);
   await client.execute({ sql: "INSERT INTO transacoes_financeiras (id, client_mutation_id, tenant_id, rodeio_id, inscricao_id, tipo, origem, metodo, valor_bruto_centavos, valor_liquido_ctg_centavos, status, created_at) VALUES (?, ?, ?, ?, ?, 'INSCRICAO', 'SECRETARIA', 'PIX', 5000, 5000, 'PAGO', ?)", args: [balcao, novo(133), tenant, rodeio, inscricao, agora] });
   await recusa(mudar, [1, balcao], motivo);

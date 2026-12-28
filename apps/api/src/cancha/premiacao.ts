@@ -86,9 +86,9 @@ async function referenciaDoCadastro(tx: Transacao, modalidade: typeof modalidade
   const porColocacao = (valores: Record<string, number>) => new Map(Object.entries(valores).flatMap(([colocacao, valor]) => /^[1-9]\d?$/.test(colocacao) ? [[Number(colocacao), valor] as const] : []));
   const base = { tipo, quantidade_forcas: regras.forcas.length };
   if (tipo === "VALOR_FIXO") return { ...base, arrecadado_liquido_centavos: null, pote_centavos: null, colocacoes: [...porColocacao(valores_fixos_centavos ?? {})].sort(([a], [b]) => a - b).map(([colocacao, valor_centavos]) => ({ colocacao, valor_centavos })) };
-  const recebidos = await tx.select({ valor: transacoes_financeiras.valor_liquido_ctg_centavos }).from(transacoes_financeiras).innerJoin(inscricoes, eq(inscricoes.id, transacoes_financeiras.inscricao_id))
+  const recebidos = await tx.select({ valor: transacoes_financeiras.valor_liquido_ctg_centavos, devolvido: transacoes_financeiras.estornado_entidade_centavos }).from(transacoes_financeiras).innerJoin(inscricoes, eq(inscricoes.id, transacoes_financeiras.inscricao_id))
     .where(and(eq(inscricoes.modalidade_id, modalidade.id), eq(inscricoes.status_pagamento, "PAGO"), eq(transacoes_financeiras.tenant_id, modalidade.tenant_id), inArray(transacoes_financeiras.tipo, ["INSCRICAO", "RECOMPRA"]), eq(transacoes_financeiras.status, "PAGO")));
-  const arrecadado = Number(recebidos.reduce((soma, { valor }) => soma + BigInt(valor), 0n));
+  const arrecadado = Number(recebidos.reduce((soma, { valor, devolvido }) => soma + BigInt(valor - devolvido), 0n));
   const distribuicao = porColocacao(distribuicao_percentual ?? {});
   if (percentual_pote === undefined || distribuicao.size !== Object.keys(distribuicao_percentual ?? {}).length) return null;
   const { poteCentavos, colocacoes } = calculatePremiacaoPercentual(arrecadado, percentual_pote, distribuicao);

@@ -738,6 +738,8 @@ export const origemTransacaoSchema = z.enum(["ONLINE", "SECRETARIA"]);
 export const lancamentoFinanceiroSchema = z.object({
   tipo: tipoTransacaoSchema, origem: origemTransacaoSchema, metodo: metodoPagamentoSchema, status: statusPagamentoSchema,
   valor_bruto_centavos: centavosSchema, taxa_plataforma_centavos: centavosSchema, taxa_gateway_centavos: centavosSchema, valor_liquido_ctg_centavos: centavosSchema,
+  /** Já devolvido de um pagamento que continua pago, e quanto disso saiu da entidade. */
+  estornado_centavos: centavosSchema, estornado_entidade_centavos: centavosSchema,
   /** Cartão pela internet: quando o provedor liberou o dinheiro. Nulo quer dizer pago, mas ainda por cair. */
   disponivel_em: utcTimestampSchema.nullable(),
   modalidade_id: uuidV7Schema.nullable(), status_inscricao: statusPagamentoSchema.nullable(),

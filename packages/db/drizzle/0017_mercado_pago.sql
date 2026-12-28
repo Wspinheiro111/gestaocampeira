@@ -237,12 +237,16 @@ BEGIN SELECT RAISE(ABORT, 'Registro protegido: exclusao fisica proibida'); END;
 -- Devolucao de so um pedaco: o pagamento continua pago e guarda quanto ja voltou. O estorno inteiro continua mudando o status.
 ALTER TABLE `transacoes_financeiras` ADD `estornado_centavos` integer DEFAULT 0 NOT NULL;
 --> statement-breakpoint
+ALTER TABLE `transacoes_financeiras` ADD `estornado_entidade_centavos` integer DEFAULT 0 NOT NULL;
+--> statement-breakpoint
 CREATE TRIGGER trg_transacoes_financeiras_estornado_insert BEFORE INSERT ON transacoes_financeiras
 WHEN typeof(NEW.estornado_centavos) <> 'integer' OR NEW.estornado_centavos NOT BETWEEN 0 AND max(0, NEW.valor_bruto_centavos) OR (NEW.estornado_centavos > 0 AND NEW.origem <> 'ONLINE')
+  OR typeof(NEW.estornado_entidade_centavos) <> 'integer' OR NEW.estornado_entidade_centavos NOT BETWEEN 0 AND max(0, min(NEW.estornado_centavos, NEW.valor_liquido_ctg_centavos))
 BEGIN SELECT RAISE(ABORT, 'Devolucao parcial invalida'); END;
 --> statement-breakpoint
-CREATE TRIGGER trg_transacoes_financeiras_estornado_update BEFORE UPDATE OF estornado_centavos ON transacoes_financeiras
+CREATE TRIGGER trg_transacoes_financeiras_estornado_update BEFORE UPDATE OF estornado_centavos, estornado_entidade_centavos ON transacoes_financeiras
 WHEN typeof(NEW.estornado_centavos) <> 'integer' OR NEW.estornado_centavos NOT BETWEEN OLD.estornado_centavos AND max(0, NEW.valor_bruto_centavos) OR (NEW.estornado_centavos > 0 AND NEW.origem <> 'ONLINE')
+  OR typeof(NEW.estornado_entidade_centavos) <> 'integer' OR NEW.estornado_entidade_centavos NOT BETWEEN OLD.estornado_entidade_centavos AND max(0, min(NEW.estornado_centavos, NEW.valor_liquido_ctg_centavos))
 BEGIN SELECT RAISE(ABORT, 'Devolucao parcial invalida'); END;
 --> statement-breakpoint
 -- Antes, o aviso de que o dinheiro do cartao caiu ficava so no registro do aviso. Quem ja recebeu passa a constar como recebido, com a data do primeiro aviso.

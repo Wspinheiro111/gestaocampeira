@@ -446,6 +446,8 @@ export const transacoes_financeiras = sqliteTable("transacoes_financeiras", {
   disponivel_em: text("disponivel_em"),
   // Migração 0017: quanto o provedor já devolveu de um pagamento que continua pago. O estorno inteiro muda o status.
   estornado_centavos: integer("estornado_centavos").notNull().default(0),
+  // Quanto dessa devolução saiu da parte da entidade; o resto saiu da plataforma ou do provedor.
+  estornado_entidade_centavos: integer("estornado_entidade_centavos").notNull().default(0),
 }, (t) => [
   check("ck_transacoes_financeiras_client_mutation_id_1", sql`length(client_mutation_id) = 36 AND client_mutation_id GLOB '[0-9a-f]*' AND substr(client_mutation_id,9,1) = '-' AND substr(client_mutation_id,14,1) = '-' AND substr(client_mutation_id,19,1) = '-' AND substr(client_mutation_id,24,1) = '-' AND substr(client_mutation_id,15,1) = '7' AND substr(client_mutation_id,20,1) IN ('8','9','a','b') AND length(replace(client_mutation_id,'-','')) = 32 AND replace(client_mutation_id,'-','') NOT GLOB '*[^0-9a-f]*'`),
   check("ck_transacoes_financeiras_tipo_1", sql`tipo IN ('INSCRICAO', 'RECOMPRA', 'PREMIO_PAGO', 'PATROCINIO', 'ESTORNO', 'CREDITO_CHUVA')`),

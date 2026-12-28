@@ -201,8 +201,11 @@ it("registra o pagamento quando a primeira notícia dele já traz uma devoluçã
   const { inscricao_id } = await criar({ metodo: "CARTAO_CREDITO" }), parte = await parteDe(inscricao_id), liberado = new Date(Date.now() + 14 * 86_400_000);
   const pagamento = mp.criarPagamento(CONTA, { valor: parte.valor_bruto_centavos / 100, referencia: parte.id, plataforma: parte.taxa_plataforma_centavos / 100, tipo: "cartao" });
   mp.aprovar(pagamento, 8, liberado);
-  Object.assign(pagamento, { transaction_amount_refunded: 15.5, status_detail: "partially_refunded" });
+  // O líquido pode já vir descontado do que voltou: a divisão sai das taxas, e a devolução é contada uma vez só.
+  Object.assign(pagamento, { transaction_amount_refunded: 15.5, status_detail: "partially_refunded", transaction_details: { ...pagamento.transaction_details, net_received_amount: 1 } });
   expect((await avisar(pagamento)).situacao).toBe("CONFERIR");
+  const entidade = parte.valor_bruto_centavos - 800 - parte.taxa_plataforma_centavos;
+  expect(await parteDe(inscricao_id)).toMatchObject({ taxa_gateway_centavos: 800, taxa_plataforma_centavos: parte.taxa_plataforma_centavos, valor_liquido_ctg_centavos: entidade, estornado_entidade_centavos: Math.round(entidade * 1_550 / parte.valor_bruto_centavos) });
   expect(await parteDe(inscricao_id)).toMatchObject({ status: "PAGO", estornado_centavos: 1_550, gateway_payment_id: String(pagamento.id), disponivel_em: liberado.toISOString() });
   expect((await consultar(inscricao_id)).situacao).toBe("PAGA");
 });

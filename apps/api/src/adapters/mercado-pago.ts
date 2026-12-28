@@ -39,12 +39,13 @@ function sentidoDe({ status, status_detail, transaction_amount_refunded }: Pagam
   // Pix vencido não desfaz a inscrição: quem não pagou no prazo ainda acerta com a secretaria.
   return status === "cancelled" && status_detail === "expired" ? "INFORMATIVO" : SENTIDOS[status] ?? "INFORMATIVO";
 }
-/** Do valor pago, o Mercado Pago tira primeiro a taxa dele, depois a parte da plataforma; o CTG fica com o resto. Juros do parcelamento são de quem paga e não entram aqui. */
-function dividir({ transaction_amount, transaction_details, fee_details }: PagamentoMercadoPago): AvisoPagamento["divisao"] {
+/** Do valor pago, o Mercado Pago tira primeiro a taxa dele, depois a parte da plataforma; o CTG fica com o resto. Juros do parcelamento são de quem paga e não entram aqui. É a divisão do pagamento inteiro: o que já voltou é contado à parte. */
+function dividir({ transaction_amount, transaction_amount_refunded, transaction_details, fee_details }: PagamentoMercadoPago): AvisoPagamento["divisao"] {
   const bruto = emCentavos(transaction_amount), doRecebedor = (fee_details ?? []).filter(({ fee_payer }) => fee_payer !== "payer");
   const somar = (itens: typeof doRecebedor) => itens.reduce((soma, { amount }) => soma + emCentavos(amount), 0);
   const plataforma = Math.min(bruto, somar(doRecebedor.filter(({ type }) => type === "application_fee")));
-  const liquido = emCentavos(transaction_details?.net_received_amount ?? 0), sobra = bruto - somar(doRecebedor);
+  // Depois de uma devolução o líquido informado pode já vir descontado: aí só as taxas dizem como o pagamento foi dividido.
+  const liquido = (transaction_amount_refunded ?? 0) > 0 ? 0 : emCentavos(transaction_details?.net_received_amount ?? 0), sobra = bruto - somar(doRecebedor);
   // As duas contas deveriam bater. Se um dia não baterem, vale a menor: melhor o CTG achar dinheiro a mais do que a menos.
   return { plataforma_centavos: plataforma, entidade_centavos: Math.max(0, liquido > 0 ? Math.min(liquido, sobra) : sobra) };
 }
@@ -52,10 +53,10 @@ function dividir({ transaction_amount, transaction_details, fee_details }: Pagam
 /** O que o pagamento, lido na API deles, significa para a inscrição. O corpo do aviso não vale como prova: qualquer situação vem daqui. */
 export function traduzirPagamento(pagamento: PagamentoMercadoPago): AvisoPagamento {
   const { id, status, status_detail, external_reference, collector_id, transaction_amount, transaction_amount_refunded, money_release_date } = pagamento;
-  const sentido = sentidoDe(pagamento), pago = sentido === "PAGO", divisao = pago ? dividir(pagamento) : null, liberado = money_release_date ? Date.parse(money_release_date) : Number.NaN;
+  const sentido = sentidoDe(pagamento), pago = sentido === "PAGO", divisao = status === "approved" ? dividir(pagamento) : null, liberado = money_release_date ? Date.parse(money_release_date) : Number.NaN;
   return {
     evento_id: `pagamento:${id}:${status}:${status_detail ?? ""}:${emCentavos(transaction_amount_refunded ?? 0)}`, tipo: `payment.${status}`, sentido, gateway_payment_id: id, referencia: external_reference ?? null,
-    valor_centavos: emCentavos(transaction_amount), estornado_centavos: emCentavos(transaction_amount_refunded ?? 0), liquido_centavos: divisao && divisao.plataforma_centavos + divisao.entidade_centavos, plano: null, disponivel: pago, disponivel_em: status === "approved" && !Number.isNaN(liberado) ? new Date(liberado).toISOString() : null, divisao,
+    valor_centavos: emCentavos(transaction_amount), estornado_centavos: emCentavos(transaction_amount_refunded ?? 0), estornado_entidade_centavos: null, liquido_centavos: divisao && divisao.plataforma_centavos + divisao.entidade_centavos, plano: null, disponivel: pago, disponivel_em: status === "approved" && !Number.isNaN(liberado) ? new Date(liberado).toISOString() : null, divisao,
     // A parte do CTG cai na conta dele por natureza. O que se prova é que a divisão com a plataforma foi aceita.
     repasses: divisao && collector_id ? [{ carteira: collector_id, situacao: divisao.plataforma_centavos > 0 ? "FEITO" : "RECUSADO" }] : [],
   };

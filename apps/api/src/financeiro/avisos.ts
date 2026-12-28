@@ -1,6 +1,6 @@
 import { type SQL, and, eq, inArray } from "drizzle-orm";
 import { v7 } from "uuid";
-import { situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
+import { parteDaEntidade, situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
 import { cobrancas_online, hub_authorities, inscricoes, rodeios, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
 import type { AvisoPagamento } from "../adapters/pagamento.js";
 import { repetirTransacao } from "../db/transacao.js";
@@ -65,10 +65,15 @@ async function aplicarAviso(tx: Transacao, localizada: Localizada, aviso: AvisoP
     const estornado_centavos = Math.min(aviso.estornado_centavos ?? 0, transacao.valor_bruto_centavos);
     // Só se devolve o que foi pago: se o aviso do pagamento se perdeu, ele é registrado agora, com as mesmas regras.
     if (transacao.status === "PENDENTE" && estornado_centavos > 0 && aviso.valor_centavos === transacao.valor_bruto_centavos) await aplicarAviso(tx, localizada, { ...aviso, sentido: "PAGO" }, recebidoEm);
-    else if (transacao.status !== "PAGO" || aviso.valor_centavos !== transacao.valor_bruto_centavos || estornado_centavos <= transacao.estornado_centavos) return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
-    await tx.update(transacoes_financeiras).set({ estornado_centavos }).where(eq(transacoes_financeiras.id, transacao.id));
+    else if (transacao.status !== "PAGO" || aviso.valor_centavos !== transacao.valor_bruto_centavos || estornado_centavos < transacao.estornado_centavos || (estornado_centavos === transacao.estornado_centavos && (aviso.estornado_entidade_centavos ?? 0) <= transacao.estornado_entidade_centavos)) return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
+    // O registro do pagamento, logo acima, pode ter mudado a parte da entidade.
+    const [paga] = await tx.select({ entidade: transacoes_financeiras.valor_liquido_ctg_centavos }).from(transacoes_financeiras).where(eq(transacoes_financeiras.id, transacao.id));
+    if (!paga) throw new Error("Cobrança online ausente.");
+    const saiu = aviso.estornado_entidade_centavos ?? parteDaEntidade(paga.entidade, estornado_centavos, transacao.valor_bruto_centavos);
+    const estornado_entidade_centavos = Math.max(transacao.estornado_entidade_centavos, Math.min(saiu, estornado_centavos, paga.entidade));
+    await tx.update(transacoes_financeiras).set({ estornado_centavos, estornado_entidade_centavos }).where(eq(transacoes_financeiras.id, transacao.id));
     await avisarHub();
-    return { situacao: "CONFERIR", detalhe: "Parte do pagamento foi devolvida pelo provedor; confira com quem pagou e ajuste o valor no caixa da entidade." };
+    return { situacao: "CONFERIR", detalhe: "Parte do pagamento foi devolvida pelo provedor; confira com quem pagou. A parte da entidade já saiu do saldo." };
   }
 
   if (aviso.sentido === "PAGO") {

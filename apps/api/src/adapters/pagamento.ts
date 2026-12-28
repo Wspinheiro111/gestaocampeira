@@ -24,6 +24,7 @@ export type AvisoPagamento = {
   evento_id: string; tipo: string; sentido: SentidoAviso; gateway_payment_id: string | null; referencia: string | null;
   valor_centavos: number | null; liquido_centavos: number | null; repasses: Repasse[];
   /** Total já devolvido do pagamento, quando o provedor informa. */ estornado_centavos: number | null;
+  /** Quanto dessa devolução saiu da parte da entidade. Nulo quando o provedor não diz: ele reparte na proporção de cada parte. */ estornado_entidade_centavos: number | null;
   /** Preenchido quando a cobrança é parcela de um plano; o número pode faltar. */
   plano: { parcela: number | null } | null;
   /** O dinheiro já está na conta, e não só autorizado. */

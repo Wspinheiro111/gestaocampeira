@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { LancamentoFinanceiro } from "@gestao-campeira/contracts";
-import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva } from "../src/index.js";
+import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, parteDaEntidade } from "../src/index.js";
 
 const LACO = "018f7f11-0000-7000-8000-000000000018", DUPLA = "018f7f11-0000-7000-8000-000000000014";
-const lancamento = (campos: Partial<LancamentoFinanceiro>): LancamentoFinanceiro => ({ tipo: "INSCRICAO", origem: "SECRETARIA", metodo: "DINHEIRO", status: "PAGO", valor_bruto_centavos: 0, taxa_plataforma_centavos: 0, taxa_gateway_centavos: 0, valor_liquido_ctg_centavos: 0, modalidade_id: LACO, status_inscricao: "PAGO", disponivel_em: null, ...campos });
+const lancamento = (campos: Partial<LancamentoFinanceiro>): LancamentoFinanceiro => ({ tipo: "INSCRICAO", origem: "SECRETARIA", metodo: "DINHEIRO", status: "PAGO", valor_bruto_centavos: 0, taxa_plataforma_centavos: 0, taxa_gateway_centavos: 0, valor_liquido_ctg_centavos: 0, estornado_centavos: 0, estornado_entidade_centavos: 0, modalidade_id: LACO, status_inscricao: "PAGO", disponivel_em: null, ...campos });
 const online = (liquido: number, split: number, campos: Partial<LancamentoFinanceiro> = {}) => lancamento({ origem: "ONLINE", metodo: "PIX", valor_bruto_centavos: liquido + split + 199, taxa_gateway_centavos: 199, taxa_plataforma_centavos: split, valor_liquido_ctg_centavos: liquido, ...campos });
 const balcao = (valor: number, campos: Partial<LancamentoFinanceiro> = {}) => lancamento({ valor_bruto_centavos: valor, valor_liquido_ctg_centavos: valor, ...campos });
 type Entrada = Parameters<typeof consolidarFechamento>[0];
@@ -72,6 +72,22 @@ describe("Fechamento do rodeio", () => {
     expect(consolidar([cartao({ disponivel_em: "2027-02-20T12:00:00.000Z" })], { agora: "2027-02-20T12:00:01.000Z" }).saldo.a_cair_centavos).toBe(0);
     expect(saldo.a_devolver_centavos).toBe(700);
   });
+  it("tira do saldo só o que saiu da entidade em uma devolução parcial, uma única vez", () => {
+    const parcial = { estornado_centavos: 5000, estornado_entidade_centavos: 4000 }, cartao = { ...parcial, metodo: "CARTAO_CREDITO" as const };
+    const total = consolidar([online(10000, 400, cartao), online(12000, 480)]);
+    expect(total.saldo).toMatchObject({ realizado_centavos: 18000, a_cair_centavos: 6000, a_devolver_centavos: 0 });
+    expect(total.online).toMatchObject({ recebido: { quantidade: 2, liquido_centavos: 22000 }, estornado: { quantidade: 1, bruto_centavos: 5000, taxa_plataforma_centavos: 1000, liquido_centavos: 4000 }, liquido_centavos: 18000 });
+    expect(total.modalidades[0]?.online_centavos).toBe(18000);
+    expect(consolidar([online(10000, 400, { ...parcial, status_inscricao: "CANCELADO" })]).saldo).toMatchObject({ realizado_centavos: 6000, a_devolver_centavos: 6000 });
+    // A devolução do resto chega depois como estorno inteiro: o que já tinha voltado não conta de novo.
+    const inteiro = online(10000, 400, { ...parcial, status: "ESTORNADO", status_inscricao: "ESTORNADO" });
+    expect(consolidar([inteiro, online(10000, 400, { tipo: "ESTORNO" })]).saldo.realizado_centavos).toBe(0);
+  });
+
+  it("reparte a devolução na proporção de cada parte, sem passar do que a entidade recebeu", () => {
+    expect([parteDaEntidade(10000, 5000, 10600), parteDaEntidade(10000, 10600, 10600), parteDaEntidade(10000, 0, 10600), parteDaEntidade(0, 0, 0)]).toEqual([4717, 10000, 0, 0]);
+  });
+
   it("trata a parte paga de uma inscrição incompleta como dinheiro sem decisão", () => {
     expect(consolidar([online(3000, 60, { status_inscricao: "PARCIAL" })]).saldo).toEqual(consolidar([online(3000, 60, { status_inscricao: "PENDENTE" })]).saldo);
   });

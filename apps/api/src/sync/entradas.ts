@@ -85,8 +85,8 @@ export async function aplicarPagamento(tx: Transacao, escopo: { tenant_id: strin
   if (recebida.tenant_id !== escopo.tenant_id || recebida.rodeio_id !== escopo.rodeio_id || recebida.inscricao_id !== inscricaoId || recebida.origem !== "ONLINE" || recebida.sessao_caixa_id !== null) throw new ErroEntradas("Pagamento fora do rodeio ou da inscrição.");
   const [atual] = await tx.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.id, recebida.id));
   if (!atual) { await tx.insert(transacoes_financeiras).values(recebida); return; }
-  const { status, taxa_plataforma_centavos, taxa_gateway_centavos, valor_liquido_ctg_centavos, gateway_payment_id, disponivel_em, estornado_centavos } = recebida;
-  const mudancas = { status, taxa_plataforma_centavos, taxa_gateway_centavos, valor_liquido_ctg_centavos, gateway_payment_id, disponivel_em, estornado_centavos };
+  const { status, taxa_plataforma_centavos, taxa_gateway_centavos, valor_liquido_ctg_centavos, gateway_payment_id, disponivel_em, estornado_centavos, estornado_entidade_centavos } = recebida;
+  const mudancas = { status, taxa_plataforma_centavos, taxa_gateway_centavos, valor_liquido_ctg_centavos, gateway_payment_id, disponivel_em, estornado_centavos, estornado_entidade_centavos };
   if (!isDeepStrictEqual({ ...atual, ...mudancas }, recebida)) throw new ErroEntradas("O pagamento recebido diverge do lançamento que o Hub já tinha.");
   if (!isDeepStrictEqual(atual, recebida)) await tx.update(transacoes_financeiras).set(mudancas).where(eq(transacoes_financeiras.id, atual.id));
 }

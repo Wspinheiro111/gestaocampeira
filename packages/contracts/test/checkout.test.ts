@@ -20,9 +20,14 @@ it("exige aceite, ciência, pagador válido e nenhum campo a mais", () => {
 });
 
 it("não deixa a cobrança pública carregar dado pessoal", () => {
-  const cobranca = { inscricao_id: id, codigo_formacao: "ON-0001", modalidade: "Laço", situacao: "PAGA", metodo: "PIX", valor_inscricao_centavos: 1, valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null, demonstracao: false, forma: "UNICA", partes: [{ numero: 1, parcelas: 1, situacao: "PAGA", valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null }] };
+  const cobranca = { inscricao_id: id, codigo_formacao: "ON-0001", modalidade: "Laço", situacao: "PAGA", metodo: "PIX", valor_inscricao_centavos: 1, valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null, demonstracao: false, provedor: "MERCADO_PAGO", forma: "UNICA", partes: [{ numero: 1, parcelas: 1, situacao: "PAGA", valor_total_centavos: 2, vence_em: "2026-12-24", pix_copia_e_cola: null, url_pagamento: null }] };
   expect(cobrancaPublicaSchema.safeParse(cobranca).success).toBe(true);
   expect(cobrancaPublicaSchema.safeParse({ ...cobranca, cpf: "52998224725" }).success).toBe(false);
+});
+
+it("aceita o e-mail de quem paga, em minúsculas, e recusa o que não é e-mail", () => {
+  expect(checkoutSchema.parse({ ...pedido, email_pagador: " Ana@Exemplo.com.br " }).email_pagador).toBe("ana@exemplo.com.br");
+  expect(checkoutSchema.safeParse({ ...pedido, email_pagador: "ana@" }).success).toBe(false);
 });
 
 it("confere se o plano combina com o meio de pagamento e com a equipe", () => {

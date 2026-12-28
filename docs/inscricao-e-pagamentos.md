@@ -16,7 +16,7 @@ A nuvem recebe inscrições e pagamentos online enquanto o rodeio está em `INSC
 ## Como a cobrança é criada
 
 1. Uma transação grava inscrição, equipe, lançamento `PENDENTE`, cobrança `CRIANDO` e o recibo da solicitação.
-2. A API pede a cobrança ao provedor, fora da transação. Uma reserva de 45 segundos impede dois pedidos simultâneos.
+2. A API pede a cobrança ao provedor, fora da transação. Uma reserva de 45 segundos impede dois pedidos simultâneos. Repetir o pedido recupera a cobrança que já existe no provedor; criar uma nova no cartão só vale enquanto o cartão está no prazo, e nunca quando uma parcela do plano já teve aviso.
 3. Se o provedor falhar, a inscrição fica guardada e a resposta é HTTP 502. A mesma solicitação pode ser repetida: antes de criar, a API procura no provedor uma cobrança com a mesma referência.
 
 O competidor aceita o termo e declara ciência de que não há reembolso depois do início da prova. Versão, data e IP do aceite ficam na inscrição e na pré-fila. Nome e CPF do pagador vão ao provedor e não são gravados.
@@ -64,7 +64,9 @@ Cada prova aceita lotes com data final e preço da equipe pela internet. Vale o 
 | Pago, valor diferente | Nada muda (`CONFERIR`) | Nada muda (`CONFERIR`) |
 | Pago depois do rodeio encerrado | Só o lançamento fica pago (`APLICADO`), e o fechamento lista a devolução devida | Igual |
 | Estorno total | Novo lançamento `ESTORNO`; o original fica `ESTORNADO`, e a inscrição também | Só os lançamentos (`AGUARDANDO_HUB`) |
-| Estorno parcial, contestação de cartão, baixa manual em dinheiro, segunda cobrança para a mesma inscrição | `CONFERIR` | `CONFERIR` |
+| Estorno parcial | `CONFERIR`. A cobrança continua `PAGO` e guarda quanto já voltou em `estornado_centavos`, que sai do crédito por chuva | Igual |
+| Aviso de pagamento ou de dinheiro liberado com valor diferente do cobrado | `CONFERIR`, sem mudar o lançamento | `CONFERIR` |
+| Contestação de cartão, baixa manual em dinheiro, segunda cobrança para a mesma inscrição | `CONFERIR` | `CONFERIR` |
 | Cobrança cancelada | Cobrança e inscrição canceladas | Só a cobrança (`AGUARDANDO_HUB`) |
 
 Cada aviso é gravado uma vez em `webhooks_gateway`, que não aceita edição nem exclusão. O mesmo aviso repetido responde `REPETIDO`. Dois eventos diferentes para o mesmo dinheiro (confirmado e recebido) contam um pagamento.

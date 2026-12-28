@@ -1,6 +1,6 @@
 import { type SQL, and, eq, inArray } from "drizzle-orm";
 import { v7 } from "uuid";
-import { situacaoDoPagamento } from "@gestao-campeira/engines";
+import { situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
 import { cobrancas_online, hub_authorities, inscricoes, rodeios, transacoes_financeiras, webhooks_gateway } from "@gestao-campeira/db";
 import type { AvisoPagamento } from "../adapters/pagamento.js";
 import { repetirTransacao } from "../db/transacao.js";
@@ -44,7 +44,13 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     const [inscricao] = await tx.select({ devido: inscricoes.valor_devido_centavos }).from(inscricoes).where(daInscricao);
     if (!inscricao) throw new Error("Inscrição da cobrança ausente.");
     const partes = await tx.select().from(transacoes_financeiras).where(and(eq(transacoes_financeiras.inscricao_id, inscricaoId), eq(transacoes_financeiras.tipo, "INSCRICAO")));
-    return { ...situacaoDoPagamento(inscricao.devido, partes), partes };
+    return { ...situacaoDoPagamento(inscricao.devido, partes), devido: inscricao.devido, partes };
+  };
+  /** Devolver o que passou do crédito é o acerto esperado; mexer no dinheiro que virou crédito pede conferência. */
+  const creditoContinuaCoberto = async () => {
+    const { devido, partes } = await recontar();
+    const [credito] = await tx.select({ valor: transacoes_financeiras.valor_bruto_centavos }).from(transacoes_financeiras).where(and(eq(transacoes_financeiras.inscricao_id, inscricaoId), eq(transacoes_financeiras.tipo, "CREDITO_CHUVA")));
+    return credito !== undefined && valorQueRestou(devido, partes) >= credito.valor;
   };
   // Na página do Mercado Pago cada tentativa é um pagamento: desistir de uma não cancela a cobrança.
   if (aviso.sentido === "CANCELADO" && cobranca.provider === "MERCADO_PAGO" && transacao.gateway_payment_id !== aviso.gateway_payment_id) return { situacao: "IGNORADO", detalhe: "Tentativa de pagamento que não foi adiante." };
@@ -52,20 +58,28 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
   if (parcelaIncerta) return { situacao: "CONFERIR", detalhe: "O provedor não informou a qual parcela do cartão o aviso se refere." };
   if (transacao.gateway_payment_id !== null && transacao.gateway_payment_id !== aviso.gateway_payment_id) return { situacao: "CONFERIR", detalhe: "O provedor tem outra cobrança para a mesma inscrição; confira se houve pagamento em dobro." };
   if (aviso.sentido === "REPASSE") return { situacao: "CONFERIR", detalhe: "O provedor não depositou a parte da entidade como previsto; confira o repasse no painel dele." };
-  if (aviso.sentido === "CONFERIR") return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
+  if (aviso.sentido === "CONFERIR") {
+    // Devolução de só um pedaço: a cobrança continua paga e a tesouraria confere, mas o que voltou não pode virar crédito nem ser devolvido outra vez.
+    const estornado_centavos = Math.min(aviso.estornado_centavos ?? 0, transacao.valor_bruto_centavos);
+    if (transacao.status !== "PAGO" || aviso.valor_centavos !== transacao.valor_bruto_centavos || estornado_centavos <= transacao.estornado_centavos) return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
+    await tx.update(transacoes_financeiras).set({ estornado_centavos }).where(eq(transacoes_financeiras.id, transacao.id));
+    await avisarHub();
+    return { situacao: "CONFERIR", detalhe: "Parte do pagamento foi devolvida pelo provedor; confira com quem pagou e ajuste o valor no caixa da entidade." };
+  }
 
   if (aviso.sentido === "PAGO") {
     // O cartão é autorizado primeiro e só depois o provedor deposita: o segundo aviso diz que o dinheiro caiu.
     // O Mercado Pago diz o dia da queda no próprio pagamento; o fechamento conta o valor como a cair até lá.
     const disponivel_em = transacao.disponivel_em ?? (transacao.metodo === "CARTAO_CREDITO" ? aviso.disponivel_em ?? (aviso.disponivel ? recebidoEm : null) : null);
+    if (transacao.status !== "PENDENTE" && transacao.status !== "PAGO") return { situacao: "CONFERIR", detalhe: `Pagamento recebido para uma cobrança ${estado(transacao.status)}.` };
+    // Antes de qualquer mudança: um aviso com outro valor não prova nem o pagamento nem que o dinheiro caiu.
+    if (aviso.valor_centavos !== transacao.valor_bruto_centavos) return { situacao: "CONFERIR", detalhe: "Valor recebido diferente do valor cobrado." };
     if (transacao.status === "PAGO" && disponivel_em !== transacao.disponivel_em) {
       await tx.update(transacoes_financeiras).set({ disponivel_em }).where(eq(transacoes_financeiras.id, transacao.id));
       await avisarHub();
       return { situacao: "APLICADO", detalhe: "Dinheiro do cartão liberado pelo provedor." };
     }
     if (transacao.status === "PAGO") return { situacao: "IGNORADO", detalhe: "Pagamento já registrado." };
-    if (transacao.status !== "PENDENTE") return { situacao: "CONFERIR", detalhe: `Pagamento recebido para uma cobrança ${estado(transacao.status)}.` };
-    if (aviso.valor_centavos !== transacao.valor_bruto_centavos) return { situacao: "CONFERIR", detalhe: "Valor recebido diferente do valor cobrado." };
     // Sem a divisão informada, o repasse da entidade é fixo e a diferença entre a taxa prevista e a real fica com a plataforma. No Mercado Pago é o contrário, e vale o que ele depositou.
     const recebido = Math.max(0, Math.min(aviso.liquido_centavos ?? transacao.valor_bruto_centavos - transacao.taxa_gateway_centavos, transacao.valor_bruto_centavos));
     const entidade = Math.min(aviso.divisao?.entidade_centavos ?? transacao.valor_liquido_ctg_centavos, recebido);
@@ -93,9 +107,9 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     await avisarHub();
     const [inscricao] = await tx.select({ status: inscricoes.status_pagamento }).from(inscricoes).where(daInscricao);
     // O crédito já pode ter sido usado: a inscrição fica como está e a tesouraria acerta com quem recebeu o dinheiro de volta.
-    if (inscricao?.status === "CONVERTIDO_CREDITO") return { situacao: "CONFERIR", detalhe: "Estorno de uma inscrição já convertida em crédito; confira se os integrantes usaram o crédito." };
+    if (inscricao?.status === "CONVERTIDO_CREDITO" && !await creditoContinuaCoberto()) return { situacao: "CONFERIR", detalhe: "Estorno de uma inscrição já convertida em crédito; confira se os integrantes usaram o crédito." };
     if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "APLICADO", detalhe: inscricao?.status === "PAGO"
-      ? "Estorno de uma equipe que competiu, recebido depois do encerramento do rodeio." : "Devolução do pagamento registrada." };
+      ? "Estorno de uma equipe que competiu, recebido depois do encerramento do rodeio." : inscricao?.status === "CONVERTIDO_CREDITO" ? "Excedente devolvido; o crédito da equipe continua coberto." : "Devolução do pagamento registrada." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Estorno com o rodeio em andamento; a comissão decide a situação da equipe." };
     const { status, pagoCentavos } = await recontar();
     await tx.update(inscricoes).set({ status_pagamento: status === "PENDENTE" ? "ESTORNADO" : status, valor_pago_centavos: pagoCentavos, updated_at: recebidoEm }).where(daInscricao);

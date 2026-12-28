@@ -6308,6 +6308,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "estornado_centavos": {
+          "name": "estornado_centavos",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         }
       },
       "indexes": {

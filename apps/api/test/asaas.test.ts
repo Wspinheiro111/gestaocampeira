@@ -14,14 +14,16 @@ let asaas: AsaasLocal, modelo: Awaited<ReturnType<typeof prepararBancos>>, copia
 
 beforeAll(async () => { [asaas, modelo] = await Promise.all([subirAsaas(), prepararBancos("camp-asaas", { "cloud.db": "demonstracao" })]); }, 40_000);
 afterAll(async () => { await asaas.fechar(); await modelo.apagar(); });
-beforeEach(async () => {
+const preparar = async () => {
   asaas.zerar(); copia = await modelo.copiar();
   const databaseUrl = copia.url("cloud.db");
   banco = await openDatabase({ url: databaseUrl });
   await banco.db.update(tenants).set({ gateway_provider: "ASAAS", gateway_subaccount_id: carteira, kyc_subconta_aprovado: 1 }).where(eq(tenants.id, tenantId));
   api = await criarApi({ jwtSecret: "chave-exclusiva-de-teste-com-mais-de-32-bytes", webOrigin: "http://localhost:3000", databaseUrl, pagamentos: [asaas.config] });
-}, 40_000);
-afterEach(async () => { banco.client.close(); await api.close(); await copia.apagar(); });
+};
+const encerrar = async () => { banco.client.close(); await api.close(); await copia.apagar(); };
+beforeEach(preparar, 40_000);
+afterEach(encerrar);
 
 const pedido = (mudancas: object = {}) => ({
   client_mutation_id: v7(), modalidade_id: individualId, membros: [{ cpf: "52998224725", nome: "Laçador do Portal", data_nascimento: "1990-05-10", genero: "M" }], metodo: "PIX",
@@ -169,4 +171,115 @@ it("não se perde quando o aviso da parcela chega antes de o parcelamento termin
   expect((await avisar(semNumero)).json().situacao).toBe("CONFERIR");
   expect((await avisar(evento("PAYMENT_CONFIRMED", transacao.id, { id: cobranca.id, value: cobranca.value, netValue: cobranca.value - 0.6, installment: cobranca.installment, installmentNumber: 2 }))).json().situacao).not.toBe("DESCONHECIDO");
   expect((await online()).find(({ parcela_numero }) => parcela_numero === 1)?.status).toBe("PENDENTE");
+});
+
+const emDias = (dias: number) => new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 10);
+const abrirCartao = (parcelas: number, comecaEm = 60) => banco.db.update(rodeios).set({ data_inicio: emDias(comecaEm), data_fim: emDias(comecaEm + 2), aceitar_cartao_online: 1, cartao_cutoff_dias_antes: 5, cartao_parcelas_max: parcelas }).where(eq(rodeios.slug, slug));
+const noCartao = (parcelas = 1) => pedido({ metodo: "CARTAO_CREDITO", ...(parcelas > 1 ? { plano: { forma: "CARTAO_PARCELADO", parcelas } } : {}) });
+const emOrdem = async () => (await online()).sort((a, b) => (a.parcela_numero ?? 0) - (b.parcela_numero ?? 0));
+const avisarParcela = async (indice: number, event = "PAYMENT_CONFIRMED", mudancas: object = {}) => {
+  const cobranca = asaas.estado.cobrancas[indice];
+  if (!cobranca) throw new Error("Cobrança ausente.");
+  return (await avisar(evento(event, cobranca.externalReference, { id: cobranca.id, value: cobranca.value, netValue: cobranca.value - 0.6, billingType: "CREDIT_CARD", status: "CONFIRMED", installment: cobranca.installment, installmentNumber: cobranca.installmentNumber, ...mudancas }))).json().situacao;
+};
+
+it.each([[[0]], [[2]], [[0, 1, 2]]])("completa o parcelamento quando os avisos das parcelas %j chegam antes da resposta perdida", async (avisadas) => {
+  await abrirCartao(3); asaas.estado.modo = "PERDE_RESPOSTA";
+  const corpo = noCartao(3);
+  expect((await comprar(corpo)).statusCode).toBe(502);
+  for (const indice of avisadas) expect(await avisarParcela(indice)).toBe("APLICADO");
+  // Falha de novo durante a recuperação: nada do que já foi pago se perde.
+  if (avisadas.length < 3) { asaas.estado.modo = "FORA_DO_AR"; expect((await comprar(corpo)).statusCode).toBe(502); }
+  asaas.estado.modo = "NORMAL";
+  const pronta = await comprar(corpo);
+  expect(pronta.statusCode, pronta.body).toBe(201);
+  expect(asaas.estado.cobrancas).toHaveLength(3);
+  expect((await emOrdem()).map(({ gateway_payment_id, status }) => [gateway_payment_id, status])).toEqual([0, 1, 2].map((indice) => [`pay_00000${indice + 1}`, avisadas.includes(indice) ? "PAGO" : "PENDENTE"]));
+  const { situacao, partes: [plano] } = cobrancaPublicaSchema.parse(pronta.json());
+  expect(situacao).toBe(avisadas.length === 3 ? "PAGA" : "PAGA_EM_PARTE");
+  if (avisadas.length < 3) expect(plano?.url_pagamento).toContain("https://sandbox.asaas.com/i/pay_00000");
+  // Os avisos que faltam continuam casando com a parcela certa.
+  for (const indice of [0, 1, 2]) if (!avisadas.includes(indice)) expect(await avisarParcela(indice)).toBe("APLICADO");
+  expect((await online()).every(({ status }) => status === "PAGO")).toBe(true);
+});
+
+it("duas recuperações ao mesmo tempo não criam outro plano", async () => {
+  await abrirCartao(2);
+  const corpo = noCartao(2);
+  asaas.estado.modo = "PERDE_RESPOSTA";
+  expect((await comprar(corpo)).statusCode).toBe(502);
+  expect(await avisarParcela(1)).toBe("APLICADO");
+  asaas.estado.modo = "NORMAL";
+  let liberar: () => void = () => undefined;
+  asaas.estado.espera = new Promise((pronto) => { liberar = pronto; });
+  const primeira = comprar(corpo);
+  await expect.poll(async () => (await banco.db.select().from(cobrancas_online)).filter(({ reservada_ate }) => reservada_ate !== null).length).toBe(1);
+  expect((await comprar(corpo)).statusCode).toBe(503);
+  // A outra parcela é paga com a recuperação em curso.
+  expect(await avisarParcela(0)).toBe("APLICADO");
+  liberar();
+  expect((await primeira).statusCode).toBe(201);
+  expect(asaas.estado.cobrancas).toHaveLength(2);
+  expect((await emOrdem()).map(({ gateway_payment_id, status }) => [gateway_payment_id, status])).toEqual([["pay_000001", "PAGO"], ["pay_000002", "PAGO"]]);
+  expect((await banco.db.select().from(cobrancas_online)).map(({ status }) => status)).toEqual(["ENCERRADA", "ENCERRADA"]);
+});
+
+it("com uma parcela já avisada, recupera o plano ou espera, mas nunca cria outro", async () => {
+  await abrirCartao(2);
+  const corpo = noCartao(2);
+  asaas.estado.modo = "PERDE_RESPOSTA";
+  expect((await comprar(corpo)).statusCode).toBe(502);
+  expect(await avisarParcela(0)).toBe("APLICADO");
+  asaas.estado.modo = "NORMAL";
+  const guardadas = asaas.estado.cobrancas.splice(0);
+  expect((await comprar(corpo)).statusCode).toBe(502);
+  expect(asaas.estado.cobrancas).toEqual([]);
+  // Um plano que não é o da parcela avisada também não serve.
+  asaas.estado.cobrancas.push(...guardadas.map((cobranca) => ({ ...cobranca, id: cobranca.id.replace("pay_0", "pay_9") })));
+  expect((await comprar(corpo)).statusCode).toBe(502);
+  expect((await emOrdem()).map(({ gateway_payment_id }) => gateway_payment_id)).toEqual(["pay_000001", null]);
+});
+
+it.each([1, 2])("repetir o pedido de cartão em %i vez(es) dentro do prazo de bloqueio não cria cobrança, mas recupera a que já existe", async (parcelas) => {
+  await abrirCartao(2);
+  const perdida = noCartao(parcelas), criada = noCartao(parcelas);
+  asaas.estado.modo = "FORA_DO_AR"; expect((await comprar(perdida)).statusCode).toBe(502);
+  asaas.estado.modo = "PERDE_RESPOSTA"; expect((await comprar(criada)).statusCode).toBe(502);
+  expect(asaas.estado.cobrancas).toHaveLength(parcelas);
+  asaas.estado.modo = "NORMAL"; await abrirCartao(2, 4);
+  const recusada = await comprar(perdida);
+  expect([recusada.statusCode, recusada.json().erro]).toEqual([409, "Vendas no cartão encerram 5 dias antes do rodeio. Utilize Pix."]);
+  expect(asaas.estado.cobrancas).toHaveLength(parcelas);
+  expect((await comprar(criada)).statusCode).toBe(201);
+  expect(asaas.estado.cobrancas).toHaveLength(parcelas);
+  // O Pix continua valendo até o fim das inscrições.
+  const pix = pedido(); asaas.estado.modo = "FORA_DO_AR"; expect((await comprar(pix)).statusCode).toBe(502);
+  asaas.estado.modo = "NORMAL"; expect((await comprar(pix)).statusCode).toBe(201);
+});
+
+it("aviso de dinheiro liberado com outro valor vai para conferência e não muda o lançamento", async () => {
+  await abrirCartao(1);
+  expect((await comprar(noCartao())).statusCode).toBe(201);
+  const valor = asaas.estado.cobrancas[0]?.value ?? 0;
+  expect(await avisarParcela(0)).toBe("APLICADO");
+  const antes = await online();
+  for (const value of [valor - 0.01, valor + 0.01, 1]) expect(await avisarParcela(0, "PAYMENT_RECEIVED", { value })).toBe("CONFERIR");
+  expect(await online()).toEqual(antes);
+  expect(await avisarParcela(0, "PAYMENT_RECEIVED")).toBe("APLICADO");
+  expect((await online())[0]?.disponivel_em).not.toBeNull();
+});
+
+it("guarda quanto já voltou em uma devolução parcial, contando só o que foi feito", async () => {
+  expect((await comprar(pedido())).statusCode).toBe(201);
+  const [transacao] = await online();
+  if (!transacao) throw new Error("Transação ausente.");
+  expect((await avisar(evento("PAYMENT_RECEIVED", transacao.id))).json().situacao).toBe("APLICADO");
+  const devolver = async (refunds: object[]) => { expect((await avisar(evento("PAYMENT_PARTIALLY_REFUNDED", transacao.id, { refunds }))).json().situacao).toBe("CONFERIR"); return (await online())[0]; };
+  const feita = (value: number) => ({ dateCreated: "2026-12-22 10:00:00", status: "DONE", value, description: null, refundedSplits: [] });
+  expect(await devolver([{ ...feita(20), status: "PENDING" }])).toMatchObject({ status: "PAGO", estornado_centavos: 0 });
+  expect(await devolver([feita(20)])).toMatchObject({ status: "PAGO", estornado_centavos: 2_000 });
+  expect(await devolver([feita(20), feita(10.5)])).toMatchObject({ estornado_centavos: 3_050 });
+  // Aviso antigo que chega depois não diminui o que já voltou.
+  expect(await devolver([feita(20)])).toMatchObject({ estornado_centavos: 3_050 });
+  expect((await banco.db.select().from(inscricoes).where(eq(inscricoes.id, transacao.inscricao_id ?? "")))[0]).toMatchObject({ status_pagamento: "PAGO", valor_pago_centavos: 10_000 });
 });

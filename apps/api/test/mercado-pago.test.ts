@@ -187,6 +187,10 @@ it("leva o cartão e o Pix de prazo longo à página do Mercado Pago, e o fecham
   mp.aprovar(aprovado, 8, liberado);
   expect((await avisar(aprovado)).situacao).toBe("APLICADO");
   expect(await parteDe(cartao.inscricao_id)).toMatchObject({ status: "PAGO", disponivel_em: liberado.toISOString(), gateway_payment_id: String(aprovado.id) });
+  // Devolução de um pedaço feita no painel deles: continua pago, e o que já voltou fica anotado.
+  aprovado.transaction_amount_refunded = 15.5; aprovado.status_detail = "partially_refunded";
+  expect((await avisar(aprovado)).situacao).toBe("CONFERIR");
+  expect(await parteDe(cartao.inscricao_id)).toMatchObject({ status: "PAGO", estornado_centavos: 1_550 });
   // Um segundo pagamento da mesma inscrição não some: vai para a tesouraria conferir.
   const emDobro = tentar(); mp.aprovar(emDobro, 8, liberado);
   expect((await avisar(emDobro)).situacao).toBe("CONFERIR");

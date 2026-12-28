@@ -9,7 +9,7 @@ import { dividirEmCobrancas, parcelarNoCartao, precoComTaxas, precoDoLote, valid
 import { categorias, cobrancas_online, entidades_tradicionalistas, inscricao_membros, inscricoes, modalidades, mutation_receipts, openDatabase, rodeios, tenants, transacoes_financeiras } from "@gestao-campeira/db";
 import { acharProvedor } from "../adapters/index.js";
 import type { Pagamentos, Provedor } from "../adapters/index.js";
-import { FalhaProvedor } from "../adapters/pagamento.js";
+import { CobrancaInexistente, FalhaProvedor } from "../adapters/pagamento.js";
 import type { CobrancaCriada } from "../adapters/pagamento.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { cobrarComAcesso } from "../financeiro/credenciais.js";
@@ -121,37 +121,48 @@ async function lerCobranca(tx: Transacao, pagamentos: Pagamentos | undefined, in
  * ela vence e a próxima tentativa procura no provedor antes de criar outra.
  */
 async function garantirCobranca(banco: Banco, pagamentos: Pagamentos, transacoes: readonly [string, ...string[]], { nome, cpf }: Pagador, email: string | null): Promise<"PRONTA" | "EM_CURSO"> {
-  const [transacaoId] = transacoes;
-  const pendente = and(inArray(cobrancas_online.transacao_id, [...transacoes]), inArray(cobrancas_online.status, ["CRIANDO", "FALHOU"]));
+  const [transacaoId] = transacoes, emPreparo = inArray(cobrancas_online.status, ["CRIANDO", "FALHOU"]);
   const pedido = await repetirTransacao(() => banco.transaction(async (tx) => {
-    const [linha] = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, codigo: inscricoes.codigo_formacao, rodeio: rodeios, entidade: tenants })
+    const linhas = await tx.select({ cobranca: cobrancas_online, transacao: transacoes_financeiras, codigo: inscricoes.codigo_formacao, rodeio: rodeios, entidade: tenants })
       .from(cobrancas_online).innerJoin(transacoes_financeiras, eq(transacoes_financeiras.id, cobrancas_online.transacao_id)).innerJoin(inscricoes, eq(inscricoes.id, cobrancas_online.inscricao_id))
-      .innerJoin(rodeios, eq(rodeios.id, cobrancas_online.rodeio_id)).innerJoin(tenants, eq(tenants.id, cobrancas_online.tenant_id)).where(eq(cobrancas_online.transacao_id, transacaoId));
-    if (!linha) throw new Error("Cobrança ausente.");
-    if (!["CRIANDO", "FALHOU"].includes(linha.cobranca.status) || linha.transacao.status !== "PENDENTE") return "PRONTA" as const;
-    if (linha.rodeio.status !== "INSCRICOES_ABERTAS") throw new ErroInscricao(409, "As inscrições online deste rodeio estão encerradas.");
+      .innerJoin(rodeios, eq(rodeios.id, cobrancas_online.rodeio_id)).innerJoin(tenants, eq(tenants.id, cobrancas_online.tenant_id)).where(inArray(cobrancas_online.transacao_id, [...transacoes]));
+    const linha = linhas.find(({ transacao }) => transacao.id === transacaoId);
+    if (!linha || linhas.length !== transacoes.length) throw new Error("Cobrança ausente.");
+    // No cartão parcelado, os avisos das parcelas podem chegar antes da resposta à criação do plano: só o que ainda está em preparo precisa ser completado.
+    const pendentes = linhas.filter(({ cobranca, transacao }) => ["CRIANDO", "FALHOU"].includes(cobranca.status) && transacao.status === "PENDENTE").map(({ transacao }) => transacao.id);
+    if (!pendentes.length) return "PRONTA" as const;
+    // Uma parcela que já teve notícia do provedor prova que o plano existe lá. Daí em diante só se recupera, nunca se cria outro.
+    const identificadas = linhas.flatMap(({ transacao }) => transacao.gateway_payment_id ? [{ indice: transacoes.indexOf(transacao.id), id: transacao.gateway_payment_id }] : []);
+    const jaExiste = identificadas.length > 0 || pendentes.length < linhas.length;
+    if (linha.rodeio.status !== "INSCRICOES_ABERTAS") { if (jaExiste) return "PRONTA" as const; throw new ErroInscricao(409, "As inscrições online deste rodeio estão encerradas."); }
     // A conta pode ter sido trocada ou suspensa depois da inscrição. Sem repasse, a parte do CTG ficaria com a plataforma.
     const provedor = provedorQueRecebe(pagamentos, linha.entidade);
-    if (!provedor) throw new ErroInscricao(409, "Sua inscrição está guardada, mas este rodeio não está recebendo pagamento online agora. Procure a secretaria.");
+    if (!provedor) { if (jaExiste) return "PRONTA" as const; throw new ErroInscricao(409, "Sua inscrição está guardada, mas este rodeio não está recebendo pagamento online agora. Procure a secretaria."); }
     const { adapter } = provedor;
-    if (linha.cobranca.provider !== adapter.provider) throw new ErroInscricao(409, "O provedor de pagamento mudou. Faça uma nova inscrição.");
+    if (linha.cobranca.provider !== adapter.provider) { if (jaExiste) return "PRONTA" as const; throw new ErroInscricao(409, "O provedor de pagamento mudou. Faça uma nova inscrição."); }
     const contaId = adapter.exigeSubconta ? (await lerContaVigente(tx, linha.entidade.id))?.id ?? null : null;
-    const agora = new Date(), carteira = adapter.exigeSubconta ? linha.entidade.gateway_subaccount_id : null;
+    const agora = new Date(), carteira = adapter.exigeSubconta ? linha.entidade.gateway_subaccount_id : null, metodo = metodoOnlineSchema.parse(linha.transacao.metodo);
+    // O prazo do cartão vale na hora de criar a cobrança, não só na da inscrição: repetir o pedido dias depois não o estica.
+    const janela = validatePaymentMethodWindow(linha.rodeio.data_inicio, agora.toISOString(), linha.rodeio.aceitar_cartao_online === 1, linha.rodeio.cartao_cutoff_dias_antes);
+    if (linhas.some(({ cobranca, transacao }) => pendentes.includes(transacao.id) && cobranca.reservada_ate !== null && cobranca.reservada_ate >= agora.toISOString())) return "EM_CURSO" as const;
     const reserva = await tx.update(cobrancas_online).set({ reservada_ate: new Date(agora.getTime() + RESERVA_MS).toISOString(), tentativas: sql`${cobrancas_online.tentativas} + 1`, updated_at: agora.toISOString() })
-      .where(and(pendente, or(isNull(cobrancas_online.reservada_ate), lt(cobrancas_online.reservada_ate, agora.toISOString())))).returning({ id: cobrancas_online.transacao_id });
-    if (!reserva.length) return "EM_CURSO" as const;
-    if (reserva.length !== transacoes.length) throw new Error("Parcelas do cartão em situações diferentes.");
-    return { provedor, contaId, cobranca: { referencia: transacaoId, metodo: metodoOnlineSchema.parse(linha.transacao.metodo), valor_centavos: linha.transacao.valor_bruto_centavos, vence_em: linha.cobranca.vence_em,
-      descricao: `Inscrição ${linha.codigo} — ${linha.rodeio.nome}`.slice(0, 200), pagador: { nome, documento: cpf },
+      .where(and(inArray(cobrancas_online.transacao_id, pendentes), emPreparo, or(isNull(cobrancas_online.reservada_ate), lt(cobrancas_online.reservada_ate, agora.toISOString())))).returning({ id: cobrancas_online.transacao_id });
+    if (reserva.length !== pendentes.length) throw new Error("A reserva da cobrança não alcançou todas as partes em preparo.");
+    return { provedor, contaId, pendentes, identificadas, recusa: jaExiste ? null : janela.motivoBloqueioCartao ?? null, cobranca: { referencia: transacaoId, metodo, valor_centavos: linha.transacao.valor_bruto_centavos, vence_em: linha.cobranca.vence_em,
+      descricao: `Inscrição ${linha.codigo} — ${linha.rodeio.nome}`.slice(0, 200), pagador: { nome, documento: cpf }, criar: !jaExiste && (metodo === "PIX" || janela.cartaoPermitido),
       repasse: carteira ? { carteira, valor_centavos: linha.transacao.valor_liquido_ctg_centavos, plataforma_centavos: linha.transacao.taxa_plataforma_centavos } : null, parcelas: transacoes.length > 1 ? transacoes : [],
       email, vezes_max: linha.rodeio.cartao_parcelas_max, url_retorno: provedor.portal && `${provedor.portal}/r/${linha.rodeio.slug}?inscricao=${linha.cobranca.inscricao_id}` } };
   }));
   if (typeof pedido === "string") return pedido;
-  const { provedor, contaId, cobranca } = pedido;
+  const { provedor, contaId, cobranca, pendentes, identificadas, recusa } = pedido, pendente = and(inArray(cobrancas_online.transacao_id, pendentes), emPreparo);
   let criada: CobrancaCriada;
-  try { criada = await cobrarComAcesso(banco, provedor, contaId, (acesso) => provedor.adapter.obterOuCriar({ ...cobranca, acesso })); }
-  catch (erro) {
+  try {
+    criada = await cobrarComAcesso(banco, provedor, contaId, (acesso) => provedor.adapter.obterOuCriar({ ...cobranca, acesso }));
+    const { parcelas } = criada;
+    if (transacoes.length > 1 && (parcelas.length !== transacoes.length || identificadas.some(({ indice, id }) => parcelas[indice] !== id))) throw new FalhaProvedor("O plano encontrado no provedor não é o das parcelas já avisadas.");
+  } catch (erro) {
     await repetirTransacao(() => banco.update(cobrancas_online).set({ status: "FALHOU", reservada_ate: null, updated_at: new Date().toISOString() }).where(pendente));
+    if (erro instanceof CobrancaInexistente && recusa) throw new ErroInscricao(409, recusa);
     throw erro;
   }
   await repetirTransacao(() => banco.transaction(async (tx) => {

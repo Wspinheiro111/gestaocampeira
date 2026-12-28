@@ -38,6 +38,20 @@ beforeAll(async () => {
   await client.execute({ sql: "INSERT INTO cobrancas_teste (id, conta_id, status, valor_centavos, repasse_centavos, vence_em, criada_por, created_at, updated_at) VALUES (?, ?, 'CRIANDO', 500, 301, '2026-12-24', ?, ?, ?)", args: [novo(4), novo(3), patrao, agora, agora] });
   await client.execute({ sql: "INSERT INTO webhooks_gateway (id, provider, evento_id, tipo, transacao_id, tenant_id, rodeio_id, situacao, detalhe, recebido_em) VALUES (?, 'ASAAS', 'evt_1', 'PAYMENT_CREATED', ?, ?, ?, 'IGNORADO', 'ok', ?)", args: [novo(5), novo(1), tenant, rodeio, agora] });
   await client.execute({ sql: "INSERT INTO webhooks_gateway (id, provider, evento_id, tipo, conta_id, situacao, detalhe, recebido_em) VALUES (?, 'ASAAS', 'evt_2', 'ACCOUNT_STATUS', ?, 'APLICADO', 'ok', ?)", args: [novo(6), novo(3), agora] });
+  // Cartões pagos antes desta mudança. Os dois primeiros têm o aviso de que o dinheiro caiu, com o valor certo; os outros não provam nada.
+  const cartoes: [number, string, string | null, [string, number, string, string][]][] = [
+    [20, "PAGO", null, [["PAYMENT_CONFIRMED", 10_599, "APLICADO", "2026-12-20"], ["PAYMENT_RECEIVED", 10_599, "IGNORADO", "2026-12-22"], ["PAYMENT_RECEIVED", 10_599, "IGNORADO", "2026-12-23"]]],
+    [21, "ESTORNADO", null, [["PAYMENT_RECEIVED", 10_599, "APLICADO", "2026-12-21"]]],
+    [22, "PAGO", null, [["PAYMENT_CONFIRMED", 10_599, "APLICADO", "2026-12-20"]]],
+    [23, "PAGO", null, [["PAYMENT_RECEIVED", 9_000, "IGNORADO", "2026-12-22"], ["PAYMENT_RECEIVED", 10_599, "CONFERIR", "2026-12-22"]]],
+    [24, "PAGO", "2026-12-19T10:00:00.000Z", [["PAYMENT_RECEIVED", 10_599, "IGNORADO", "2026-12-22"]]],
+    [25, "PENDENTE", null, [["PAYMENT_RECEIVED", 10_599, "IGNORADO", "2026-12-22"]]],
+  ];
+  for (const [sufixo, status, disponivel, avisos] of cartoes) {
+    await client.execute({ sql: "INSERT INTO transacoes_financeiras (id, client_mutation_id, tenant_id, rodeio_id, inscricao_id, tipo, origem, metodo, valor_bruto_centavos, taxa_plataforma_centavos, taxa_gateway_centavos, valor_liquido_ctg_centavos, status, disponivel_em, created_at) VALUES (?, ?, ?, ?, ?, 'INSCRICAO', 'ONLINE', 'CARTAO_CREDITO', 10599, 400, 199, 10000, ?, ?, ?)",
+      args: [novo(sufixo), novo(sufixo + 100), tenant, rodeio, inscricao, status, disponivel, agora] });
+    for (const [indice, [tipo, valor, situacao, dia]] of avisos.entries()) await client.execute({ sql: "INSERT INTO webhooks_gateway (id, provider, evento_id, tipo, transacao_id, tenant_id, rodeio_id, valor_centavos, situacao, detalhe, recebido_em) VALUES (?, 'ASAAS', ?, ?, ?, ?, ?, ?, ?, 'ok', ?)", args: [novo(sufixo * 100 + indice), `evt_${sufixo}_${indice}`, tipo, novo(sufixo), tenant, rodeio, valor, situacao, `${dia}T10:00:00.000Z`] });
+  }
   antes = Object.fromEntries(await Promise.all(TABELAS.map(async (tabela) => [tabela, await ler(tabela)] as const))); gatilhosAntes = await gatilhos();
   await migrate(aberto.db, { migrationsFolder: origem }); await migrate(aberto.db, { migrationsFolder: origem });
 }, 60_000);
@@ -47,6 +61,12 @@ it("refaz as tabelas sem perder nem mudar uma linha, e nenhuma proteção anteri
   for (const tabela of TABELAS) { expect(antes[tabela]?.length, tabela).toBeGreaterThan(0); expect(await ler(tabela), tabela).toEqual(antes[tabela]?.map((linha) => COM_CONFERENCIA.has(tabela) ? { ...linha as object, conferida_em: null } : linha)); }
   expect(await gatilhos()).toEqual(expect.arrayContaining(gatilhosAntes));
   expect((await client.execute("PRAGMA foreign_key_check")).rows).toHaveLength(0); expect((await client.execute("PRAGMA integrity_check")).rows[0]?.[0]).toBe("ok");
+});
+
+it("marca como recebido o cartão que já tinha aviso válido de dinheiro liberado, e só ele", async () => {
+  const linhas = (await client.execute({ sql: "SELECT id, disponivel_em, estornado_centavos FROM transacoes_financeiras WHERE metodo = 'CARTAO_CREDITO' AND id BETWEEN ? AND ? ORDER BY id", args: [novo(20), novo(25)] })).rows;
+  expect(linhas.map(({ disponivel_em }) => disponivel_em)).toEqual(["2026-12-22T10:00:00.000Z", "2026-12-21T10:00:00.000Z", null, null, "2026-12-19T10:00:00.000Z", null]);
+  expect(linhas.every(({ estornado_centavos }) => estornado_centavos === 0)).toBe(true);
 });
 
 it("guarda a autorização só em conta do Mercado Pago, e cada pedido de ligação vale uma vez", async () => {

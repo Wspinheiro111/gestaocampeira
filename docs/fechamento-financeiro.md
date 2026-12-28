@@ -44,6 +44,7 @@ O CSV traz um lançamento por linha, e a soma da coluna "Efeito no saldo" é o s
 |---|---|---|
 | `PAGAMENTO_SEM_DECISAO` | Sim | A secretaria inclui a equipe ou marca a devolução. |
 | `PAGAMENTO_A_DEVOLVER` | Sim | O provedor confirma o estorno. |
+| `PAGAMENTO_A_MAIS` | Sim | A tesouraria devolve o que passou do preço ou, depois da chuva, do que virou crédito. |
 | `ESTORNO_SEM_DECISAO` | Sim | A comissão mantém ou retira a equipe. |
 | `ESTORNO_EQUIPE_COMPETIU` | Não | Informação: a inscrição consta como paga e o dinheiro voltou. |
 | `PROVEDOR_CONFERIR` | Sim | A tesouraria confere no painel do provedor e dá baixa com motivo. |

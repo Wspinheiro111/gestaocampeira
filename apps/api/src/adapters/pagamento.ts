@@ -12,6 +12,7 @@ export type PedidoCobranca = {
   pagador: { nome: string; /** CPF, ou CNPJ quando quem paga é a própria entidade. */ documento: string };
   /** Exigidos só por quem os usa: e-mail de quem paga, limite de vezes do cartão escolhido na página do provedor e o endereço para onde ela devolve a pessoa. */
   email: string | null; vezes_max: number; url_retorno: string | null;
+  /** Falso quando só vale recuperar a cobrança que já existe: o provedor que não a encontrar responde `CobrancaInexistente`, sem criar outra. */ criar: boolean;
 };
 /** O identificador falta quando a pessoa ainda vai escolher como pagar na página do provedor: ele chega com o aviso. `parcelas` traz o identificador de cada parcela no provedor, na ordem; vazia na cobrança única. */
 export type CobrancaCriada = { gateway_payment_id: string | null; parcelas: readonly string[]; pix_copia_e_cola: string | null; url_pagamento: string | null };
@@ -22,6 +23,7 @@ export type Repasse = { carteira: string; situacao: "FEITO" | "RECUSADO" };
 export type AvisoPagamento = {
   evento_id: string; tipo: string; sentido: SentidoAviso; gateway_payment_id: string | null; referencia: string | null;
   valor_centavos: number | null; liquido_centavos: number | null; repasses: Repasse[];
+  /** Total já devolvido do pagamento, quando o provedor informa. */ estornado_centavos: number | null;
   /** Preenchido quando a cobrança é parcela de um plano; o número pode faltar. */
   plano: { parcela: number | null } | null;
   /** O dinheiro já está na conta, e não só autorizado. */
@@ -35,6 +37,8 @@ export class AssinaturaInvalida extends Error {}
 export class AvisoIlegivel extends Error {}
 /** Falha do provedor. A mensagem traz só códigos: a resposta dele pode repetir dados do pagador. */
 export class FalhaProvedor extends Error {}
+/** Nada foi criado antes para esta referência, e o pedido era só de recuperação. */
+export class CobrancaInexistente extends FalhaProvedor {}
 /** O provedor não aceita mais a autorização da conta do CTG: só o patrão resolve, ligando de novo. */
 export class AutorizacaoRecusada extends FalhaProvedor {}
 /** O provedor entendeu o pedido e não aceitou. Os motivos podem repetir o que a pessoa digitou: só voltam para ela, e nunca vão para o registro do servidor. */

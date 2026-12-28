@@ -18,7 +18,7 @@ Quando o rodeio é cancelado pelo tempo, a entidade não devolve dinheiro: trans
 
 **O que não converte, e a prévia avisa**
 
-- Inscrição cujo dinheiro já foi estornado ao pagador.
+- O que já voltou ao pagador. Se todo o dinheiro voltou, a inscrição fica de fora. Se voltou uma parte, o que restou pago é dividido por igual entre a equipe, e a prévia avisa. Devolver só o que passou do preço não tira nada do crédito.
 - Pagamento online que chegou durante o rodeio e ainda espera decisão da secretaria. É preciso incluir a equipe ou marcar a devolução antes.
 - Armadas que ainda estão nos tablets: depois da conversão o Hub não aceita mais julgamento.
 
@@ -31,7 +31,7 @@ Quando o rodeio é cancelado pelo tempo, a entidade não devolve dinheiro: trans
 
 **Depois do cancelamento** o caixa continua abrindo e fechando turno, e os prêmios já assinados continuam podendo ser pagos.
 
-**Estorno que chega depois da conversão.** O crédito pode já ter sido usado. O sistema registra a saída do dinheiro, não mexe na inscrição nem no crédito, e deixa o aviso como `CONFERIR` para a tesouraria resolver com o competidor e dar baixa no [fechamento financeiro](fechamento-financeiro.md).
+**Estorno que chega depois da conversão.** O crédito pode já ter sido usado. O sistema registra a saída do dinheiro, não mexe na inscrição nem no crédito, e deixa o aviso como `CONFERIR` para a tesouraria resolver com o competidor e dar baixa no [fechamento financeiro](fechamento-financeiro.md). A exceção é a devolução do que passou do crédito, como um Pix pago depois de a diferença ser recebida no caixa: o [fechamento](fechamento-financeiro.md) mostra esse valor em `PAGAMENTO_A_MAIS` até ele voltar, e o aviso entra como `APLICADO`.
 
 ## Usar o crédito em outra inscrição
 

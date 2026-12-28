@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { z } from "zod";
 import type { ChamarAsaas } from "./asaas-chamada.js";
-import { AssinaturaInvalida, AvisoIlegivel, FalhaProvedor } from "./pagamento.js";
+import { AssinaturaInvalida, AvisoIlegivel, CobrancaInexistente, FalhaProvedor } from "./pagamento.js";
 import type { PaymentGatewayAdapter, Repasse, SentidoAviso } from "./pagamento.js";
 
 // Documentação oficial: docs.asaas.com (cobranças via Pix, split, webhook para cobranças e estornos).
@@ -21,9 +21,10 @@ const cobrancaSchema = z.object({ id: idSchema, deleted: z.boolean().optional(),
 const listaSchema = z.object({ data: z.array(cobrancaSchema) });
 const pixSchema = z.object({ payload: z.string().trim().min(20).max(2_000) });
 const splitSchema = z.object({ id: z.string().nullish(), walletId: z.string().nullish(), status: z.string().nullish() });
+const devolucaoSchema = z.object({ status: z.string().nullish(), value: z.number().finite().nonnegative().nullish() });
 const avisoSchema = z.object({
   id: idSchema, event: z.string().trim().min(1).max(120),
-  payment: z.object({ id: idSchema, value: z.number().finite().nonnegative(), netValue: z.number().finite().nullish(), externalReference: z.string().nullish(), status: z.string().nullish(), split: z.array(splitSchema).nullish(),
+  payment: z.object({ id: idSchema, value: z.number().finite().nonnegative(), netValue: z.number().finite().nullish(), externalReference: z.string().nullish(), status: z.string().nullish(), split: z.array(splitSchema).nullish(), refunds: z.array(devolucaoSchema).nullish(),
     installment: z.string().nullish(), installmentNumber: z.number().int().positive().nullish() }).nullish(),
   additionalInfo: z.object({ splitId: z.string().nullish() }).nullish(),
 });
@@ -41,12 +42,13 @@ export function conferirTokenAsaas(cabecalhos: IncomingHttpHeaders, token: strin
 export function criarAsaas({ chamar, tokenWebhook }: { chamar: ChamarAsaas; tokenWebhook: string }): PaymentGatewayAdapter {
   return {
     provider: "ASAAS", exigeSubconta: true, exigeEmail: false, parcelaNaPagina: false, demonstracao: false,
-    async obterOuCriar({ referencia, metodo, valor_centavos, vence_em, descricao, repasse, pagador, parcelas }) {
+    async obterOuCriar({ referencia, metodo, valor_centavos, vence_em, descricao, repasse, pagador, parcelas, criar }) {
       const billingType = metodo === "PIX" ? "PIX" : "CREDIT_CARD";
       // O Asaas não oferece chave de idempotência. A referência é consultada antes de criar, porque a resposta anterior pode ter se perdido.
       const { data } = await chamar(listaSchema, `payments?${new URLSearchParams({ externalReference: referencia, limit: "10" })}`);
       let cobranca = data.find((item) => item.deleted !== true && item.billingType === billingType && Boolean(item.installment) === parcelas.length > 0);
       if (!cobranca) {
+        if (!criar) throw new CobrancaInexistente("Asaas não tem cobrança para esta inscrição.");
         const cliente = await chamar(clienteSchema, "customers", { name: pagador.nome, cpfCnpj: pagador.documento, externalReference: referencia, notificationDisabled: true });
         cobranca = await chamar(cobrancaSchema, "payments", {
           customer: cliente.id, billingType, dueDate: vence_em, description: descricao, externalReference: referencia,
@@ -78,12 +80,14 @@ export function criarAsaas({ chamar, tokenWebhook }: { chamar: ChamarAsaas; toke
       const aviso = avisoSchema.safeParse(conteudo);
       if (!aviso.success) throw new AvisoIlegivel();
       const { id, event, payment, additionalInfo } = aviso.data;
-      if (!payment) return { evento_id: id, tipo: event, sentido: "INFORMATIVO", gateway_payment_id: null, referencia: null, valor_centavos: null, liquido_centavos: null, repasses: [], plano: null, disponivel: false, disponivel_em: null, divisao: null };
+      if (!payment) return { evento_id: id, tipo: event, sentido: "INFORMATIVO", gateway_payment_id: null, referencia: null, valor_centavos: null, liquido_centavos: null, estornado_centavos: null, repasses: [], plano: null, disponivel: false, disponivel_em: null, divisao: null };
       // Baixa manual em dinheiro não passou pelo provedor e não teve repasse: alguém precisa conferir.
       const sentido = payment.status === "RECEIVED_IN_CASH" ? "CONFERIR" : SENTIDOS[event] ?? "INFORMATIVO";
       return {
         evento_id: id, tipo: event, sentido, gateway_payment_id: payment.id, referencia: payment.externalReference ?? null,
         valor_centavos: emCentavos(payment.value), liquido_centavos: typeof payment.netValue === "number" ? emCentavos(payment.netValue) : null,
+        // Devolução pedida e ainda não feita não conta: o dinheiro continua com a entidade.
+        estornado_centavos: payment.refunds ? payment.refunds.reduce((soma, { status, value }) => soma + (status === "DONE" ? emCentavos(value ?? 0) : 0), 0) : null,
         plano: payment.installment ? { parcela: payment.installmentNumber ?? null } : null, disponivel: sentido === "PAGO" && event === "PAYMENT_RECEIVED", disponivel_em: null, divisao: null,
         repasses: (payment.split ?? []).flatMap((item) => {
           // O aviso de liquidação aponta qual repasse foi pago; os outros do mesmo pagamento podem estar esperando.

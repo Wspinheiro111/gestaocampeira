@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ChamarMercadoPago } from "./mercado-pago-chamada.js";
-import { AutorizacaoRecusada, FalhaProvedor } from "./pagamento.js";
+import { AutorizacaoRecusada, CobrancaInexistente, FalhaProvedor } from "./pagamento.js";
 import type { AvisoPagamento, PaymentGatewayAdapter, PedidoCobranca, SentidoAviso } from "./pagamento.js";
 
 // Documentação oficial: mercadopago.com.br/developers (Checkout Transparente com Pix, Checkout Pro, Split de pagamentos 1:1 e GET /v1/payments).
@@ -55,7 +55,7 @@ export function traduzirPagamento(pagamento: PagamentoMercadoPago): AvisoPagamen
   const sentido = sentidoDe(pagamento), pago = sentido === "PAGO", divisao = pago ? dividir(pagamento) : null, liberado = money_release_date ? Date.parse(money_release_date) : Number.NaN;
   return {
     evento_id: `pagamento:${id}:${status}:${status_detail ?? ""}:${emCentavos(transaction_amount_refunded ?? 0)}`, tipo: `payment.${status}`, sentido, gateway_payment_id: id, referencia: external_reference ?? null,
-    valor_centavos: emCentavos(transaction_amount), liquido_centavos: divisao && divisao.plataforma_centavos + divisao.entidade_centavos, plano: null, disponivel: pago, disponivel_em: pago && !Number.isNaN(liberado) ? new Date(liberado).toISOString() : null, divisao,
+    valor_centavos: emCentavos(transaction_amount), estornado_centavos: emCentavos(transaction_amount_refunded ?? 0), liquido_centavos: divisao && divisao.plataforma_centavos + divisao.entidade_centavos, plano: null, disponivel: pago, disponivel_em: pago && !Number.isNaN(liberado) ? new Date(liberado).toISOString() : null, divisao,
     // A parte do CTG cai na conta dele por natureza. O que se prova é que a divisão com a plataforma foi aceita.
     repasses: divisao && collector_id ? [{ carteira: collector_id, situacao: divisao.plataforma_centavos > 0 ? "FEITO" : "RECUSADO" }] : [],
   };
@@ -75,11 +75,12 @@ export function criarMercadoPago({ chamar, consulta, demonstracao }: { chamar: C
   const identificar = (documento: string) => ({ type: documento.length === 14 ? "CNPJ" : "CPF", number: documento });
 
   /** Um Pix na nossa página, com o código para copiar. */
-  async function pixDireto({ referencia, valor_centavos, vence_em, descricao, repasse, pagador }: PedidoCobranca, acesso: string, email: string) {
+  async function pixDireto({ referencia, valor_centavos, vence_em, descricao, repasse, pagador, criar }: PedidoCobranca, acesso: string, email: string) {
     // A resposta anterior pode ter se perdido: o que já existe para esta referência é reaproveitado.
     const anteriores = await consulta.procurar(acesso, referencia), aproveitavel = anteriores.find(({ status, payment_method_id }) => payment_method_id === "pix" && ["pending", "in_process", "approved"].includes(status));
     let pagamento = aproveitavel && await consulta.ler(acesso, aproveitavel.id);
     if (!pagamento) {
+      if (!criar) throw new CobrancaInexistente("Mercado Pago não tem cobrança para esta inscrição.");
       const { primeiro, resto } = dividirNome(pagador.nome);
       const corpo = { transaction_amount: emReais(valor_centavos), description: descricao, payment_method_id: "pix", external_reference: referencia, date_of_expiration: comFuso(fimDoPrazo(vence_em, Date.now())),
         ...(repasse?.plataforma_centavos ? { application_fee: emReais(repasse.plataforma_centavos) } : {}), payer: { email, first_name: primeiro, last_name: resto, identification: identificar(pagador.documento) } };
@@ -90,7 +91,9 @@ export function criarMercadoPago({ chamar, consulta, demonstracao }: { chamar: C
     return { gateway_payment_id: pagamento.id, parcelas: [], pix_copia_e_cola: codigo, url_pagamento: null };
   }
   /** A página de pagamento deles: cartão, e o Pix que vence depois do prazo máximo do Pix direto. */
-  async function pagina({ referencia, metodo, valor_centavos, vence_em, descricao, repasse, pagador, vezes_max, url_retorno }: PedidoCobranca, acesso: string, email: string) {
+  async function pagina({ referencia, metodo, valor_centavos, vence_em, descricao, repasse, pagador, vezes_max, url_retorno, criar }: PedidoCobranca, acesso: string, email: string) {
+    // A página cuja resposta se perdeu não chegou a ninguém, e não há como procurá-la.
+    if (!criar) throw new CobrancaInexistente("Mercado Pago não tem página recuperável para esta inscrição.");
     const { primeiro, resto } = dividirNome(pagador.nome), vezes = metodo === "PIX" ? 1 : vezes_max;
     const { init_point } = await chamar(preferenciaSchema, "checkout/preferences", { acesso, corpo: {
       items: [{ id: referencia, title: descricao, quantity: 1, currency_id: "BRL", unit_price: emReais(valor_centavos) }], external_reference: referencia,

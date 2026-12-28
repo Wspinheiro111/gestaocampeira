@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, max } from "drizzle-orm";
 import { fechamentoFinanceiroSchema, lancamentoFinanceiroSchema, modeloCobrancaSchema } from "@gestao-campeira/contracts";
 import type { FechamentoFinanceiro, LancamentoFinanceiro } from "@gestao-campeira/contracts";
-import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, rodeioEmCurso, situacaoDoPagamento } from "@gestao-campeira/engines";
+import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, rodeioEmCurso, situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
 import { audit_logs, hub_sync_receipts, inscricoes, modalidades, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios, webhooks_gateway } from "@gestao-campeira/db";
 import type { ErpWebhookAdapter } from "../adapters/erp.js";
 import { conferirTurno } from "../caixa/turno.js";
@@ -16,7 +16,7 @@ export const ACAO_ERP = "ENVIAR_FECHAMENTO_ERP", ACAO_CONFERENCIA = "CONFERIR_AV
 
 /** O que os totais sozinhos não contam: dinheiro parado, devolução devida e caixa por conferir. */
 function levantarAvisos({ status, lancamentos, pagamentos, mantidas, doProvedor, turnos, premiosAbertos }: {
-  /** Só das inscrições com dinheiro da internet: quanto falta e quanto passou do preço combinado. */
+  /** Só das inscrições com dinheiro da internet: quanto falta e quanto passou do que era devido. */
   pagamentos: ReadonlyMap<string, { faltaCentavos: number; aMaisCentavos: number }>;
   status: string; lancamentos: readonly LancamentoDoRodeio[]; mantidas: ReadonlySet<string>; doProvedor: readonly { id: string; transacao_id: string | null; valor_centavos: number | null; detalhe: string }[];
   turnos: FechamentoFinanceiro["turnos"]; premiosAbertos: readonly { valor_centavos: number; inscricao: string }[];
@@ -36,9 +36,9 @@ function levantarAvisos({ status, lancamentos, pagamentos, mantidas, doProvedor,
   const indecisos = naProva.filter(({ id }) => rodeioEmCurso(status) && !mantidas.has(id)), competiram = naProva.filter((item) => !indecisos.includes(item));
   avisar("ESTORNO_SEM_DECISAO", true, indecisos, `${plural(codigos(indecisos).length, "equipe teve", "equipes tiveram")} o pagamento estornado e a comissão ainda não decidiu se continua na prova.`);
   avisar("ESTORNO_EQUIPE_COMPETIU", false, competiram, `${plural(codigos(competiram).length, "equipe consta como paga e teve", "equipes constam como pagas e tiveram")} o pagamento estornado. O valor já está fora do saldo.`);
-  const aMais = lancamentos.filter((item) => item.origem === "ONLINE" && item.status === "PAGO" && item.status_inscricao === "PAGO" && (pagamentos.get(item.inscricao_id ?? "")?.aMaisCentavos ?? 0) > 0);
+  const aMais = lancamentos.filter((item) => item.origem === "ONLINE" && item.status === "PAGO" && (pagamentos.get(item.inscricao_id ?? "")?.aMaisCentavos ?? 0) > 0);
   const equipesAMais = [...new Set(aMais.map(({ inscricao_id }) => inscricao_id ?? ""))];
-  if (aMais.length) avisos.push({ codigo: "PAGAMENTO_A_MAIS", exige_acao: true, mensagem: `${plural(equipesAMais.length, "equipe pagou", "equipes pagaram")} mais do que o preço da inscrição, porque uma parte da internet entrou depois de a diferença ser recebida no caixa. Devolva o excedente.`,
+  if (aMais.length) avisos.push({ codigo: "PAGAMENTO_A_MAIS", exige_acao: true, mensagem: `${plural(equipesAMais.length, "equipe pagou", "equipes pagaram")} mais do que o preço da inscrição ou do que virou crédito, porque uma parte da internet entrou depois. Devolva o excedente.`,
     valor_centavos: somar(equipesAMais.map((id) => pagamentos.get(id)?.aMaisCentavos ?? 0)), inscricoes: codigos(aMais), aviso_provedor_id: null });
   for (const { id: aviso_provedor_id, transacao_id, valor_centavos, detalhe } of doProvedor) {
     const codigo = lancamentos.find((item) => item.id === transacao_id)?.inscricao;
@@ -79,11 +79,13 @@ export async function lerFechamento(tx: Transacao, escopo: { tenant_id: string; 
   const pagamentos = new Map<string, { faltaCentavos: number; aMaisCentavos: number }>();
   const porEquipe = new Map<string, typeof brutos>();
   for (const linha of brutos) if (linha.tipo === "INSCRICAO" && linha.inscricao_id) porEquipe.set(linha.inscricao_id, [...porEquipe.get(linha.inscricao_id) ?? [], linha]);
+  const creditos = new Map(brutos.flatMap(({ tipo, inscricao_id, valor_bruto_centavos }) => tipo === "CREDITO_CHUVA" && inscricao_id ? [[inscricao_id, valor_bruto_centavos] as const] : []));
   for (const { id, status, devido } of equipes) {
     const partes = porEquipe.get(id) ?? [];
-    if (status !== "PAGO" || !partes.some(({ origem }) => origem === "ONLINE")) continue;
-    const { faltaCentavos, pagoCentavos } = situacaoDoPagamento(devido, partes);
-    pagamentos.set(id, { faltaCentavos, aMaisCentavos: Math.max(0, pagoCentavos - devido) });
+    if ((status !== "PAGO" && status !== "CONVERTIDO_CREDITO") || !partes.some(({ origem }) => origem === "ONLINE")) continue;
+    // Quem recebeu crédito por chuva já foi acertado até o valor do crédito; só o que passou dele volta em dinheiro.
+    const acertado = status === "PAGO" ? devido : creditos.get(id) ?? 0;
+    pagamentos.set(id, { faltaCentavos: situacaoDoPagamento(devido, partes).faltaCentavos, aMaisCentavos: Math.max(0, valorQueRestou(devido, partes) - acertado) });
   }
   const totais = consolidarFechamento({
     agora: new Date().toISOString(),

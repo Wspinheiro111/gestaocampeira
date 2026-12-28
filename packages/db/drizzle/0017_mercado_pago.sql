@@ -233,3 +233,20 @@ BEGIN SELECT RAISE(ABORT, 'Autorizacao de recebimento: a conta nao muda'); END;
 --> statement-breakpoint
 CREATE TRIGGER trg_credenciais_recebimento_sem_exclusao BEFORE DELETE ON credenciais_recebimento
 BEGIN SELECT RAISE(ABORT, 'Registro protegido: exclusao fisica proibida'); END;
+--> statement-breakpoint
+-- Devolucao de so um pedaco: o pagamento continua pago e guarda quanto ja voltou. O estorno inteiro continua mudando o status.
+ALTER TABLE `transacoes_financeiras` ADD `estornado_centavos` integer DEFAULT 0 NOT NULL;
+--> statement-breakpoint
+CREATE TRIGGER trg_transacoes_financeiras_estornado_insert BEFORE INSERT ON transacoes_financeiras
+WHEN typeof(NEW.estornado_centavos) <> 'integer' OR NEW.estornado_centavos NOT BETWEEN 0 AND max(0, NEW.valor_bruto_centavos) OR (NEW.estornado_centavos > 0 AND NEW.origem <> 'ONLINE')
+BEGIN SELECT RAISE(ABORT, 'Devolucao parcial invalida'); END;
+--> statement-breakpoint
+CREATE TRIGGER trg_transacoes_financeiras_estornado_update BEFORE UPDATE OF estornado_centavos ON transacoes_financeiras
+WHEN typeof(NEW.estornado_centavos) <> 'integer' OR NEW.estornado_centavos NOT BETWEEN OLD.estornado_centavos AND max(0, NEW.valor_bruto_centavos) OR (NEW.estornado_centavos > 0 AND NEW.origem <> 'ONLINE')
+BEGIN SELECT RAISE(ABORT, 'Devolucao parcial invalida'); END;
+--> statement-breakpoint
+-- Antes, o aviso de que o dinheiro do cartao caiu ficava so no registro do aviso. Quem ja recebeu passa a constar como recebido, com a data do primeiro aviso.
+UPDATE transacoes_financeiras SET disponivel_em = (
+  SELECT min(w.recebido_em) FROM webhooks_gateway w WHERE w.transacao_id = transacoes_financeiras.id AND w.provider = 'ASAAS' AND w.tipo = 'PAYMENT_RECEIVED'
+    AND w.valor_centavos = transacoes_financeiras.valor_bruto_centavos AND w.situacao IN ('APLICADO', 'IGNORADO', 'AGUARDANDO_HUB'))
+WHERE disponivel_em IS NULL AND origem = 'ONLINE' AND metodo = 'CARTAO_CREDITO' AND tipo = 'INSCRICAO' AND status IN ('PAGO', 'ESTORNADO');

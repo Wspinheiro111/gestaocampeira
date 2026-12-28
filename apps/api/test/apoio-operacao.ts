@@ -21,8 +21,8 @@ type Modelo = Awaited<ReturnType<typeof prepararBancos>>;
 
 type Cloud = Awaited<ReturnType<typeof criarApi>>;
 /** Aviso assinado do provedor de demonstração, no mesmo caminho do provedor real. */
-export async function avisarPagamento(cloud: Cloud, transacaoId: string, valor_centavos: number, sentido: "PAGO" | "ESTORNADO" | "CANCELADO") {
-  const corpo = JSON.stringify({ id: `evt_${v7()}`, sentido, gateway_payment_id: `sbx_${transacaoId}`, valor_centavos, liquido_centavos: valor_centavos - 199 });
+export async function avisarPagamento(cloud: Cloud, transacaoId: string, valor_centavos: number, sentido: "PAGO" | "ESTORNADO" | "CANCELADO" | "CONFERIR", estornado_centavos?: number) {
+  const corpo = JSON.stringify({ id: `evt_${v7()}`, sentido, estornado_centavos, gateway_payment_id: `sbx_${transacaoId}`, valor_centavos, liquido_centavos: valor_centavos - 199 });
   const resposta = await cloud.inject({ method: "POST", url: "/api/v1/financeiro/webhooks/sandbox", headers: { "content-type": "application/json", [CABECALHO_SANDBOX]: assinarSandbox(corpo, SEGREDO_WEBHOOK) }, payload: corpo });
   expect(resposta.statusCode, resposta.body).toBe(200);
   return resposta.json().situacao;

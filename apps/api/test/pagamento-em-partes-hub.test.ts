@@ -1,44 +1,25 @@
-import { and, asc, eq } from "drizzle-orm";
-import { cobrancaPublicaSchema, fechamentoFinanceiroSchema, pendenciaOnlineSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
-import { inscricoes, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
+import { and, eq } from "drizzle-orm";
+import { cobrancaPublicaSchema, pendenciaOnlineSchema } from "@gestao-campeira/contracts";
+import { inscricoes, transacoes_financeiras } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { prepararBancos } from "./apoio-bancos.js";
-import { criarTesoureiro, TESOUREIRO } from "./apoio-creditos.js";
-import { avisarPagamento, DUPLA, iniciarOperacao, RODEIO, SLUG, TENANT } from "./apoio-operacao.js";
-import type { Banco, Operacao } from "./apoio-operacao.js";
+import { criarTesoureiro } from "./apoio-creditos.js";
+import { avisarPagamento, iniciarOperacao, RODEIO, SLUG } from "./apoio-operacao.js";
+import type { Operacao } from "./apoio-operacao.js";
+import { ANA, BENTO, CAIO, DAVI, dividir, fechamento } from "./apoio-partes.js";
+import type { Dividida } from "./apoio-partes.js";
 
 let modelo: Awaited<ReturnType<typeof prepararBancos>>, operacao: Operacao | undefined;
 beforeAll(async () => { modelo = await prepararBancos("camp-partes", { "cloud.db": "demonstracao", "hub.db": "vazio" }); }, 40_000);
 afterEach(async () => { await operacao?.encerrar(); operacao = undefined; });
 afterAll(() => modelo.apagar());
 
-type Parte = { id: string; valor: number };
-type Dividida = { inscricao_id: string; codigo: string; partes: [Parte, Parte] };
 const motivo = "A equipe desistiu de correr no dia da prova";
-const pessoa = (cpf: string, nome: string) => ({ cpf, nome, data_nascimento: "1990-05-10", genero: "M" });
-const ANA = pessoa("52998224725", "Ana Prates"), BENTO = pessoa("39053344705", "Bento Dorneles"), CAIO = pessoa("11144477735", "Caio Rolim"), DAVI = pessoa("15350946056", "Davi Rosa");
-
-async function dividir(cloud: Operacao["cloud"], db: Banco["db"], equipe: [typeof ANA, typeof ANA]): Promise<Dividida> {
-  await db.update(rodeios).set({ pix_dividido: 1 }).where(eq(rodeios.id, RODEIO));
-  const [primeiro, segundo] = equipe.map(({ nome, cpf }) => ({ nome, cpf }));
-  const resposta = await cloud.inject({ method: "POST", url: `/api/v1/publico/rodeios/${SLUG}/checkout`, payload: { client_mutation_id: v7(), modalidade_id: DUPLA, membros: equipe, metodo: "PIX", pagador: primeiro, plano: { forma: "PIX_DIVIDIDO", demais_pagadores: [segundo] }, termo_aceite_versao: TERMO_INSCRICAO.versao, ciente_sem_reembolso: true } });
-  expect(resposta.statusCode, resposta.body).toBe(201);
-  const { inscricao_id, codigo_formacao: codigo } = cobrancaPublicaSchema.parse(resposta.json());
-  const [a, b] = await db.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.inscricao_id, inscricao_id)).orderBy(asc(transacoes_financeiras.parcela_numero));
-  if (!a || !b) throw new Error("Partes ausentes.");
-  return { inscricao_id, codigo, partes: [{ id: a.id, valor: a.valor_bruto_centavos }, { id: b.id, valor: b.valor_bruto_centavos }] };
-}
 const listar = async ({ get }: Operacao) => { const resposta = await get(`rodeios/${RODEIO}/inscricoes/online-pendentes`, "SECRETARIA"); expect(resposta.statusCode, resposta.body).toBe(200); return z.object({ pendentes: z.array(pendenciaOnlineSchema) }).parse(resposta.json()).pendentes; };
 const decidir = ({ post }: Operacao, id: string, corpo: object) => post(`rodeios/${RODEIO}/inscricoes/${id}/decisao-online`, "SECRETARIA", { client_mutation_id: v7(), device_id: "balcao", ...corpo });
 const conferirEspelho = async ({ local, nuvem, retrato }: Operacao) => { expect(await retrato(nuvem)).toEqual(await retrato(local)); };
-const fechamento = async (api: Operacao["hub"]) => {
-  const token = api.jwt.sign({ sub: TESOUREIRO, tenant_id: TENANT, rodeio_id: RODEIO });
-  const resposta = await api.inject({ method: "GET", url: `/api/v1/relatorios/rodeios/${RODEIO}/fechamento-financeiro`, headers: { authorization: `Bearer ${token}` } });
-  expect(resposta.statusCode, resposta.body).toBe(200);
-  return fechamentoFinanceiroSchema.parse(resposta.json());
-};
 const situacaoPublica = async ({ cloud }: Operacao, id: string) => cobrancaPublicaSchema.parse((await cloud.inject({ method: "GET", url: `/api/v1/publico/rodeios/${SLUG}/cobrancas/${id}` })).json()).situacao;
 
 it("recebe no caixa o que faltou, devolve a quem desistiu e o fechamento bate nos dois lados", async () => {

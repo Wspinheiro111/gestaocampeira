@@ -538,8 +538,12 @@ export const previaBalcaoSchema = z.strictObject({
   creditos: z.array(z.strictObject({ id: uuidV7Schema, titular: z.string(), valor_centavos: z.number().int().positive().safe() })),
 });
 export type PreviaBalcao = z.infer<typeof previaBalcaoSchema>;
-/** CPF completo ou parte do nome. Vai no corpo da requisição: CPF em endereço acaba em histórico e registro de acesso. */
-export const buscaCompetidorSchema = z.strictObject({ busca: z.string().trim().min(3, "Digite o CPF ou pelo menos três letras do nome.").max(120) });
+/** Parte do nome, para a secretaria achar a pessoa na lista. Vai no corpo da requisição: o que se procura não pode acabar em histórico e registro de acesso. */
+export const buscaCompetidorSchema = z.strictObject({ busca: z.string().trim().min(3, "Digite pelo menos três letras do nome.").max(120) });
+/** O que a lista mostra: o bastante para separar homônimos, sem CPF completo nem nascimento de quem não está no balcão. */
+export const achadoBalcaoSchema = z.strictObject({ nome: z.string().min(1).max(200), /** Do quarto ao nono número do CPF. */ cpf_parcial: z.string().regex(/^\d{6}$/), do_quadro_social: z.boolean() });
+/** O cadastro inteiro sai para uma pessoa por vez: a que foi escolhida na lista ou a do CPF completo. */
+export const consultaCadastroSchema = z.union([z.strictObject({ cpf: cpfSchema }), achadoBalcaoSchema.omit({ do_quadro_social: true })]);
 export const competidorBalcaoSchema = z.strictObject({
   cpf: cpfSchema, nome: z.string(), data_nascimento: dateCivilSchema.nullable(), genero: generoSchema.nullable(), entidade_padrao_id: uuidV7Schema.nullable(), responsavel_registrado: z.boolean(),
   /** Nunca laçou em rodeio daqui: os dados vieram do quadro social do CTG e ainda não são cadastro deste sistema. */

@@ -2,15 +2,15 @@
 
 import { useMemo } from "react";
 import { z } from "zod";
-import { competidorBalcaoSchema, membroInscricaoSchema } from "@gestao-campeira/contracts";
+import { membroInscricaoSchema } from "@gestao-campeira/contracts";
 import type { CampoCadastro, DecisaoCadastro } from "@gestao-campeira/contracts";
-import { dataBrasileira } from "../../lib/balcao-secretaria";
+import { cadastroLidoSchema, dataBrasileira } from "../../lib/balcao-secretaria";
 import type { Conferir, Integrante } from "../../lib/balcao-secretaria";
 import type { Origem } from "../../lib/rascunho-balcao";
 import { usarTerminal } from "../terminal";
 import { usarConsulta } from "../usar-consulta";
 
-const registrados = z.object({ competidores: z.array(competidorBalcaoSchema) }), prefila = z.object({ membros: z.array(membroInscricaoSchema) });
+const prefila = z.object({ membros: z.array(membroInscricaoSchema) });
 const rotulos: Record<CampoCadastro, string> = { nome: "Nome", data_nascimento: "Nascimento", genero: "Homem ou mulher", responsavel_legal: "Responsável legal" };
 type Dados = Partial<Record<CampoCadastro, string>>;
 type Pessoa = { nome: string; data_nascimento?: string | null; genero?: "M" | "F" | "" | null };
@@ -22,11 +22,11 @@ const UMA_VEZ = 3_600_000;
 export function Conferencia({ pessoa, origem, digitado, aoDecidir }: { pessoa: Conferir; origem: Origem; digitado: Integrante | undefined; aoDecidir: (decisao: DecisaoCadastro) => void }) {
   const { rodeio, consultar } = usarTerminal();
   const codigo = origem.tipo === "PRE_FILA" ? origem.codigo : null, { cpf } = pessoa;
-  const lerCadastro = useMemo(() => (sinal: AbortSignal) => consultar(`/api/v1/rodeios/${rodeio}/competidores/busca`, registrados, sinal, { busca: cpf }), [consultar, rodeio, cpf]);
+  const lerCadastro = useMemo(() => (sinal: AbortSignal) => consultar(`/api/v1/rodeios/${rodeio}/competidores/cadastro`, cadastroLidoSchema, sinal, { cpf }), [consultar, rodeio, cpf]);
   const lerInformado = useMemo(() => codigo ? (sinal: AbortSignal) => consultar(`/api/v1/rodeios/${rodeio}/pre-fila/${codigo}`, prefila, sinal) : null, [consultar, rodeio, codigo]);
   const cadastro = usarConsulta(`cadastro:${cpf}`, lerCadastro, { intervaloMs: UMA_VEZ }), pelaPrefila = usarConsulta(`prefila:${codigo ?? ""}`, lerInformado, { intervaloMs: UMA_VEZ });
 
-  const registrado = cadastro.dados?.competidores[0], membro = pelaPrefila.dados?.membros.find((item) => item.cpf === cpf);
+  const registrado = cadastro.dados?.competidor, membro = pelaPrefila.dados?.membros.find((item) => item.cpf === cpf);
   const noCadastro: Dados = registrado ? lerPessoa(registrado, "outro responsável registrado") : {};
   const informado: Dados = digitado ? lerPessoa({ nome: digitado.nome, data_nascimento: digitado.nascimento, genero: digitado.genero }, digitado.responsavel.nome) : membro ? lerPessoa(membro, membro.consentimento?.responsavel_legal_nome ?? "não informado") : {};
   const falha = cadastro.falha ?? pelaPrefila.falha;

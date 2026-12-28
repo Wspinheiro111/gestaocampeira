@@ -10,7 +10,7 @@ A tela `/secretaria?rodeio={rodeioId}` atende à seção 9.1 da SPEC. Ela conver
 | A pessoa não tem código | `Enter` vazio, modalidade, CPF ou nome, `Enter`, forma de pagamento, `F2`. |
 | Recomeçar | `Esc`. Com equipe digitada, a tela pede um segundo `Esc`. |
 
-`F2` recebe e manda o comprovante para a impressora do Hub. O `Enter` leva ao próximo dado obrigatório que falta; os opcionais ficam no `Tab`. A forma de pagamento nunca vem marcada da equipe anterior.
+`F2` recebe e manda o comprovante para a impressora do Hub. O `Enter` leva ao próximo dado obrigatório que falta; os opcionais ficam no `Tab`. A forma de pagamento nunca vem marcada da equipe anterior. Quem digita rápido não precisa esperar o Hub abrir o cadastro da pessoa escolhida: as teclas ficam guardadas e vão para o campo seguinte.
 
 Sem caixa aberto, a tela abre na aba **Caixa**, porque nada pode ser recebido antes disso.
 
@@ -32,7 +32,7 @@ Sem caixa aberto, a tela abre na aba **Caixa**, porque nada pode ser recebido an
 
 ## Privacidade
 
-Sessão e dados das pessoas ficam só na memória: recarregar a página pede o PIN. O computador guarda apenas um identificador próprio. CPF vai no corpo do pedido, nunca no endereço, e a lista de nomes parecidos mostra só o miolo do CPF.
+Sessão e dados das pessoas ficam só na memória: recarregar a página pede o PIN. O computador guarda apenas um identificador próprio. CPF vai no corpo do pedido, nunca no endereço, e a lista de nomes parecidos recebe do Hub só o nome e o miolo do CPF. O cadastro completo só vem da pessoa escolhida.
 
 ## O que foi verificado
 

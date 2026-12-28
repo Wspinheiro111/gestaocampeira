@@ -141,6 +141,16 @@ try {
   await recebida({ equipe: "Maria Aparecida Rolim", valor: 12_000 });
   assert.deepEqual(consultar("select nome, data_nascimento, cadastro_simplificado_turbo from competidores where cpf = '52998224725'"), [{ nome: "Maria Aparecida Rolim", data_nascimento: null, cadastro_simplificado_turbo: 1 }]);
 
+  // Hub lento: o que a pessoa tecla enquanto o cadastro abre vai para o campo certo. Número de CPF não vira forma de pagamento, nem o contrário.
+  const rotaCadastro = "**/competidores/cadastro", laçador2 = pagina.getByLabel("CPF ou nome do laçador 2");
+  await pagina.route(rotaCadastro, async rota => { await new Promise(pronto => setTimeout(pronto, 1200)); await rota.continue(); });
+  const escolherSemEsperar = async (nome, seguintes) => { await digitar(nome); await pagina.getByRole("option", { name: nome }).waitFor(); await tecla("Enter"); await digitar(seguintes); await pagina.getByText(`Abrindo o cadastro de ${nome}`, { exact: false }).waitFor(); };
+  await escolherModalidade("La"); await focoEm(pagina.getByLabel("CPF ou nome do laçador 1")); await escolherSemEsperar("Mariana Lopes", "129"); await focoEm(laçador2); assert.equal(await laçador2.inputValue(), "129"); assert.equal(await pagamento.locator(".metodo-ativo").count(), 0);
+  await tecla("Control+A"); await escolherSemEsperar("Gustavo Nunes", "3"); await pagamento.locator(".metodo-ativo").getByText("Cartão de crédito").waitFor(); await pagina.unroute(rotaCadastro);
+  await tecla("Escape", 2); await focoEm(codigo); assert.equal(await pagamento.locator(".metodo-ativo").count(), 0);
+  // A dupla não fica lembrada: digitar "La" com ela já escolhida pularia para a modalidade seguinte.
+  await modalidade.selectOption({ label: "Tiro de Laço Individual" }); await tecla("Escape"); await focoEm(codigo);
+
   // Dupla digitada em que os dois laçam no mesmo cavalo.
   await escolherModalidade("La"); await focoEm(pagina.getByLabel("CPF ou nome do laçador 1"));
   await digitar(codigos.cpfAntonio); await focoEm(pagina.getByLabel("CPF ou nome do laçador 2"));

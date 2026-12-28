@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { cnpjSchema, cpfSchema, ctgExternoIdSchema, dateCivilSchema, emailSchema, generoSchema, UFS } from "@gestao-campeira/contracts";
+import { calculateAgeOnDate, cnpjSchema, cpfSchema, ctgExternoIdSchema, dateCivilSchema, emailSchema, generoSchema, UFS } from "@gestao-campeira/contracts";
 import type { CtgEncontrado } from "@gestao-campeira/contracts";
+import { hojeEmBrasilia } from "../rodeios/mutacao.js";
 
 /*
  * Consulta ao GestãoCTG, o sistema em que o CTG cuida do quadro social. Daqui só se lê: nada é escrito lá.
@@ -10,6 +11,7 @@ import type { CtgEncontrado } from "@gestao-campeira/contracts";
  * Quem libera cada CTG é o patrão dele, do lado de lá. Sem isso, `patroes` vem vazio e `lacadores` responde 403.
  * Só vem quem tem 18 anos confirmados. Menor, juvenil, sem data de nascimento, com data inválida ou com datas diferentes entre laçador e sócio
  * só entra na conta, para a secretaria preencher à mão: não é erro. Por isso uma página pode vir curta ou vazia e ainda ter a próxima.
+ * Os 18 anos são conferidos de novo aqui: se vier alguém que não devia, a pessoa também só entra na conta, e nada dela é guardado.
  * 401: senha errada, ou senha principal ainda não configurada lá (a anterior só vale junto com ela). 410: o CTG não existe mais ou foi desativado.
  * 429: senhas erradas demais em 15 minutos. A resposta diz em `Retry-After` quanto falta.
  */
@@ -31,11 +33,11 @@ export class FalhaGestaoCtg extends Error {
   constructor(mensagem: string, /** O patrão não autorizou o Gestão Campeira do lado de lá, ou retirou a autorização. */ readonly semAutorizacao = false) { super(mensagem); }
 }
 export type CtgExterno = Omit<CtgEncontrado, "ligado_a">;
-export type Lacador = { cpf: string; nome: string; data_nascimento: string | null; genero: "M" | "F" | null };
+export type Lacador = { cpf: string; nome: string; data_nascimento: string; genero: "M" | "F" | null };
 export interface GestaoCtgAdapter {
   procurar(por: { cnpj: string } | { email: string } | { id: string }): Promise<CtgExterno[]>;
   /** Todos os laçadores que o CTG tem com 18 anos confirmados. Quem está lá sem CPF válido fica de fora e entra na conta de `sem_cpf`. */
-  lacadores(ctgId: string, parar?: AbortSignal): Promise<{ lacadores: Lacador[]; sem_cpf: number; /** Não enviados por falta de maioridade confirmada. */ sem_maioridade: number }>;
+  lacadores(ctgId: string, parar?: AbortSignal): Promise<{ lacadores: Lacador[]; sem_cpf: number; /** Não enviados, ou descartados aqui, por falta de maioridade confirmada. */ sem_maioridade: number }>;
 }
 
 /** Lá quase tudo é opcional e gravado como a pessoa digitou: o que não serve vira nulo, sem derrubar o resto. */
@@ -52,6 +54,7 @@ const paginaSchema = z.object({
   lacadores: z.array(z.object({ nome: ouNulo(nome), cpf: ouNulo(cpf), data_nascimento: ouNulo(dateCivilSchema), genero: ouNulo(generoSchema) })).max(MAIOR_PAGINA),
   proximo: z.string().min(1).max(100).nullable(), omitidos_sem_maioridade: z.number().int().nonnegative().safe(),
 });
+const adulto = (nascimento: string, hoje: string) => nascimento <= hoje && calculateAgeOnDate(nascimento, hoje) >= 18;
 const MOTIVOS = new Map([
   [400, "O GestãoCTG não aceitou o formato do pedido. Avise quem cuida do sistema."],
   [401, "O GestãoCTG recusou a consulta: a senha da ligação está errada ou ainda não foi configurada lá. Avise quem cuida do sistema."],
@@ -95,16 +98,23 @@ export function criarGestaoCtg({ url, segredo }: ConfiguracaoGestaoCtg): GestaoC
   return {
     procurar: async (por) => (await consultar("ctgs", por, ctgsSchema)).ctgs,
     async lacadores(ctgId, parar) {
-      const porCpf = new Map<string, Lacador>();
+      // Nulo é o CPF que apareceu sem 18 anos confirmados: uma repetição dele, em qualquer página, não o traz de volta.
+      const porCpf = new Map<string, Lacador | null>(), hoje = hojeEmBrasilia(new Date().toISOString());
       let depois: string | null = null, sem_cpf = 0, sem_maioridade = 0;
       for (let pagina = 0; pagina < MAIS_PAGINAS; pagina++) {
         const { lacadores, proximo, omitidos_sem_maioridade }: z.infer<typeof paginaSchema> = await consultar("lacadores", { ctg_id: ctgId, depois }, paginaSchema, parar);
         sem_maioridade += omitidos_sem_maioridade;
         for (const pessoa of lacadores) {
-          if (!pessoa.cpf || !pessoa.nome) sem_cpf++;
-          else if (!porCpf.has(pessoa.cpf)) porCpf.set(pessoa.cpf, { ...pessoa, cpf: pessoa.cpf, nome: pessoa.nome });
+          const { cpf, nome, data_nascimento, genero } = pessoa;
+          if (!cpf || !nome) { sem_cpf++; continue; }
+          const conhecido = porCpf.get(cpf);
+          if (!data_nascimento || !adulto(data_nascimento, hoje) || (conhecido && conhecido.data_nascimento !== data_nascimento)) porCpf.set(cpf, null);
+          else if (conhecido === undefined) porCpf.set(cpf, { cpf, nome, data_nascimento, genero });
         }
-        if (proximo === null) return { lacadores: [...porCpf.values()], sem_cpf, sem_maioridade };
+        if (proximo === null) {
+          const lista = [...porCpf.values()].filter((pessoa) => pessoa !== null);
+          return { lacadores: lista, sem_cpf, sem_maioridade: sem_maioridade + porCpf.size - lista.length };
+        }
         if (proximo === depois) break;
         depois = proximo;
       }

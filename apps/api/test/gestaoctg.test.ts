@@ -18,7 +18,7 @@ import type { Banco, Operacao } from "./apoio-operacao.js";
 const ROTA_CTGS = "/api/integracoes/campeira/ctgs", CNPJ = "11222333000181";
 const PORTEIRA = { id: 41, nome: "  CTG  Porteira do Pago ", cnpj: "11.222.333/0001-81", cidade: "Vacaria", uf: "rs", autorizado: true, patroes: [{ nome: "Seu Antenor", email: "Antenor@Porteira.com.br" }] };
 const SEM_CNPJ = { id: 42, nome: "CTG Sem CNPJ", cnpj: null, cidade: null, uf: null, autorizado: true, patroes: [{ nome: "Dona Iara", email: "iara@semcnpj.com.br" }] };
-const ANA = { cpf: "52998224725", nome: "Ana Laçadora", data_nascimento: "1990-05-10", genero: "F" as const }, BENTO = { cpf: "11144477735", nome: "Bento Vaqueano", data_nascimento: null, genero: null };
+const ANA = { cpf: "52998224725", nome: "Ana Laçadora", data_nascimento: "1990-05-10", genero: "F" as const }, BENTO = { cpf: "11144477735", nome: "Bento Vaqueano", data_nascimento: "1988-08-20", genero: null };
 const deLa = [{ id: 1, ...ANA, cpf: "529.982.247-25" }, { id: 2, ...BENTO }, { id: 3, nome: "Sem CPF", cpf: null, data_nascimento: null, genero: null }];
 /** Nascimento de um jeito no cadastro de laçador e de outro no de sócio: o GestãoCTG só conta. */
 const DIVERGENTE = { id: 4, nome: "Dirceu das Duas Datas", cpf: "39053344705", data_nascimento: "1990-01-15", genero: null };
@@ -45,10 +45,29 @@ describe("consulta ao outro sistema", () => {
     expect(await adaptador.procurar({ cnpj: CNPJ })).toEqual([{ id: "41", nome: "CTG Porteira do Pago", cnpj: CNPJ, cidade: "Vacaria", uf: "RS", autorizado: true, patroes: [{ nome: "Seu Antenor", email: "antenor@porteira.com.br" }] }]);
     ctg.estado.ctgs = [{ id: "x-1", nome: "CTG Bagunçado", cnpj: "11.111.111/1111-11", cidade: "  ", uf: "Rio Grande", autorizado: true, patroes: [{ nome: "Patrão", email: "sem arroba" }] }];
     expect(await adaptador.procurar({ id: "x-1" })).toEqual([{ id: "x-1", nome: "CTG Bagunçado", cnpj: null, cidade: null, uf: null, autorizado: true, patroes: [{ nome: "Patrão", email: null }] }]);
-    ctg.estado.lacadores.set("41", [...deLa, { id: 4, nome: "Ana Repetida", cpf: ANA.cpf, data_nascimento: null, genero: null }, { id: 5, nome: "CPF Errado", cpf: "11111111111", data_nascimento: null, genero: null }, { id: 6, nome: "Data Errada", cpf: "39053344705", data_nascimento: "31/12/1990", genero: "X" }]);
+    ctg.estado.lacadores.set("41", [...deLa, { id: 4, nome: "Ana Repetida", cpf: ANA.cpf, data_nascimento: null, genero: null }, { id: 5, nome: "CPF Errado", cpf: "11111111111", data_nascimento: null, genero: null }, { id: 6, nome: "Gênero Errado", cpf: "39053344705", data_nascimento: "1990-12-31", genero: "X" }]);
     ctg.estado.ctgs = [PORTEIRA];
-    expect(await adaptador.lacadores("41")).toEqual({ lacadores: [ANA, BENTO, { cpf: "39053344705", nome: "Data Errada", data_nascimento: null, genero: null }], sem_cpf: 2, sem_maioridade: 0 });
+    expect(await adaptador.lacadores("41")).toEqual({ lacadores: [BENTO, { cpf: "39053344705", nome: "Gênero Errado", data_nascimento: "1990-12-31", genero: null }], sem_cpf: 2, sem_maioridade: 1 });
     expect(ctg.estado.pedidos.filter(({ caminho }) => caminho !== ROTA_CTGS).map(({ corpo }) => corpo)).toEqual([null, "2", "4"].map((depois) => ({ ctg_id: "41", depois })));
+  });
+
+  it("confere os 18 anos também deste lado: quem vier sem data válida ou menor não entra, só é contado", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T02:30:00.000Z") }); // Ainda 27 de dezembro em Brasília.
+    try {
+      const pessoa = (id: number, cpf: string, data_nascimento: unknown) => ({ id, nome: `Pessoa ${id}`, cpf, data_nascimento, genero: null });
+      ctg.estado.lacadores.set("41", [
+        pessoa(1, "52998224725", "2008-12-27"), pessoa(2, "11144477735", "2008-12-28"), pessoa(3, "39053344705", "2016-03-01"), pessoa(4, "12345678909", null),
+        pessoa(5, "98765432100", "31/12/1990"), pessoa(6, "15350946056", "2030-01-01"), pessoa(7, "86288366757", ""), pessoa(8, "71428793860", 1990),
+      ]);
+      expect(await criarGestaoCtg(ctg.config).lacadores("41")).toEqual({ lacadores: [{ cpf: "52998224725", nome: "Pessoa 1", data_nascimento: "2008-12-27", genero: null }], sem_cpf: 0, sem_maioridade: 7 });
+      // O mesmo CPF com duas datas não confirma nada, em qualquer ordem e mesmo em páginas diferentes.
+      for (const datas of [["1990-01-01", "2012-01-01"], ["2012-01-01", "1990-01-01"], ["1990-01-01", "1991-01-01"], ["1990-01-01", null]]) {
+        ctg.estado.lacadores.set("41", [pessoa(1, ANA.cpf, datas[0]), { id: 2, ...BENTO }, pessoa(3, ANA.cpf, datas[1])]);
+        expect(await criarGestaoCtg(ctg.config).lacadores("41"), String(datas)).toEqual({ lacadores: [BENTO], sem_cpf: 0, sem_maioridade: 1 });
+      }
+      ctg.estado.lacadores.set("41", [pessoa(1, ANA.cpf, ANA.data_nascimento), pessoa(2, ANA.cpf, ANA.data_nascimento)]);
+      expect(await criarGestaoCtg(ctg.config).lacadores("41")).toMatchObject({ lacadores: [{ nome: "Pessoa 1" }], sem_maioridade: 0 });
+    } finally { vi.useRealTimers(); }
   });
 
   it("sem a autorização do patrão, acha o CTG, não usa patrão nenhum e sabe que a recusa é por isso", async () => {

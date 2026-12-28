@@ -12,6 +12,7 @@ import { aplicarEvento, recusaDoEvento } from "./aplicar.js";
 import type { EventoAplicado, EventoDoHub } from "./aplicar.js";
 import { motivoDaRecusa } from "./bootstrap.js";
 import { competidoresCitados } from "./cadastros.js";
+import { ERRO_DE_LEITURA } from "./contrato.js";
 import type { SnapshotRodeio } from "./contrato.js";
 import { aplicarPagamento, ErroEntradas } from "./entradas.js";
 import { ConflitoSnapshot, importarSnapshot } from "./importar.js";
@@ -98,7 +99,7 @@ export function registrarRecuperacaoHub(api: FastifyInstance, banco: Banco, plac
   }
 
   async function baixar(rodeioId: string): Promise<{ dados: Recuperacao; eventos: EventoGuardado[] }> {
-    const invalida = () => new ErroRecuperacao(502, "A recuperação recebida da nuvem é inválida.");
+    const invalida = () => new ErroRecuperacao(502, ERRO_DE_LEITURA);
     const lida = recuperacaoSchema.safeParse(await pedir(rodeioId));
     if (!lida.success || lida.data.carga.rodeio.id !== rodeioId || lida.data.trocas.at(-1)?.troca.device_novo !== deviceId) throw invalida();
     const dados = lida.data, eventos: EventoGuardado[] = [];

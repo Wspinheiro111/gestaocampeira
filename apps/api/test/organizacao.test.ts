@@ -118,7 +118,12 @@ it("recusa a data de início que deixaria alguém fora da categoria ou menor sem
   const recusada = await mudar();
   expect(recusada.statusCode, recusada.body).toBe(409);
   expect(recusada.json().erro).toContain("uma inscrição fora da regra de idade: ON-9001");
+  // Autorização pela metade não serve: o banco do computador do parque recusaria a inscrição, mesmo cancelada, e o rodeio não carregaria.
   await banco.db.update(competidores).set({ consentimento_lgpd_em: new Date().toISOString() }).where(eq(competidores.id, competidor.id));
+  expect((await mudar()).statusCode).toBe(409);
+  await banco.db.update(inscricoes).set({ status_pagamento: "CANCELADO" }).where(eq(inscricoes.id, inscricaoId));
+  expect((await mudar()).statusCode).toBe(409);
+  await banco.db.update(competidores).set({ responsavel_legal_nome: "Responsável de Teste", responsavel_legal_cpf: "11144477735", consentimento_lgpd_versao: "1" }).where(eq(competidores.id, competidor.id));
   expect((await mudar()).statusCode).toBe(200);
 });
 

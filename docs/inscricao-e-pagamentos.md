@@ -27,6 +27,10 @@ Se o CPF já tem cadastro com primeiro nome, nascimento, gênero ou responsável
 
 Cadastro que só existe por causa de inscrição online vencida e nunca paga não segura o CPF: a próxima inscrição online da pessoa grava os dados dela no lugar. A inscrição antiga continua registrada. Uma inscrição paga, mesmo em parte, feita no balcão, com check-in ou ainda no prazo faz o cadastro valer.
 
+O cadastro com autorização de um responsável só muda na secretaria. A autorização registrada é a prova do aceite, e nenhuma inscrição online a substitui. O portal também recusa a mudança que deixaria outra inscrição da pessoa, em rodeio que ainda não terminou, fora da idade, do gênero ou da autorização que a prova exige.
+
+Antes de começar o rodeio, e de novo antes de o computador do parque assumir, a nuvem confere se cada integrante tem a data de nascimento e a autorização que a prova exige, com a mesma regra do banco do parque (`apps/api/src/inscricoes/elegibilidade.ts`). Se faltar em alguma inscrição, mesmo cancelada, nada começa e a mensagem traz os códigos. Mudar a data de início passa pela mesma conferência.
+
 Quando há menor na equipe, a hora do aceite do responsável é a do servidor, no checkout e na pré-fila. Aceite de versão antiga do termo é recusado com HTTP 409, e a pessoa lê e aceita o texto atual.
 
 ## Formas de pagar

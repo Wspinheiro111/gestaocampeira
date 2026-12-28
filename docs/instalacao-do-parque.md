@@ -49,7 +49,7 @@ sudo campeira carregar
 | `sudo campeira carregar` | Traz o rodeio que começou, ou refaz o de um computador trocado. |
 | `sudo campeira impressora` | Procura a impressora, imprime um teste e guarda a escolha. Aceita o número dela: `sudo campeira impressora 192.168.0.50`. |
 | `sudo campeira endereco` | Mostra o endereço que os aparelhos abrem. |
-| `sudo campeira atualizar` | Instala a versão nova. Recusa se houver rodeio em andamento. |
+| `sudo campeira atualizar` | Instala a versão nova. Recusa se houver rodeio em andamento. Publique antes a nuvem: ela precisa conhecer o que o parque envia. |
 | `sudo campeira registros` | Mostra os últimos registros dos programas, para quem dá suporte. |
 
 ## O que acontece sozinho

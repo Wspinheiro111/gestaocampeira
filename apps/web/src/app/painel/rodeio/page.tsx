@@ -13,6 +13,7 @@ import type { Sessao } from "../../terminal";
 import { usarConsulta } from "../../usar-consulta";
 import { Auditoria } from "../auditoria";
 import { Fechamento } from "../fechamento";
+import { Acessos } from "./acessos";
 import { Conferencia } from "./conferencia";
 import { Encerrar } from "./encerrar";
 import { Premiacao } from "./premiacao";
@@ -23,7 +24,7 @@ import { Racha } from "./racha";
 
 const ACESSO: AcessoPin = { papeis: PAPEIS_PAINEL, rotulo: "Seu PIN", recusa: "Este PIN não tem acesso ao painel. Entram patrão, diretor campeiro, juiz chefe e tesoureiro.", enderecoIncompleto: "O endereço do painel está incompleto. Peça outro link à organização." };
 /** Cada área aparece para quem pode fazer ao menos uma das ações. Lista vazia: todos do painel. */
-const AREAS = [["provas", "Provas", []], ["premios", "Prêmios", []], ["fechamento", "Fechamento", ["FECHAMENTO"]], ["auditoria", "Auditoria", ["AUDITORIA"]], ["encerrar", "Encerrar", ["ENCERRAR", "CHUVA"]]] as const satisfies readonly (readonly [string, string, readonly Acao[]])[];
+const AREAS = [["provas", "Provas", []], ["jurados", "Jurados", ["ACESSOS"]], ["premios", "Prêmios", []], ["fechamento", "Fechamento", ["FECHAMENTO"]], ["auditoria", "Auditoria", ["AUDITORIA"]], ["encerrar", "Encerrar", ["ENCERRAR", "CHUVA"]]] as const satisfies readonly (readonly [string, string, readonly Acao[]])[];
 type Area = (typeof AREAS)[number][0];
 const TELAS: Record<Tela, Acao> = { conferencia: "CONFERIR", racha: "RACHA", premiacao: "PREMIAR" };
 const areasDe = (papel: Papel) => AREAS.filter(([, , acoes]) => acoes.length === 0 || acoes.some((acao) => podeFazer(papel, acao)));
@@ -46,6 +47,7 @@ function Painel({ rodeio, sessao, aoTrocarSessao, aoSair }: { rodeio: string; se
 
   function conteudo() {
     if (!painel) return <p role="status">{falha ? "Tentando de novo…" : "Carregando o rodeio…"}</p>;
+    if (area === "jurados") return <Acessos emAndamento={painel.rodeio.status === "EM_ANDAMENTO"} aoAvisar={setRecado} />;
     if (area === "premios") return <Premios />;
     if (area === "fechamento") return <Fechamento aoAvisar={setRecado} />;
     if (area === "auditoria") return <Auditoria />;

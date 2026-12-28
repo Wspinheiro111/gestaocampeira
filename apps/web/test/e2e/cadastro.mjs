@@ -155,7 +155,7 @@ try {
   await aba("Preparação"); await mesa.getByText("O rodeio já começou e quem manda agora é o Hub do parque.", { exact: false }).waitFor();
   await aba("Dados"); await mesa.getByRole("heading", { name: "Dados do rodeio" }).waitFor(); await campo("Parque").waitFor(); assert.equal(await campo("Parque").isDisabled(), true); assert.equal(await botao("Salvar os dados").count(), 0); await capturar(mesa, "35-so-leitura");
   // A equipe vale para os próximos rodeios: continua aberta, com o aviso de que a mudança não chega ao parque.
-  await aba("Equipe"); await mesa.getByText("o que mudar aqui não chega ao parque neste rodeio", { exact: false }).waitFor(); assert.equal(await mesa.getByText("Aqui o cadastro fica só para leitura", { exact: false }).count(), 0); assert.equal(await botao("Incluir pessoa").isEnabled(), true);
+  await aba("Equipe"); await mesa.getByText("tirar ou devolver um acesso e trocar um PIN chegam lá em instantes", { exact: false }).waitFor(); assert.equal(await mesa.getByText("Aqui o cadastro fica só para leitura", { exact: false }).count(), 0); assert.equal(await botao("Incluir pessoa").isEnabled(), true);
   await aba("Provas"); await mesa.getByRole("button", { name: /^Ver Laço Dupla$/ }).click(); await mesa.getByRole("heading", { name: "Laço Dupla", level: 2 }).waitFor(); assert.equal(await campo("Nome da prova").isDisabled(), true); assert.equal(await mesa.getByRole("button", { name: /^Retirar/ }).count(), 0); await capturar(mesa, "36-prova-leitura");
   assert.equal(await mesa.getByRole("link", { name: "Abrir o painel do rodeio" }).getAttribute("href"), `/painel/rodeio?rodeio=${RODEIO}`);
 

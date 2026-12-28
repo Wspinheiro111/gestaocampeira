@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { webhooks_gateway } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
@@ -45,6 +45,14 @@ async function converter({ conversao }: Caso, valor_centavos: number) {
 }
 const conferirCreditos = async ({ op, inscricao_id }: Caso, valores: number[]) => { for (const { db } of [op.local, op.nuvem]) expect((await creditosDe(db, inscricao_id)).map(({ valor_centavos }) => valor_centavos)).toEqual(valores); };
 const aMais = async (api: Operacao["hub"]) => { const { avisos, saldo } = await fechamento(api); return { devolver: saldo.a_devolver_centavos, aviso: avisos.find(({ codigo }) => codigo === "PAGAMENTO_A_MAIS")?.valor_centavos ?? null }; };
+
+const porConferir = async (api: Operacao["cloud"]) => (await fechamento(api)).avisos.flatMap(({ codigo, aviso_provedor_id }) => codigo === "PROVEDOR_CONFERIR" ? [aviso_provedor_id] : []);
+/** O aviso de estorno é o último que a cobrança recebeu nestes casos. */
+const avisoDe = async (op: Operacao, transacaoId: string) => {
+  const aviso = (await op.nuvem.db.select().from(webhooks_gateway).where(eq(webhooks_gateway.transacao_id, transacaoId)).orderBy(asc(webhooks_gateway.recebido_em))).at(-1);
+  if (!aviso) throw new Error("Aviso ausente.");
+  return aviso.id;
+};
 
 it("o excedente continua devido depois que a inscrição vira crédito, e some quando é devolvido", async () => {
   const caso = await completadaNoCaixa(), { op, partes: [, segunda] } = caso;
@@ -100,6 +108,27 @@ it("equipe mantida com uma parte devolvida recebe crédito só do que restou pag
   expect(await avisarPagamento(op.cloud, primeira.id, primeira.valor, "ESTORNADO")).toBe("AGUARDANDO_HUB");
   expect((await op.enviar([evento])).statusCode).toBe(200);
   await conferirCreditos(caso, [6_000, 6_000]);
+  // Só o estorno que o Hub não conhecia pede conferência; o outro já saiu do crédito.
+  expect(await porConferir(op.cloud)).toEqual([await avisoDe(op, primeira.id)]);
+}, 60_000);
+
+it("devolução que a nuvem recebe antes de saber da conversão aparece no fechamento até a tesouraria dar baixa", async () => {
+  const caso = await comDupla(2), { op, partes: [, segunda] } = caso;
+  await converter(caso, 24_000);
+  expect(await avisarPagamento(op.cloud, segunda.id, segunda.valor, "ESTORNADO")).toBe("AGUARDANDO_HUB");
+  const aviso = await avisoDe(op, segunda.id);
+  const baixar = () => op.cloud.inject({ method: "POST", url: `/api/v1/relatorios/rodeios/${RODEIO}/fechamento-financeiro/avisos/${aviso}/conferir`, payload: { client_mutation_id: v7(), motivo: "Dupla devolve o crédito no próximo rodeio" },
+    headers: { authorization: `Bearer ${op.cloud.jwt.sign({ sub: TESOUREIRO, tenant_id: TENANT, rodeio_id: RODEIO })}` } });
+  // Antes de a conversão chegar, a decisão ainda é do Hub.
+  expect(await porConferir(op.cloud)).toEqual([]);
+  expect((await baixar()).statusCode).toBe(404);
+
+  await op.sincronizar();
+  await conferirCreditos(caso, [12_000, 12_000]);
+  expect((await fechamento(op.cloud))).toMatchObject({ situacao: "CONFERIR", avisos: [{ codigo: "PROVEDOR_CONFERIR", exige_acao: true, valor_centavos: segunda.valor, inscricoes: [caso.codigo], aviso_provedor_id: aviso }] });
+  expect((await baixar()).statusCode).toBe(200);
+  expect(await porConferir(op.cloud)).toEqual([]);
+  expect((await baixar()).statusCode).toBe(409);
 }, 60_000);
 
 it("crédito parcial fecha a conta sem sobra nem falta", async () => {

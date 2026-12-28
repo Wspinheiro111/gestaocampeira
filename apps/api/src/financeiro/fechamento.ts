@@ -2,11 +2,12 @@ import { and, asc, desc, eq, max } from "drizzle-orm";
 import { fechamentoFinanceiroSchema, lancamentoFinanceiroSchema, modeloCobrancaSchema } from "@gestao-campeira/contracts";
 import type { FechamentoFinanceiro, LancamentoFinanceiro } from "@gestao-campeira/contracts";
 import { consolidarFechamento, efeitoNoSaldo, pagamentoSemProva, rodeioEmCurso, situacaoDoPagamento, valorQueRestou } from "@gestao-campeira/engines";
-import { audit_logs, hub_sync_receipts, inscricoes, modalidades, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios, webhooks_gateway } from "@gestao-campeira/db";
+import { audit_logs, hub_sync_receipts, inscricoes, modalidades, openDatabase, premiacoes_homologadas, rodeios, sessoes_caixa, tenants, transacoes_financeiras, usuarios } from "@gestao-campeira/db";
 import type { ErpWebhookAdapter } from "../adapters/erp.js";
 import { conferirTurno } from "../caixa/turno.js";
 import { estornosMantidos } from "../inscricoes/online.js";
 import { plural } from "./creditos.js";
+import { avisosPorConferir } from "./por-conferir.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
 type Transacao = Parameters<Parameters<Banco["transaction"]>[0]>[0];
@@ -105,8 +106,7 @@ export async function lerFechamento(tx: Transacao, escopo: { tenant_id: string; 
   const auditoria = (acao: string) => and(eq(audit_logs.tenant_id, tenant_id), eq(audit_logs.rodeio_id, rodeio_id), eq(audit_logs.acao, acao));
   const registrosDe = async (acao: string) => new Set((await tx.select({ id: audit_logs.registro_id }).from(audit_logs).where(auditoria(acao))).map(({ id }) => id));
   const mantidas = await estornosMantidos(tx, escopo), conferidos = await registrosDe(ACAO_CONFERENCIA);
-  const doProvedor = servico === "NUVEM" ? (await tx.select({ id: webhooks_gateway.id, transacao_id: webhooks_gateway.transacao_id, valor_centavos: webhooks_gateway.valor_centavos, detalhe: webhooks_gateway.detalhe }).from(webhooks_gateway)
-    .where(and(eq(webhooks_gateway.tenant_id, tenant_id), eq(webhooks_gateway.rodeio_id, rodeio_id), eq(webhooks_gateway.situacao, "CONFERIR"))).orderBy(asc(webhooks_gateway.recebido_em), asc(webhooks_gateway.id))).filter(({ id }) => !conferidos.has(id)) : [];
+  const doProvedor = servico === "NUVEM" ? (await avisosPorConferir(tx, escopo)).filter(({ id }) => !conferidos.has(id)) : [];
   const avisos = levantarAvisos({ status: rodeio.status, lancamentos, pagamentos, mantidas, doProvedor, turnos,
     premiosAbertos: premios.flatMap(({ pago, valor_centavos, inscricao_id }) => pago === 0 && valor_centavos > 0 ? [{ valor_centavos, inscricao: porId.get(inscricao_id)?.codigo ?? "" }] : []) });
 

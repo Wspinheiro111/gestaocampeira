@@ -7,6 +7,7 @@ import { repetirTransacao } from "../db/transacao.js";
 import type { Transacao } from "../inscricoes/equipe.js";
 import type { Banco } from "../rodeios/mutacao.js";
 import { anotarEntrada } from "../sync/entradas.js";
+import { ESTORNO_DE_CREDITO } from "./por-conferir.js";
 import { aplicarAvisoTeste, localizarTeste } from "./recebimento.js";
 import type { Conclusao, Conta } from "./recebimento.js";
 
@@ -107,7 +108,7 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
     await avisarHub();
     const [inscricao] = await tx.select({ status: inscricoes.status_pagamento }).from(inscricoes).where(daInscricao);
     // O crédito já pode ter sido usado: a inscrição fica como está e a tesouraria acerta com quem recebeu o dinheiro de volta.
-    if (inscricao?.status === "CONVERTIDO_CREDITO" && !await creditoContinuaCoberto()) return { situacao: "CONFERIR", detalhe: "Estorno de uma inscrição já convertida em crédito; confira se os integrantes usaram o crédito." };
+    if (inscricao?.status === "CONVERTIDO_CREDITO" && !await creditoContinuaCoberto()) return { situacao: "CONFERIR", detalhe: ESTORNO_DE_CREDITO };
     if (rodeio !== "INSCRICOES_ABERTAS" && rodeio !== "EM_ANDAMENTO") return { situacao: "APLICADO", detalhe: inscricao?.status === "PAGO"
       ? "Estorno de uma equipe que competiu, recebido depois do encerramento do rodeio." : inscricao?.status === "CONVERTIDO_CREDITO" ? "Excedente devolvido; o crédito da equipe continua coberto." : "Devolução do pagamento registrada." };
     if (autoridade) return { situacao: "AGUARDANDO_HUB", detalhe: "Estorno com o rodeio em andamento; a comissão decide a situação da equipe." };

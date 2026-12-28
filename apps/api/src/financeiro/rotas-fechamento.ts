@@ -5,12 +5,13 @@ import { v7 } from "uuid";
 import { z } from "zod";
 import { conferirAvisoSchema, enviarErpSchema, resultadoConferenciaSchema, resultadoErpSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import type { FechamentoFinanceiro } from "@gestao-campeira/contracts";
-import { audit_logs, mutation_receipts, openDatabase, webhooks_gateway } from "@gestao-campeira/db";
+import { audit_logs, mutation_receipts, openDatabase } from "@gestao-campeira/db";
 import { FalhaErp } from "../adapters/erp.js";
 import type { ErpWebhookAdapter } from "../adapters/erp.js";
 import { exigirSessao } from "../auth/sessao.js";
 import { BancoOcupado, repetirTransacao } from "../db/transacao.js";
 import { ACAO_CONFERENCIA, ACAO_ERP, lerFechamento } from "./fechamento.js";
+import { avisosPorConferir } from "./por-conferir.js";
 import { gerarCsvFechamento, gerarPdfFechamento } from "./fechamento-arquivos.js";
 
 type Banco = Awaited<ReturnType<typeof openDatabase>>["db"];
@@ -73,8 +74,8 @@ export function registrarFechamentoNuvem(api: FastifyInstance, banco: Banco, erp
       const resultado = await repetirTransacao(() => banco.transaction(async (tx): Promise<Resultado<z.infer<typeof resultadoConferenciaSchema>>> => {
         const existente = await lerRecibo(tx, recibo);
         if (existente) return existente;
-        const [aviso] = await tx.select({ situacao: webhooks_gateway.situacao, detalhe: webhooks_gateway.detalhe }).from(webhooks_gateway).where(and(eq(webhooks_gateway.id, aviso_id), eq(webhooks_gateway.tenant_id, tenant_id), eq(webhooks_gateway.rodeio_id, rodeio_id)));
-        if (aviso?.situacao !== "CONFERIR") return { status: 404, erro: "Aviso não encontrado entre os que pedem conferência." };
+        const aviso = (await avisosPorConferir(tx, { tenant_id, rodeio_id })).find(({ id }) => id === aviso_id);
+        if (!aviso) return { status: 404, erro: "Aviso não encontrado entre os que pedem conferência." };
         const [baixa] = await tx.select({ id: audit_logs.id }).from(audit_logs).where(and(eq(audit_logs.tenant_id, tenant_id), eq(audit_logs.registro_id, aviso_id), eq(audit_logs.acao, ACAO_CONFERENCIA)));
         if (baixa) return { status: 409, erro: "Este aviso já foi conferido." };
         const conferido_em = new Date().toISOString(), dados = { aviso_provedor_id: aviso_id, conferido_em };

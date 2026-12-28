@@ -255,6 +255,17 @@ it("cobrança paga e vencida durante uma falha longa ainda é achada, e só sai 
   expect((await parteDe(abandonada.inscricao_id)).status).toBe("PENDENTE"); expect(falhas).toHaveLength(2);
 });
 
+it("cobranças no prazo não tiram a vez das vencidas na conferência", async () => {
+  await habilitar();
+  const vencida = await criar(), pagamento = ultimo(), conferir = () => conferirAbertas(banco.db, provedorMp(), (texto) => { throw new Error(texto); }, { porRodada: 1 });
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 40 * 86_400_000 });
+  await criar({ membros: [membro(BENTO)], pagador: BENTO });
+  await conferir(); mp.aprovar(pagamento, 2);
+  // A vencida já teve a vez e voltou ao fim da fila: a do prazo passa, e ela é consultada de novo em seguida.
+  for (let rodada = 0; rodada < 2; rodada++) { vi.setSystemTime(Date.now() + 1000); await conferir(); }
+  expect((await parteDe(vencida.inscricao_id)).status).toBe("PAGO");
+});
+
 it("a administração não libera uma conta do Mercado Pago sem o Pix de teste", async () => {
   await ligar();
   await liberarAdministrador(banco.db, { nome: "Administração", email: "admin@exemplo.com.br", segredo: jwtSecret, webOrigin });

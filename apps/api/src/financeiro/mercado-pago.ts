@@ -54,15 +54,13 @@ export async function receberNotificacao(banco: Banco, mercadoPago: MercadoPago,
 
 /** Vencer não prova que ninguém pagou: a cobrança só sai da conferência depois de uma consulta concluída com o prazo já encerrado. */
 const porConferir = ({ conferida_em, vence_em }: typeof cobrancas_online | typeof cobrancas_teste) => or(isNull(conferida_em), lt(conferida_em, sql`date(${vence_em}, '+2 days')`));
-/** As que ainda podem ser pagas passam na frente das vencidas que esperam resposta. */
-const naOrdem = ({ vence_em, updated_at }: typeof cobrancas_online | typeof cobrancas_teste) => [asc(sql`${vence_em} < date('now', '-1 day')`), asc(updated_at)];
 
 /** Pergunta ao Mercado Pago pelas cobranças ainda abertas. O dinheiro que entrou não pode depender só de o aviso ter chegado. */
-export async function conferirAbertas(banco: Banco, mercadoPago: MercadoPago, aoFalhar: (motivo: string) => void, parada?: AbortSignal): Promise<void> {
+export async function conferirAbertas(banco: Banco, mercadoPago: MercadoPago, aoFalhar: (motivo: string) => void, { parada, porRodada = POR_RODADA }: { parada?: AbortSignal; porRodada?: number } = {}): Promise<void> {
   const inscricoes = await banco.select({ referencia: cobrancas_online.transacao_id, tenantId: cobrancas_online.tenant_id }).from(cobrancas_online).innerJoin(transacoes_financeiras, eq(transacoes_financeiras.id, cobrancas_online.transacao_id))
-    .where(and(eq(cobrancas_online.provider, "MERCADO_PAGO"), eq(cobrancas_online.status, "ABERTA"), eq(transacoes_financeiras.status, "PENDENTE"), porConferir(cobrancas_online))).orderBy(...naOrdem(cobrancas_online)).limit(POR_RODADA);
+    .where(and(eq(cobrancas_online.provider, "MERCADO_PAGO"), eq(cobrancas_online.status, "ABERTA"), eq(transacoes_financeiras.status, "PENDENTE"), porConferir(cobrancas_online))).orderBy(asc(cobrancas_online.updated_at)).limit(porRodada);
   const testes = await banco.select({ referencia: cobrancas_teste.id, tenantId: contas_recebimento.tenant_id }).from(cobrancas_teste).innerJoin(contas_recebimento, eq(contas_recebimento.id, cobrancas_teste.conta_id))
-    .where(and(eq(contas_recebimento.provider, "MERCADO_PAGO"), eq(cobrancas_teste.status, "ABERTA"), porConferir(cobrancas_teste))).orderBy(...naOrdem(cobrancas_teste)).limit(POR_RODADA);
+    .where(and(eq(contas_recebimento.provider, "MERCADO_PAGO"), eq(cobrancas_teste.status, "ABERTA"), porConferir(cobrancas_teste))).orderBy(asc(cobrancas_teste.updated_at)).limit(porRodada);
   const contasDe = new Map<string, Conta[]>();
   for (const { referencia, tenantId } of [...testes, ...inscricoes]) {
     if (parada?.aborted) return;
@@ -120,7 +118,7 @@ export function acompanharMercadoPago(api: FastifyInstance, banco: Banco, pagame
     relogio.unref();
     return { rodar, parar: async () => { clearInterval(relogio); await emCurso; } };
   }
-  const tarefas = [repetir(() => conferirAbertas(banco, mercadoPago, aoFalhar, parada.signal), CONFERENCIA_MS), repetir(() => renovarVencendo(banco, mercadoPago, aoFalhar), RENOVACAO_MS)];
+  const tarefas = [repetir(() => conferirAbertas(banco, mercadoPago, aoFalhar, { parada: parada.signal }), CONFERENCIA_MS), repetir(() => renovarVencendo(banco, mercadoPago, aoFalhar), RENOVACAO_MS)];
   api.addHook("onReady", () => { for (const { rodar } of tarefas) rodar(); });
   api.addHook("preClose", async () => { parada.abort(); await Promise.all(tarefas.map(({ parar }) => parar())); });
 }

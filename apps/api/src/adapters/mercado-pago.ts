@@ -55,7 +55,7 @@ export function traduzirPagamento(pagamento: PagamentoMercadoPago): AvisoPagamen
   const sentido = sentidoDe(pagamento), pago = sentido === "PAGO", divisao = pago ? dividir(pagamento) : null, liberado = money_release_date ? Date.parse(money_release_date) : Number.NaN;
   return {
     evento_id: `pagamento:${id}:${status}:${status_detail ?? ""}:${emCentavos(transaction_amount_refunded ?? 0)}`, tipo: `payment.${status}`, sentido, gateway_payment_id: id, referencia: external_reference ?? null,
-    valor_centavos: emCentavos(transaction_amount), estornado_centavos: emCentavos(transaction_amount_refunded ?? 0), liquido_centavos: divisao && divisao.plataforma_centavos + divisao.entidade_centavos, plano: null, disponivel: pago, disponivel_em: pago && !Number.isNaN(liberado) ? new Date(liberado).toISOString() : null, divisao,
+    valor_centavos: emCentavos(transaction_amount), estornado_centavos: emCentavos(transaction_amount_refunded ?? 0), liquido_centavos: divisao && divisao.plataforma_centavos + divisao.entidade_centavos, plano: null, disponivel: pago, disponivel_em: status === "approved" && !Number.isNaN(liberado) ? new Date(liberado).toISOString() : null, divisao,
     // A parte do CTG cai na conta dele por natureza. O que se prova é que a divisão com a plataforma foi aceita.
     repasses: divisao && collector_id ? [{ carteira: collector_id, situacao: divisao.plataforma_centavos > 0 ? "FEITO" : "RECUSADO" }] : [],
   };

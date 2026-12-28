@@ -34,7 +34,8 @@ async function localizarTransacao(tx: Transacao, provider: string, aviso: AvisoP
 type Localizada = NonNullable<Awaited<ReturnType<typeof localizarTransacao>>>;
 
 /** Durante o rodeio só o Hub altera a inscrição; a nuvem registra o dinheiro e deixa a inclusão na prova para a secretaria. */
-async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autoridade, parcelaIncerta }: Localizada, aviso: AvisoPagamento, recebidoEm: string): Promise<Conclusao> {
+async function aplicarAviso(tx: Transacao, localizada: Localizada, aviso: AvisoPagamento, recebidoEm: string): Promise<Conclusao> {
+  const { transacao, cobranca, rodeio, autoridade, parcelaIncerta } = localizada;
   if (!transacao.inscricao_id) throw new Error("Cobrança online sem inscrição.");
   const inscricaoId = transacao.inscricao_id;
   const daInscricao = eq(inscricoes.id, inscricaoId);
@@ -62,7 +63,9 @@ async function aplicarAviso(tx: Transacao, { transacao, cobranca, rodeio, autori
   if (aviso.sentido === "CONFERIR") {
     // Devolução de só um pedaço: a cobrança continua paga e a tesouraria confere, mas o que voltou não pode virar crédito nem ser devolvido outra vez.
     const estornado_centavos = Math.min(aviso.estornado_centavos ?? 0, transacao.valor_bruto_centavos);
-    if (transacao.status !== "PAGO" || aviso.valor_centavos !== transacao.valor_bruto_centavos || estornado_centavos <= transacao.estornado_centavos) return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
+    // Só se devolve o que foi pago: se o aviso do pagamento se perdeu, ele é registrado agora, com as mesmas regras.
+    if (transacao.status === "PENDENTE" && estornado_centavos > 0 && aviso.valor_centavos === transacao.valor_bruto_centavos) await aplicarAviso(tx, localizada, { ...aviso, sentido: "PAGO" }, recebidoEm);
+    else if (transacao.status !== "PAGO" || aviso.valor_centavos !== transacao.valor_bruto_centavos || estornado_centavos <= transacao.estornado_centavos) return { situacao: "CONFERIR", detalhe: "O provedor informou uma situação que exige conferência da tesouraria." };
     await tx.update(transacoes_financeiras).set({ estornado_centavos }).where(eq(transacoes_financeiras.id, transacao.id));
     await avisarHub();
     return { situacao: "CONFERIR", detalhe: "Parte do pagamento foi devolvida pelo provedor; confira com quem pagou e ajuste o valor no caixa da entidade." };

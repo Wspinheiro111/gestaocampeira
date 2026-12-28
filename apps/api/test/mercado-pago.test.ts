@@ -196,6 +196,17 @@ it("leva o cartão e o Pix de prazo longo à página do Mercado Pago, e o fecham
   expect((await avisar(emDobro)).situacao).toBe("CONFERIR");
 });
 
+it("registra o pagamento quando a primeira notícia dele já traz uma devolução parcial", async () => {
+  await habilitar();
+  const { inscricao_id } = await criar({ metodo: "CARTAO_CREDITO" }), parte = await parteDe(inscricao_id), liberado = new Date(Date.now() + 14 * 86_400_000);
+  const pagamento = mp.criarPagamento(CONTA, { valor: parte.valor_bruto_centavos / 100, referencia: parte.id, plataforma: parte.taxa_plataforma_centavos / 100, tipo: "cartao" });
+  mp.aprovar(pagamento, 8, liberado);
+  Object.assign(pagamento, { transaction_amount_refunded: 15.5, status_detail: "partially_refunded" });
+  expect((await avisar(pagamento)).situacao).toBe("CONFERIR");
+  expect(await parteDe(inscricao_id)).toMatchObject({ status: "PAGO", estornado_centavos: 1_550, gateway_payment_id: String(pagamento.id), disponivel_em: liberado.toISOString() });
+  expect((await consultar(inscricao_id)).situacao).toBe("PAGA");
+});
+
 it("só acredita em aviso assinado e no que lê na conta, e não guarda as outras vendas do CTG", async () => {
   await habilitar();
   const cobranca = await criar(), parte = await parteDe(cobranca.inscricao_id), antes = (await banco.db.select().from(webhooks_gateway)).length;

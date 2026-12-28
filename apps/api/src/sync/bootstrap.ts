@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { uuidV7Schema } from "@gestao-campeira/contracts";
 import { local_event_store, mutation_receipts, openDatabase, rodeios } from "@gestao-campeira/db";
-import { snapshotSchema } from "./contrato.js";
+import { ERRO_DE_LEITURA, snapshotSchema } from "./contrato.js";
 import { ConflitoSnapshot, importarSnapshot } from "./importar.js";
 import { conferirToken } from "./snapshot.js";
 
@@ -62,7 +62,7 @@ export function registrarBootstrap(api: FastifyInstance, banco: Banco, cloudUrl?
       snapshot = snapshotSchema.parse(await resposta.json());
       if (snapshot.rodeio.id !== rodeioId) throw new Error("Rodeio divergente.");
     } catch {
-      return reply.code(502).send({ erro: "O snapshot recebido da nuvem é inválido." });
+      return reply.code(502).send({ erro: ERRO_DE_LEITURA });
     }
 
     try {

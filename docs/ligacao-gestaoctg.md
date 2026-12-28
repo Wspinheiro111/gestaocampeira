@@ -10,7 +10,7 @@ O GestãoCTG é o sistema em que o CTG cuida do quadro social. Quem já está ca
 | Patrões do CTG | Na mesma busca, se o patrão já autorizou no GestãoCTG. | Patrão, lá |
 | Nome, CPF, nascimento e gênero dos laçadores ativos com 18 anos confirmados | Depois que o patrão autorizou no GestãoCTG e apertou **Trazer os laçadores** em `/painel/ctg`. | Patrão, nos dois lados |
 
-**Só vem quem tem 18 anos confirmados.** Ficam de fora, sem nome nem CPF: o menor, o juvenil, quem está sem data de nascimento, com data inválida ou com uma data no cadastro de laçador e outra no de sócio. O GestãoCTG informa só quantos são (`omitidos_sem_maioridade`). Não é erro: a tela do patrão mostra o número como **para preencher à mão**, e a secretaria cadastra no balcão, com o responsável quando for menor. Corrigida a data lá, quem é maior vem na atualização seguinte.
+**Só vem quem tem 18 anos confirmados.** Ficam de fora, sem nome nem CPF: o menor, o juvenil, quem está sem data de nascimento, com data inválida ou com uma data no cadastro de laçador e outra no de sócio. O Gestão Campeira faz a mesma conta ao receber, pelo dia de Brasília: quem não tem 18 anos completos, ou aparece com o mesmo CPF e datas diferentes, só entra na contagem. O GestãoCTG informa só quantos são (`omitidos_sem_maioridade`). Não é erro: a tela do patrão mostra o número como **para preencher à mão**, e a secretaria cadastra no balcão, com o responsável quando for menor. Corrigida a data lá, quem é maior vem na atualização seguinte.
 
 Um CTG que já estava aqui é ligado na ficha dele, em `/plataforma`, com motivo. Um CTG do GestãoCTG só pode estar ligado a um CTG daqui.
 

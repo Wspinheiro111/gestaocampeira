@@ -7,7 +7,7 @@ import { audit_logs, competidores_vinculos_hub, hub_cargas, hub_eventos, hub_sub
 import type { Transacao } from "../inscricoes/equipe.js";
 import { eventoSchema } from "./aplicar.js";
 import { autoridadeDoRodeio } from "./carga.js";
-import { snapshotSchema } from "./contrato.js";
+import { lerCargaGuardada, snapshotSchema } from "./contrato.js";
 import { impedimento, recebidos } from "./troca.js";
 import { avisoDeTroca, trocaDe } from "./troca-registro.js";
 import type { AvisoDeTroca } from "./troca-registro.js";
@@ -53,8 +53,9 @@ async function conferirPedido(tx: Transacao, tenant_id: string, rodeio_id: strin
 
 async function reunir(tx: Transacao, tenant_id: string, rodeio_id: string): Promise<Recuperacao | null> {
   const [carga] = await tx.select({ snapshot_json: hub_cargas.snapshot_json }).from(hub_cargas).where(and(eq(hub_cargas.rodeio_id, rodeio_id), eq(hub_cargas.tenant_id, tenant_id)));
-  if (!carga) return null;
-  const inicial = snapshotSchema.parse(JSON.parse(carga.snapshot_json)), noInicio = new Set(inicial.prefila.map(({ id }) => id));
+  const inicial = carga ? lerCargaGuardada(carga.snapshot_json) : null;
+  if (!inicial) return null;
+  const noInicio = new Set(inicial.prefila.map(({ id }) => id));
   const usadas = await tx.select().from(pre_inscricoes_fila).where(and(eq(pre_inscricoes_fila.rodeio_id, rodeio_id), eq(pre_inscricoes_fila.tenant_id, tenant_id), eq(pre_inscricoes_fila.status, "RESGATADA")));
   const { total, ultima_seq } = await recebidos(tx, { tenant_id, rodeio_id });
   return {
@@ -80,7 +81,7 @@ export function registrarRecuperacaoNuvem(api: FastifyInstance, banco: Banco, cr
     if (!params.success || !hub.success) return reply.code(422).send({ erro: "Confira o rodeio e a identificação do computador." });
     const { rodeioId } = params.data;
     const resultado = await banco.transaction(async (tx) => await conferirPedido(tx, credencial.tenantId, rodeioId, hub.data) ?? await reunir(tx, credencial.tenantId, rodeioId));
-    if (!resultado) throw new Error("Carga do rodeio ausente depois da conferência.");
+    if (!resultado) throw new Error("Carga do rodeio ausente ou ilegível depois da conferência.");
     if ("status" in resultado) return reply.code(resultado.status).send(resultado.corpo);
     return reply.header("cache-control", "no-store").send(resultado);
   });

@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { asc, eq } from "drizzle-orm";
 import { computadorParqueSchema } from "@gestao-campeira/contracts";
 import { local_event_store, openDatabase } from "@gestao-campeira/db";
@@ -28,6 +29,19 @@ export async function assinarTroca(op: Operacao, device_novo: string, rodeioId =
   expect(resposta.statusCode, resposta.body).toBe(200);
   expect(computadorParqueSchema.parse(resposta.json())).toMatchObject({ atual: { device_id: device_novo, ultima_seq }, impedimento: null });
   return ultima_seq;
+}
+
+/** A nuvem de verdade, vista por um computador que ficou na versão anterior: cada objeto da resposta traz uma coluna que ele não conhece. */
+export async function comNuvemAtualizada<T>({ ligacao }: Operacao, usar: (cloudApiUrl: string) => Promise<T>): Promise<T> {
+  const acrescentar = (valor: unknown): unknown => Array.isArray(valor) ? valor.map(acrescentar)
+    : valor && typeof valor === "object" ? { ...Object.fromEntries(Object.entries(valor).map(([campo, dentro]) => [campo, acrescentar(dentro)])), coluna_nova: 7 } : valor;
+  const nuvem = createServer((pedido, resposta) => void (async () => {
+    const real = await fetch(new URL(pedido.url ?? "/", ligacao.cloudApiUrl), { headers: { authorization: pedido.headers.authorization ?? "", "x-hub-device-id": z.string().parse(pedido.headers["x-hub-device-id"]) } });
+    resposta.writeHead(real.status, { "content-type": "application/json" }).end(JSON.stringify(acrescentar(await real.json())));
+  })());
+  await new Promise<void>((pronta) => { nuvem.listen(0, "127.0.0.1", pronta); });
+  try { return await usar(`http://127.0.0.1:${z.object({ port: z.number() }).parse(nuvem.address()).port}`); }
+  finally { nuvem.closeAllConnections(); nuvem.close(); }
 }
 
 /** Outro computador, com banco próprio, ligado à mesma nuvem. */

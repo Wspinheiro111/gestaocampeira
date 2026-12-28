@@ -4,9 +4,11 @@ import { audit_logs, competidores, entradas_hub, entradas_hub_cursores, inscrico
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
+import { receberEntradas } from "../src/sync/entradas.js";
 import { prepararBancos } from "./apoio-bancos.js";
 import { avisarPagamento, CANCHA, comprar, DUELO, INDIVIDUAL, iniciarOperacao, RODEIO, SLUG } from "./apoio-operacao.js";
 import type { Banco, Compra, Operacao } from "./apoio-operacao.js";
+import { comNuvemAtualizada } from "./apoio-troca.js";
 
 let modelo: Awaited<ReturnType<typeof prepararBancos>>;
 let operacao: Operacao | undefined;
@@ -326,4 +328,21 @@ it("a nuvem recusa decisão adulterada e não altera nada", async () => {
   await conferirEspelho(op);
   const [auditoria] = await nuvem.db.select().from(audit_logs).where(and(eq(audit_logs.registro_id, compra.inscricao_id), eq(audit_logs.acao, "PAGAMENTO_ONLINE_INCLUIDO")));
   expect(JSON.parse(auditoria?.valor_novo_json ?? "{}")).toEqual({ status_pagamento: "PAGO", encaixe: null, transacao_id: compra.transacao_id });
+}, 40_000);
+
+it("continua recebendo quando a nuvem é atualizada durante o rodeio e manda colunas que este computador ainda não conhece", async () => {
+  let maria: Compra | undefined;
+  const op = await iniciar(async (db, cloud) => { maria = await comprar(cloud, db, MARIA); }), { cloud, local, nuvem, ligacao } = op;
+  if (!maria) throw new Error("Compra ausente.");
+  expect(await avisarPagamento(cloud, maria.transacao_id, maria.valor, "PAGO")).toBe("AGUARDANDO_HUB");
+  const criada = await preFila(cloud, { modalidade_id: INDIVIDUAL, membros: [JOSE] });
+  expect(criada.statusCode, criada.body).toBe(201);
+
+  const lidas = await comNuvemAtualizada(op, (cloudApiUrl) => receberEntradas(local.db, { cloudApiUrl, token: ligacao.hubSyncToken, hubDeviceId: ligacao.hubDeviceId, sinal: new AbortController().signal }));
+  expect(lidas).toEqual({ entradas: 2, leituras: 1 });
+  const noHub = (banco: Banco) => banco.db.select().from(transacoes_financeiras).where(eq(transacoes_financeiras.id, maria?.transacao_id ?? ""));
+  expect(await noHub(local)).toEqual(await noHub(nuvem));
+  expect(await noHub(local)).toMatchObject([{ status: "PAGO" }]);
+  expect(await local.db.select().from(pre_inscricoes_fila)).toEqual(expect.arrayContaining(await nuvem.db.select().from(pre_inscricoes_fila).where(eq(pre_inscricoes_fila.codigo_curto, criada.json().codigo_curto))));
+  expect((await listar(op)).map(({ transacao_id }) => transacao_id)).toEqual([maria.transacao_id]);
 }, 40_000);

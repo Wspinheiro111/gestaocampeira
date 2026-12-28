@@ -9,6 +9,7 @@ import {
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
 import { repetirTransacao } from "../db/transacao.js";
+import { impedimentoDaCarga } from "../inscricoes/elegibilidade.js";
 import { autoridadeDoRodeio, guardarCarga } from "./carga.js";
 import type { SnapshotRodeio } from "./contrato.js";
 import { assumiuPorTroca, avisoDeTroca, trocaDe } from "./troca-registro.js";
@@ -115,6 +116,8 @@ export function registrarSnapshot(api: FastifyInstance, banco: Banco, credenciai
       if (ultima_seq !== recebida) return { status: 409, erro: `O banco deste Hub vai até o registro ${ultima_seq} e a nuvem recebeu dele até o ${recebida}. ${autoridade ? "Restaure o banco original deste Hub." : "Tente de novo; se continuar, restaure o banco original ou configure uma identidade nova (HUB_DEVICE_ID)."}` } as const;
       const agora = new Date().toISOString();
       if (!autoridade) {
+        const impedimento = await impedimentoDaCarga(tx, rodeio);
+        if (impedimento) return { status: 409, erro: impedimento } as const;
         await tx.insert(hub_authorities).values({ rodeio_id: rodeioId, tenant_id: credencial.tenantId, device_id, claimed_at: agora });
         // Dois Hubs da mesma entidade não podem gastar o mesmo crédito sem internet: os que estão livres agora ficam com este rodeio até ele terminar.
         await tx.update(creditos_competidores).set({ reservado_rodeio_id: rodeioId }).where(and(eq(creditos_competidores.tenant_id, credencial.tenantId), eq(creditos_competidores.utilizado, 0), isNull(creditos_competidores.reservado_rodeio_id)));

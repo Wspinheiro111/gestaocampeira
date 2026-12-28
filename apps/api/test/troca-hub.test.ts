@@ -1,8 +1,11 @@
-import { and, asc, eq, gt } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
+import { and, asc, eq, getTableName, gt } from "drizzle-orm";
 import { computadorParqueSchema, escreverAncora, recusaHistoricoSchema, TERMO_INSCRICAO } from "@gestao-campeira/contracts";
 import { audit_logs, competidores, competidores_vinculos_hub, hub_authorities, hub_cargas, hub_eventos, hub_substituicoes, inscricoes, julgamentos, local_event_store, mutation_receipts, openDatabase, ordem_chamada, rodeios, transacoes_financeiras } from "@gestao-campeira/db";
 import { v7 } from "uuid";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
+import { TABELAS_DA_CARGA } from "../src/sync/contrato.js";
 import { lembrarTroca } from "../src/sync/troca-registro.js";
 import { prepararBancos } from "./apoio-bancos.js";
 import { avisarPagamento, CANCHA, comprar, DUELO, INDIVIDUAL, iniciarOperacao, prepararFinais, RODEIO, SLUG, TENANT } from "./apoio-operacao.js";
@@ -243,6 +246,62 @@ it("troca antes de o primeiro registro chegar: o novo começa da mesma carga", a
   expect(caixa.statusCode, caixa.body).toBe(201);
   expect(await novo.sincronizar()).toHaveLength(1);
   expect(await novo.banco.db.select({ seq: local_event_store.seq }).from(local_event_store)).toEqual([{ seq: 1 }]);
+}, 60_000);
+
+const esquemaSchema = z.object({ tables: z.record(z.string(), z.object({ columns: z.record(z.string(), z.unknown()) })) });
+const linhaSchema = z.record(z.string(), z.unknown()), cargaSchema = z.record(z.string(), z.unknown());
+/** A carga como a primeira versão que a guardou (migração 0009) teria escrito: sem as tabelas e as colunas que vieram depois. Migração nova entra aqui sozinha. */
+async function comoNaPrimeiraVersao(snapshot_json: string): Promise<{ antiga: string; retiradas: string[] }> {
+  const { tables } = esquemaSchema.parse(JSON.parse(await readFile(new URL("../../../packages/db/drizzle/meta/0009_snapshot.json", import.meta.url), "utf8")));
+  const carga = cargaSchema.parse(JSON.parse(snapshot_json)), retiradas: string[] = [];
+  for (const [lista, tabela] of Object.entries(TABELAS_DA_CARGA)) {
+    const nome = getTableName(tabela), colunas = tables[nome]?.columns, conteudo = carga[lista];
+    if (!colunas) { delete carga[lista]; retiradas.push(nome); continue; }
+    const cortar = (linha: unknown) => Object.fromEntries(Object.entries(linhaSchema.parse(linha)).filter(([coluna]) => {
+      if (!colunas[coluna]) retiradas.push(`${nome}.${coluna}`);
+      return colunas[coluna];
+    }));
+    if (conteudo) carga[lista] = Array.isArray(conteudo) ? conteudo.map(cortar) : cortar(conteudo);
+  }
+  return { antiga: JSON.stringify(carga), retiradas: [...new Set(retiradas)].sort() };
+}
+const guardada = async ({ nuvem }: Operacao) => {
+  const [carga] = await nuvem.db.select().from(hub_cargas);
+  if (!carga) throw new Error("Carga ausente.");
+  return carga.snapshot_json;
+};
+
+it("refaz o rodeio com a carga guardada por uma versão anterior do sistema, sem mexer nela", async () => {
+  const op = await iniciar(async (db, cloud) => { await prepararFinais(db, 2); await comprar(cloud, db, JOSE); });
+  // O sistema da nuvem foi atualizado com o rodeio em andamento: a carga é de antes, e tudo o que veio depois é de agora.
+  const { antiga, retiradas } = await comoNaPrimeiraVersao(await guardada(op));
+  expect(retiradas).toEqual(expect.arrayContaining(["lacadores_entidade", "modalidades.lotes_json", "rodeios.cartao_parcelas_max", "rodeios.pix_dividido", "rodeios.pix_parcelas_max", "transacoes_financeiras.disponivel_em", "transacoes_financeiras.parcela_numero", "transacoes_financeiras.parcela_total"]));
+  await op.nuvem.db.update(hub_cargas).set({ snapshot_json: antiga });
+  await operar(op);
+  const antes = await copiarBanco(op.local), NOVO = v7();
+  expect(await assinarTroca(op, NOVO)).toBe(2);
+  const novo = await ligar(op, "novo.db", NOVO), pronto = await novo.recuperar();
+  expect(pronto.statusCode, pronto.body).toBe(200);
+  const depois = await copiarBanco(novo.banco);
+  expect({ ...depois, audit_logs: [], hub_substituicoes: [] }).toEqual({ ...antes, audit_logs: [], hub_substituicoes: [] });
+  expect(await guardada(op)).toBe(antiga);
+}, 60_000);
+
+it("não assina a troca quando a carga guardada não pode ser lida: o computador antigo continua valendo", async () => {
+  const op = await iniciar(), inteira = cargaSchema.parse(JSON.parse(await guardada(op)));
+  const erro = "A nuvem guardou a cópia deste rodeio, mas não consegue lê-la. Não troque de computador: recupere o banco do antigo e procure o suporte.";
+  const [primeira, ...outras] = z.array(linhaSchema).parse(inteira.modalidades), { nome: _nome, ...semNome } = primeira ?? {}, { lotes_json: _lotes, ...semLotes } = primeira ?? {};
+  // Coluna que falta só em parte das linhas não é versão antiga: é cópia estragada, e completar seria inventar.
+  for (const [caso, estragada] of Object.entries({ cortada: JSON.stringify(inteira).slice(0, -40), "sem um nome": JSON.stringify({ ...inteira, modalidades: [semNome, ...outras] }), "sem uma coluna em uma linha": JSON.stringify({ ...inteira, modalidades: [semLotes, ...outras] }), "de outra versão": JSON.stringify({ ...inteira, versao: 2 }) })) {
+    await op.nuvem.db.update(hub_cargas).set({ snapshot_json: estragada });
+    expect(await verComputador(op), caso).toMatchObject({ impedimento: erro, atual: { device_id: op.ligacao.hubDeviceId } });
+    const recusa = await trocar(op, { device_novo: v7(), ultima_seq: 0 });
+    expect([recusa.statusCode, recusa.json()], caso).toEqual([409, { erro }]);
+  }
+  expect(await op.nuvem.db.$count(hub_substituicoes)).toBe(0);
+  expect(await op.nuvem.db.select({ device_id: hub_authorities.device_id }).from(hub_authorities)).toEqual([{ device_id: op.ligacao.hubDeviceId }]);
+  await op.nuvem.db.update(hub_cargas).set({ snapshot_json: JSON.stringify(inteira) });
+  expect(await verComputador(op)).toMatchObject({ impedimento: null });
 }, 60_000);
 
 it("devolve à fila do tablet as armadas que o antigo confirmou e não chegaram à nuvem", async () => {

@@ -11,6 +11,7 @@ import { lerReservas, restaNoParque } from "../parque/computadores.js";
 import { ErroCadastro, PAPEIS_CADASTRO, registrarMutacao } from "../rodeios/mutacao.js";
 import type { Banco, Transacao } from "../rodeios/mutacao.js";
 import { autoridadeDoRodeio, guardarCarga } from "./carga.js";
+import { lerCargaGuardada } from "./contrato.js";
 import { montarSnapshot } from "./snapshot.js";
 
 /*
@@ -32,10 +33,13 @@ export async function recebidos(tx: Transacao, { tenant_id, rodeio_id }: Escopo)
 export async function impedimento(tx: Transacao, escopo: Escopo, situacao: string, total: number): Promise<string | null> {
   const { rodeio_id } = escopo;
   if (!["EM_ANDAMENTO", "ENCERRADO", "CANCELADO_CHUVA"].includes(situacao)) return "O rodeio não está em operação.";
-  const [carga] = await tx.select({ rodeio_id: hub_cargas.rodeio_id }).from(hub_cargas).where(eq(hub_cargas.rodeio_id, rodeio_id));
+  const [carga] = await tx.select({ snapshot_json: hub_cargas.snapshot_json }).from(hub_cargas).where(eq(hub_cargas.rodeio_id, rodeio_id));
   // Nada chegou ainda: a carga pode ser feita na hora, igual à que o computador antigo levou.
   if (!carga && total === 0 && situacao === "EM_ANDAMENTO") return null;
-  if (carga && await tx.$count(hub_eventos, eq(hub_eventos.rodeio_id, rodeio_id)) === total) return null;
+  if (carga && await tx.$count(hub_eventos, eq(hub_eventos.rodeio_id, rodeio_id)) === total) {
+    // A troca não tem volta: só vale assinar o que o computador novo vai conseguir usar.
+    return lerCargaGuardada(carga.snapshot_json) ? null : "A nuvem guardou a cópia deste rodeio, mas não consegue lê-la. Não troque de computador: recupere o banco do antigo e procure o suporte.";
+  }
   if (situacao !== "EM_ANDAMENTO") {
     if (!await restaNoParque(tx, rodeio_id)) return "O rodeio terminou, o caixa foi fechado e os prêmios foram pagos. Não resta nada para um computador do parque fazer.";
   }

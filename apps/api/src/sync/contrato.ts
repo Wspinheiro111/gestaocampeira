@@ -1,3 +1,4 @@
+import { getTableColumns } from "drizzle-orm";
 import { createSelectSchema } from "drizzle-zod";
 import { z } from "zod";
 import {
@@ -5,6 +6,13 @@ import {
   modalidades, patrocinadores_midia, preflight_checklists, pre_inscricoes_fila,
   rodeios, tenants, transacoes_financeiras, usuarios,
 } from "@gestao-campeira/db";
+
+/** De que tabela sai cada parte da carga. */
+export const TABELAS_DA_CARGA = {
+  tenant: tenants, rodeio: rodeios, usuarios, entidades: entidades_tradicionalistas, competidores, preflight: preflight_checklists, auditorias: audit_logs, autorizacoes: homologacao_pin,
+  canchas, modalidades, categorias, prefila: pre_inscricoes_fila, inscricoes, membros: inscricao_membros, pagamentos: transacoes_financeiras, creditos: creditos_competidores,
+  origens_creditos: rodeios, patrocinadores: patrocinadores_midia, lacadores: lacadores_entidade,
+};
 
 export const snapshotSchema = z.strictObject({
   versao: z.literal(1),
@@ -58,3 +66,33 @@ export const snapshotSchema = z.strictObject({
     || snapshot.pagamentos.some((row) => row.origem === "SECRETARIA" || row.sessao_caixa_id !== null)) erro();
 });
 export type SnapshotRodeio = z.infer<typeof snapshotSchema>;
+
+const linhasSchema = z.array(z.record(z.string(), z.unknown()));
+
+/**
+ * A nuvem pode ser atualizada com o rodeio em andamento, e a carga dele continua como a versão anterior a escreveu. Coluna criada depois ganha aqui o mesmo valor
+ * que a migração deu às linhas que já existiam: o padrão da tabela, ou nulo. Só conta como coluna nova a que falta em todas as linhas; faltando em algumas, a cópia está estragada.
+ * Migração que preencha linhas antigas com outro valor, ou que mude o sentido de uma coluna, precisa de `versao` nova e de leitura própria.
+ */
+function comColunasNovas(carga: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const completa = { ...carga };
+  for (const [parte, tabela] of Object.entries(TABELAS_DA_CARGA)) {
+    const conteudo = carga[parte], lista = linhasSchema.safeParse(Array.isArray(conteudo) ? conteudo : [conteudo]);
+    if (!lista.success || !lista.data.length) continue;
+    const novas = Object.fromEntries(Object.entries(getTableColumns(tabela)).filter(([coluna]) => lista.data.every((linha) => !(coluna in linha)))
+      .filter(([, { notNull, hasDefault }]) => hasDefault || !notNull).map(([coluna, { default: padrao }]) => [coluna, padrao ?? null]));
+    const linhas = lista.data.map((linha) => ({ ...linha, ...novas }));
+    completa[parte] = Array.isArray(conteudo) ? linhas : linhas[0];
+  }
+  return completa;
+}
+
+/** Lê a carga guardada, desta versão ou de uma anterior, sem alterar o que está no banco. Nulo quando não dá para ler: quem chama precisa dizer isso à pessoa. */
+export function lerCargaGuardada(snapshot_json: string): SnapshotRodeio | null {
+  const texto = z.string().transform((valor, ctx): unknown => {
+    try { return JSON.parse(valor); }
+    catch { ctx.addIssue({ code: "custom", message: "Carga cortada." }); return z.NEVER; }
+  });
+  const carga = texto.pipe(z.record(z.string(), z.unknown())).transform(comColunasNovas).pipe(snapshotSchema).safeParse(snapshot_json);
+  return carga.success ? carga.data : null;
+}

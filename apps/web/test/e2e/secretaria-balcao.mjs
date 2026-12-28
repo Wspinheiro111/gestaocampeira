@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { v7 } from "uuid";
-import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
+import { aguardar, encerrar, exec, guardadoNoNavegador, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Executa somente com dados e PINs de demonstração em banco temporário. CAPTURAS=pasta grava as telas para conferência visual.
 const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000002", rascunho = "018f7f11-0000-7000-8000-000000000003", cancha = "018f7f11-0000-7000-8000-000000000004";
@@ -256,7 +256,7 @@ try {
   await pagina.getByText("Faltam R$ 10,00 na gaveta.").waitFor(); await capturar("24-caixa-fechado"); await conferirLarguras("24-caixa-fechado");
   await acionar(botao("Imprimir turno de caixa")); await pagina.getByRole("region", { name: "Conferência do caixa" }).getByText("Enviado à impressora").waitFor();
 
-  const guardado = await pagina.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
+  const guardado = await guardadoNoNavegador(pagina);
   assert.ok(!/eyJ|52998224725|Rosa/u.test(guardado), "Sessão e dados pessoais não podem ficar gravados no computador do balcão.");
   await pagina.reload(); await focoEm(pagina.getByLabel("PIN da secretaria"));
   assert.deepEqual(errosPagina, []);

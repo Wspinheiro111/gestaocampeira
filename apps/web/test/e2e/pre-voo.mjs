@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { encode } from "uqr";
 import { v7 } from "uuid";
-import { aguardar, encerrar, exec, iniciar, portaLivre, raiz } from "./servicos.mjs";
+import { aguardar, encerrar, exec, guardadoNoNavegador, iniciar, portaLivre, raiz } from "./servicos.mjs";
 
 // Cenário 13 da SPEC pelas telas reais: nuvem, processo do Hub e web atrás de HTTPS, com certificado e impressora TCP só deste teste.
 const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000003", cancha = v7(), device = v7();
@@ -169,7 +169,7 @@ try {
   assert.equal(consultar("select status from rodeios where id = ?", rodeio)[0].status, "EM_ANDAMENTO");
   const acoes = consultar("select acao, count(*) as total from audit_logs where rodeio_id = ? group by acao", rodeio);
   assert.deepEqual(Object.fromEntries(acoes.map(({ acao, total }) => [acao, total])), { CONFIRMAR_CONEXAO_JURADO_PREFLIGHT: 2, CONFIRMAR_CONTINGENCIA_PREFLIGHT: 1, CONFIRMAR_IMPRESSORA_PREFLIGHT: 1, INICIAR_OPERACAO: 1, LIBERAR_PREFLIGHT: 1, REABRIR_PREFLIGHT: 1 });
-  const guardado = await painel.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
+  const guardado = await guardadoNoNavegador(painel);
   assert.ok(!guardado.includes("eyJ"), "A sessão não pode ficar gravada no navegador."); assert.ok(!guardado.includes(credencial));
   assert.deepEqual(errosPagina, []);
   console.log("Pré-voo E2E: seis itens pelas telas, com HTTPS, Service Worker, ticket por TCP, PDF e CSV baixados, reabertura, liberação com resposta perdida e início da operação verificados.");

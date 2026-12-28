@@ -1,6 +1,6 @@
 /*
  * Seis dígitos se adivinham com paciência, e trocar de endereço escapa do limite por endereço. Aqui contam os erros, não os acertos, por quem está tentando.
- * O limite de uma pessoa ou de um aparelho nunca fecha a porta dos outros. Fica na memória: o computador que reinicia começa do zero.
+ * O limite nunca atinge quem já entrou; os aparelhos novos dividem a contagem do rodeio. Fica na memória: o computador que reinicia começa do zero.
  */
 const JANELA_MS = 15 * 60_000;
 const ERROS_NA_JANELA = 30;

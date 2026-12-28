@@ -32,7 +32,7 @@ Sem caixa aberto, a tela abre na aba **Caixa**, porque nada pode ser recebido an
 
 ## Privacidade
 
-Sessão e dados das pessoas ficam só na memória: recarregar a página pede o PIN. O computador guarda apenas um identificador próprio. CPF vai no corpo do pedido, nunca no endereço, e a lista de nomes parecidos recebe do Hub só o nome e o miolo do CPF. O cadastro completo só vem da pessoa escolhida.
+Sessão e dados das pessoas ficam só na memória: recarregar a página pede o PIN. O computador guarda apenas um identificador próprio. CPF vai no corpo do pedido, nunca no endereço, e a lista de nomes parecidos recebe do Hub só o nome e o miolo do CPF. O cadastro completo só vem da pessoa escolhida. A lista procura em todos os cadastrados naquele computador, e não só na entidade, porque o balcão precisa achar quem vem de fora.
 
 ## O que foi verificado
 

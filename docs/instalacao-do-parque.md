@@ -35,6 +35,8 @@ Cada tablet, notebook ou celular que abre as telas do parque precisa confiar uma
 
 O certificado é do CTG, e não do computador: principal e reserva usam o mesmo. Trocar de computador não obriga ninguém a voltar aos tablets.
 
+**Antes da primeira prova, entre uma vez em cada aparelho, inclusive no tablet reserva.** Depois de iniciar a operação, quem vai trabalhar nele digita o próprio PIN. O aparelho passa a ser conhecido naquele rodeio e continua entrando mesmo que alguém erre muitos PINs em outro. Um aparelho novo, nessa hora, pode ter de esperar até 15 minutos. Quem já entrou segue trabalhando.
+
 ## No dia do rodeio
 
 Depois do pré-voo e do início da operação no painel:

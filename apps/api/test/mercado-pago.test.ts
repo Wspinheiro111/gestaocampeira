@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { lerPagamentos } from "../src/adapters/ambiente.js";
 import { criarGuarda } from "../src/adapters/guarda.js";
 import { acharProvedor, criarPagamentos } from "../src/adapters/index.js";
+import { liberarAdministrador } from "../src/plataforma/administrador.js";
 import { criarApi } from "../src/app.js";
 import { conferirAbertas, renovarVencendo } from "../src/financeiro/mercado-pago.js";
 import { subirAsaas } from "./apoio-asaas.js";
@@ -231,6 +232,37 @@ it("sem aviso nenhum, a conferência acha o pagamento sozinha", async () => {
   mp.estado.modo = "NORMAL"; await conferirAbertas(banco.db, provedorMp(), (motivoDaFalha) => falhas.push(motivoDaFalha));
   expect((await consultar(cobranca.inscricao_id)).situacao).toBe("PAGA");
   expect(falhas).toHaveLength(1);
+});
+
+it("cobrança paga e vencida durante uma falha longa ainda é achada, e só sai da conferência depois de respondida", async () => {
+  await habilitar();
+  const paga = await criar(), abandonada = await criar({ membros: [membro(BENTO)], pagador: BENTO }), falhas: string[] = [], conferir = () => conferirAbertas(banco.db, provedorMp(), (texto) => falhas.push(texto));
+  const buscas = () => mp.estado.pedidos.filter(({ caminho }) => caminho.startsWith("/v1/payments/search")).length;
+  const pagamento = mp.estado.pagamentos.at(-2); if (!pagamento) throw new Error("Pagamento ausente.");
+  mp.aprovar(pagamento, 2);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 40 * 86_400_000 });
+  mp.estado.modo = "FORA_DO_AR"; await conferir(); expect(falhas).toHaveLength(2);
+  expect((await parteDe(paga.inscricao_id)).status).toBe("PENDENTE");
+  // O Pix sem pagamento ainda consta em aberto por lá: continua na fila até o Mercado Pago dar por encerrado.
+  mp.estado.modo = "NORMAL"; await conferir();
+  expect((await parteDe(paga.inscricao_id)).status).toBe("PAGO");
+  let antes = buscas(); await conferir(); expect(buscas()).toBe(antes + 1);
+  Object.assign(ultimo(), { status: "cancelled", status_detail: "expired" });
+  // Enquanto uma conta do CTG espera ser ligada de novo, a consulta não encerra nada: o pagamento pode estar nela.
+  const situar = (situacao: string) => banco.db.update(credenciais_recebimento).set({ situacao });
+  await situar("RECONECTAR"); antes = buscas(); await conferir(); expect(buscas()).toBe(antes); await situar("VALIDA");
+  await conferir(); expect(buscas()).toBe(antes + 1); antes = buscas(); await conferir(); expect(buscas()).toBe(antes);
+  expect((await parteDe(abandonada.inscricao_id)).status).toBe("PENDENTE"); expect(falhas).toHaveLength(2);
+});
+
+it("a administração não libera uma conta do Mercado Pago sem o Pix de teste", async () => {
+  await ligar();
+  await liberarAdministrador(banco.db, { nome: "Administração", email: "admin@exemplo.com.br", segredo: jwtSecret, webOrigin });
+  const [conta] = await contas(), [pessoa] = await banco.db.select().from(usuarios).where(eq(usuarios.role, "SUPER_ADMIN"));
+  if (!conta || !pessoa) throw new Error("Conta ou administração ausente.");
+  const resposta = await post(`plataforma/entidades/${TENANT}/recebimento/confirmar`, { conta_id: conta.id, motivo }, api.jwt.sign({ sub: pessoa.id, tenant_id: pessoa.tenant_id }));
+  expect(resposta.statusCode, resposta.body).toBe(409); expect(resposta.body).toContain("Pix de teste");
+  expect(await recebimento()).toMatchObject({ recebe: false, conta: { situacao: "PENDENTE" } });
 });
 
 it("renova a autorização antes de vencer, e para de vender quando o CTG desliga", async () => {

@@ -650,6 +650,8 @@ export const cobrancas_online = sqliteTable("cobrancas_online", {
   updated_at: text("updated_at").notNull(),
   // Migração 0016: como a inscrição foi dividida.
   forma: text("forma").notNull().default("UNICA"),
+  // Última consulta ao provedor que terminou sem nada em aberto por lá. A vencida só deixa de ser conferida depois dela.
+  conferida_em: text("conferida_em"),
 }, (t) => [
   check("ck_cobrancas_online_provider", sql`provider IN ('SANDBOX', 'ASAAS', 'MERCADO_PAGO')`),
   check("ck_cobrancas_online_status", sql`status IN ('CRIANDO', 'ABERTA', 'FALHOU', 'ENCERRADA')`),
@@ -765,6 +767,7 @@ export const cobrancas_teste = sqliteTable("cobrancas_teste", {
   criada_por: text("criada_por").notNull().references((): AnySQLiteColumn => usuarios.id),
   created_at: text("created_at").notNull(),
   updated_at: text("updated_at").notNull(),
+  conferida_em: text("conferida_em"),
 }, (t) => [
   check("ck_cobrancas_teste_status", sql`status IN ('CRIANDO', 'FALHOU', 'ABERTA', 'PAGA', 'CANCELADA') AND (status = 'PAGA') = (paga_em IS NOT NULL)`),
   check("ck_cobrancas_teste_valores", sql`typeof(valor_centavos) = 'integer' AND typeof(repasse_centavos) = 'integer' AND repasse_centavos > 0 AND repasse_centavos <= valor_centavos`),

@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { cobrancas_online, cobrancas_teste, contas_recebimento, credenciais_recebimento, transacoes_financeiras } from "@gestao-campeira/db";
 import { acharProvedor } from "../adapters/index.js";
@@ -9,14 +9,13 @@ import type { PagamentoMercadoPago } from "../adapters/mercado-pago.js";
 import { NaoEncontrado } from "../adapters/mercado-pago-chamada.js";
 import { AutorizacaoRecusada, FalhaProvedor } from "../adapters/pagamento.js";
 import { repetirTransacao } from "../db/transacao.js";
-import { hojeEmBrasilia } from "../rodeios/mutacao.js";
 import type { Banco } from "../rodeios/mutacao.js";
 import { registrarAviso } from "./avisos.js";
 import type { Desfecho } from "./avisos.js";
 import { comAcesso, contasComAutorizacao, FOLGA_RENOVACAO_MS, renovarCredencial } from "./credenciais.js";
 import type { Conta } from "./recebimento.js";
 
-const CONFERENCIA_MS = 5 * 60_000, RENOVACAO_MS = 3_600_000, DIA_MS = 86_400_000;
+const CONFERENCIA_MS = 5 * 60_000, RENOVACAO_MS = 3_600_000;
 /** Consultas por rodada. As cobranças se revezam: a consultada vai para o fim da fila. */
 const POR_RODADA = 50;
 
@@ -53,32 +52,51 @@ export async function receberNotificacao(banco: Banco, mercadoPago: MercadoPago,
   return { situacao: "DESCONHECIDO", tipo: aviso.tipo };
 }
 
+/** Vencer não prova que ninguém pagou: a cobrança só sai da conferência depois de uma consulta concluída com o prazo já encerrado. */
+const porConferir = ({ conferida_em, vence_em }: typeof cobrancas_online | typeof cobrancas_teste) => or(isNull(conferida_em), lt(conferida_em, sql`date(${vence_em}, '+2 days')`));
+/** As que ainda podem ser pagas passam na frente das vencidas que esperam resposta. */
+const naOrdem = ({ vence_em, updated_at }: typeof cobrancas_online | typeof cobrancas_teste) => [asc(sql`${vence_em} < date('now', '-1 day')`), asc(updated_at)];
+
 /** Pergunta ao Mercado Pago pelas cobranças ainda abertas. O dinheiro que entrou não pode depender só de o aviso ter chegado. */
 export async function conferirAbertas(banco: Banco, mercadoPago: MercadoPago, aoFalhar: (motivo: string) => void, parada?: AbortSignal): Promise<void> {
-  const agora = Date.now(), desde = hojeEmBrasilia(new Date(agora - DIA_MS).toISOString());
   const inscricoes = await banco.select({ referencia: cobrancas_online.transacao_id, tenantId: cobrancas_online.tenant_id }).from(cobrancas_online).innerJoin(transacoes_financeiras, eq(transacoes_financeiras.id, cobrancas_online.transacao_id))
-    .where(and(eq(cobrancas_online.provider, "MERCADO_PAGO"), eq(cobrancas_online.status, "ABERTA"), eq(transacoes_financeiras.status, "PENDENTE"), gte(cobrancas_online.vence_em, desde))).orderBy(asc(cobrancas_online.updated_at)).limit(POR_RODADA);
+    .where(and(eq(cobrancas_online.provider, "MERCADO_PAGO"), eq(cobrancas_online.status, "ABERTA"), eq(transacoes_financeiras.status, "PENDENTE"), porConferir(cobrancas_online))).orderBy(...naOrdem(cobrancas_online)).limit(POR_RODADA);
   const testes = await banco.select({ referencia: cobrancas_teste.id, tenantId: contas_recebimento.tenant_id }).from(cobrancas_teste).innerJoin(contas_recebimento, eq(contas_recebimento.id, cobrancas_teste.conta_id))
-    .where(and(eq(contas_recebimento.provider, "MERCADO_PAGO"), eq(cobrancas_teste.status, "ABERTA"), gte(cobrancas_teste.vence_em, desde))).limit(POR_RODADA);
+    .where(and(eq(contas_recebimento.provider, "MERCADO_PAGO"), eq(cobrancas_teste.status, "ABERTA"), porConferir(cobrancas_teste))).orderBy(...naOrdem(cobrancas_teste)).limit(POR_RODADA);
   const contasDe = new Map<string, Conta[]>();
   for (const { referencia, tenantId } of [...testes, ...inscricoes]) {
     if (parada?.aborted) return;
+    const inicio = new Date().toISOString();
+    let concluida = false;
     try {
       const contas = contasDe.get(tenantId) ?? await contasComAutorizacao(banco, { tenantId });
       contasDe.set(tenantId, contas);
       // O CTG pode ter trocado de conta com cobranças ainda abertas na anterior.
       for (const conta of contas) {
         const pagamentos = await comAcesso(banco, mercadoPago, conta.id, (acesso) => mercadoPago.consulta.procurar(acesso, referencia));
-        for (const pagamento of pagamentos.filter(({ status }) => status !== "pending" && status !== "in_process")) await registrarPagamento(banco, mercadoPago, conta, pagamento);
+        const decididos = pagamentos.filter(({ status }) => status !== "pending" && status !== "in_process");
+        for (const pagamento of decididos) await registrarPagamento(banco, mercadoPago, conta, pagamento);
+        concluida = decididos.length === pagamentos.length;
         if (pagamentos.length) break;
       }
+      // Conta que precisa ser ligada de novo não respondeu: o pagamento pode estar nela.
+      if (concluida) concluida = !(await temContaSemResposta(banco, tenantId));
     } catch (erro) {
       if (!(erro instanceof FalhaProvedor)) throw erro;
+      concluida = false;
       aoFalhar(erro.message);
       if (erro instanceof AutorizacaoRecusada) contasDe.delete(tenantId);
     }
-    await repetirTransacao(() => banco.update(cobrancas_online).set({ updated_at: new Date().toISOString() }).where(and(eq(cobrancas_online.transacao_id, referencia), eq(cobrancas_online.status, "ABERTA"))));
+    const marca = { updated_at: new Date().toISOString(), ...(concluida ? { conferida_em: inicio } : {}) };
+    await repetirTransacao(() => banco.update(cobrancas_online).set(marca).where(and(eq(cobrancas_online.transacao_id, referencia), eq(cobrancas_online.status, "ABERTA"))));
+    await repetirTransacao(() => banco.update(cobrancas_teste).set(marca).where(and(eq(cobrancas_teste.id, referencia), eq(cobrancas_teste.status, "ABERTA"))));
   }
+}
+
+async function temContaSemResposta(banco: Banco, tenantId: string): Promise<boolean> {
+  const [conta] = await banco.select({ id: contas_recebimento.id }).from(contas_recebimento).innerJoin(credenciais_recebimento, eq(credenciais_recebimento.conta_id, contas_recebimento.id))
+    .where(and(eq(contas_recebimento.tenant_id, tenantId), ne(credenciais_recebimento.situacao, "VALIDA"))).limit(1);
+  return conta !== undefined;
 }
 
 /** Renova com folga as autorizações das contas em uso. */

@@ -10,6 +10,8 @@ import { openDatabase } from "../src/client.js";
 const tenant = "018f7f11-0000-7000-8000-000000000001", rodeio = "018f7f11-0000-7000-8000-000000000002", agora = "2026-12-22T10:00:00.000Z", carteira = "0b7c1d52-6a0e-4a53-8a4e-3f1f9f0c2d11";
 const novo = (sufixo: number) => `018f7f11-0000-7000-9000-${String(sufixo).padStart(12, "0")}`;
 const TABELAS = ["cobrancas_online", "contas_recebimento", "webhooks_gateway", "cobrancas_teste"], origem = fileURLToPath(new URL("../drizzle/", import.meta.url));
+// As duas ganham a marca da conferência, vazia para o que já existia.
+const COM_CONFERENCIA = new Set(["cobrancas_online", "cobrancas_teste"]);
 let pasta: string, client: Awaited<ReturnType<typeof openDatabase>>["client"], antes: Record<string, unknown[]>, gatilhosAntes: string[], patrao: string;
 const ler = async (tabela: string) => (await client.execute(`SELECT * FROM ${tabela} ORDER BY 1`)).rows.map((linha) => ({ ...linha }));
 const gatilhos = async () => (await client.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).rows.map(({ name, sql }) => `${String(name)}: ${String(sql).replace(/\s+/g, " ")}`);
@@ -42,7 +44,7 @@ beforeAll(async () => {
 afterAll(async () => { client.close(); await rm(pasta, { recursive: true, force: true }); });
 
 it("refaz as tabelas sem perder nem mudar uma linha, e nenhuma proteção anterior some", async () => {
-  for (const tabela of TABELAS) { expect(antes[tabela]?.length, tabela).toBeGreaterThan(0); expect(await ler(tabela), tabela).toEqual(antes[tabela]); }
+  for (const tabela of TABELAS) { expect(antes[tabela]?.length, tabela).toBeGreaterThan(0); expect(await ler(tabela), tabela).toEqual(antes[tabela]?.map((linha) => COM_CONFERENCIA.has(tabela) ? { ...linha as object, conferida_em: null } : linha)); }
   expect(await gatilhos()).toEqual(expect.arrayContaining(gatilhosAntes));
   expect((await client.execute("PRAGMA foreign_key_check")).rows).toHaveLength(0); expect((await client.execute("PRAGMA integrity_check")).rows[0]?.[0]).toBe("ok");
 });

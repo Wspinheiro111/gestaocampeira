@@ -201,6 +201,8 @@ export async function confirmarConta(tx: Transacao, { tenantId, actorId, contaId
   if (!conta || conta.id !== contaId) throw new ErroCadastro(409, "A conta de recebimento mudou. Recarregue antes de confirmar.");
   if (conta.pedido !== "PRONTA") throw new ErroCadastro(409, "A abertura da conta ainda não terminou.");
   if (conta.situacao === "ENCERRADA") throw new ErroCadastro(409, "Esta conta foi encerrada no provedor. O patrão precisa ligar outra.");
+  // No Mercado Pago não há aprovação a olhar: só o Pix de teste mostra que a parte da plataforma sai na divisão.
+  if (conta.provider === "MERCADO_PAGO") throw new ErroCadastro(409, "No Mercado Pago quem libera a venda é o Pix de teste pago. O patrão faz o teste na tela da entidade.");
   if (conta.situacao === "APROVADA" && conta.confirmacao_anual !== "VENCIDA") throw new ErroCadastro(409, "Esta conta já está aprovada.");
   await aprovarConta(tx, { conta, autor: { origem: "ADMINISTRACAO", actorId }, acao: "CONFIRMAR_CONTA_RECEBIMENTO", motivo, agora });
 }

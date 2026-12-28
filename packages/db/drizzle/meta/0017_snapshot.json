@@ -699,6 +699,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'UNICA'"
+        },
+        "conferida_em": {
+          "name": "conferida_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -893,6 +900,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "conferida_em": {
+          "name": "conferida_em",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },

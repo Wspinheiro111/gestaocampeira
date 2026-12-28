@@ -55,6 +55,7 @@ CREATE TABLE `__new_cobrancas_online` (
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
 	`forma` text DEFAULT 'UNICA' NOT NULL,
+	`conferida_em` text,
 	FOREIGN KEY (`transacao_id`) REFERENCES `transacoes_financeiras`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`tenant_id`) REFERENCES `tenants`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`rodeio_id`) REFERENCES `rodeios`(`id`) ON UPDATE no action ON DELETE no action,
@@ -67,6 +68,7 @@ INSERT INTO `__new_cobrancas_online`("transacao_id", "tenant_id", "rodeio_id", "
 DROP TABLE `cobrancas_online`;--> statement-breakpoint
 ALTER TABLE `__new_cobrancas_online` RENAME TO `cobrancas_online`;--> statement-breakpoint
 CREATE INDEX `idx_cobrancas_online_rodeio` ON `cobrancas_online` (`rodeio_id`,`status`);--> statement-breakpoint
+ALTER TABLE `cobrancas_teste` ADD `conferida_em` text;--> statement-breakpoint
 CREATE TABLE `__new_contas_recebimento` (
 	`id` text PRIMARY KEY NOT NULL,
 	`tenant_id` text NOT NULL,

@@ -32,7 +32,7 @@ A tela só oferece o que a função da pessoa pode fazer. O serviço confere de 
 
 Na nuvem, o PIN só abre o teste do tablet, que é do jurado e do juiz chefe. As outras funções entram com e-mail e senha: seis dígitos podem ser adivinhados por quem tenta de vários endereços, e o PIN de um patrão abriria a equipe e a conta de recebimento. No parque, com o Hub na rede local, o PIN continua valendo para todas as funções. Quem erra a função recebe a mesma resposta de quem erra o PIN. Muitos PINs errados fazem a pessoa ou o aparelho esperar alguns minutos, sem travar os demais.
 
-Com o rodeio em andamento, o cadastro fica só para leitura e aponta para o painel do Hub. **Computador do parque** é a exceção: é nessa hora que ele serve. A equipe também continua editável. Com o parque na internet, tirar ou devolver um acesso e trocar um PIN chegam ao Hub em instantes. Pessoa nova e mudança de função só valem no próximo rodeio.
+Com o rodeio em andamento, o cadastro fica só para leitura e aponta para o painel do Hub. **Computador do parque** é a exceção: é nessa hora que ele serve. A equipe também continua editável. Com o parque na internet, tirar ou devolver um acesso e trocar um PIN chegam ao Hub em instantes. Pessoa nova e mudança de função só valem no próximo rodeio. O que a pessoa lança no parque até lá é conferido pela função que ela tinha quando o rodeio foi carregado.
 
 ### Rotas da nuvem (prefixo `/api/v1`)
 

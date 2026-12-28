@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { acessoParqueEventoSchema, canchaEventEnvelopeSchema, centavosSchema, porteiraEventoSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
+import { acessoParqueEventoSchema, canchaEventEnvelopeSchema, centavosSchema, porteiraEventoSchema, roleSchema, utcTimestampSchema, uuidV7Schema } from "@gestao-campeira/contracts";
 import { generateRestSafeOrder } from "@gestao-campeira/engines";
-import { canchas, modalidades, mutation_receipts, ordem_chamada, rodeios, sessoes_caixa, usuarios, voltas_baterias } from "@gestao-campeira/db";
+import { audit_logs, canchas, hub_authorities, hub_cargas, modalidades, mutation_receipts, ordem_chamada, rodeios, sessoes_caixa, usuarios, voltas_baterias } from "@gestao-campeira/db";
 import { aplicarJulgamento, ErroApuracao } from "../cancha/apurar.js";
 import { julgamentoEventoSchema } from "../cancha/julgamentos.js";
 import { aplicarDesfazer, desfazerEventoSchema } from "../cancha/desfazer.js";
@@ -62,14 +62,29 @@ export type EventoAplicado =
   | { tipo: "OUTRO" };
 
 /**
+ * O parque trabalha com a equipe da carga que recebeu, e a função nova que o patrão dá pela internet só vale no próximo rodeio. O evento é conferido pela função que
+ * a pessoa tinha lá: pela de agora, um lançamento certo feito sem internet seria recusado e seguraria a fila inteira do parque. Nulo quando ela não mudou desde a carga.
+ */
+async function funcaoNaCarga(tx: Transacao, { rodeio_id, tenant_id, actor_user_id }: EventoDoHub) {
+  const [carga] = await tx.select({ em: sql<string>`coalesce(${hub_cargas.gerada_em}, ${hub_authorities.claimed_at})` }).from(hub_authorities)
+    .leftJoin(hub_cargas, eq(hub_cargas.rodeio_id, hub_authorities.rodeio_id)).where(and(eq(hub_authorities.rodeio_id, rodeio_id), eq(hub_authorities.tenant_id, tenant_id)));
+  if (!carga) return null;
+  const [mudanca] = await tx.select({ anterior: audit_logs.valor_anterior_json }).from(audit_logs)
+    .where(and(eq(audit_logs.registro_id, actor_user_id), eq(audit_logs.tenant_id, tenant_id), eq(audit_logs.entidade_alvo, "usuarios"), gt(audit_logs.created_at, carga.em),
+      sql`json_extract(${audit_logs.valor_anterior_json}, '$.papel') <> json_extract(${audit_logs.valor_novo_json}, '$.papel')`)).orderBy(sql`${audit_logs}.rowid`).limit(1);
+  return mudanca?.anterior ? z.object({ papel: roleSchema }).parse(JSON.parse(mudanca.anterior)).papel : null;
+}
+
+/**
  * Repete um evento do Hub com as mesmas funções que o Hub usou e só aceita se o resultado der igual. A nuvem chama para espelhar o rodeio;
  * o computador novo chama para refazer o banco do que se perdeu. A única diferença é o cadastro de pessoas: a nuvem funde com o que já sabia,
  * e o computador novo guarda exatamente o que o anterior tinha, com os mesmos identificadores.
  */
 export async function aplicarEvento(tx: Transacao, evento: EventoDoHub, lado: "NUVEM" | "HUB"): Promise<EventoAplicado> {
-  const [ator] = await tx.select({ role: usuarios.role }).from(usuarios)
+  const [pessoa] = await tx.select({ role: usuarios.role }).from(usuarios)
     .where(and(eq(usuarios.id, evento.actor_user_id), eq(usuarios.tenant_id, evento.tenant_id)));
-  if (!ator) throw new ErroSync(409, "Ator do evento fora da entidade.");
+  if (!pessoa) throw new ErroSync(409, "Ator do evento fora da entidade.");
+  const ator = { role: await funcaoNaCarga(tx, evento) ?? pessoa.role };
 
   // A cadeia abaixo lê o payload já com os cadastros da nuvem. O recibo continua sobre o evento original.
   const payload = lado === "NUVEM" ? await traduzirCompetidores(tx, evento.tenant_id, evento.payload) : evento.payload;

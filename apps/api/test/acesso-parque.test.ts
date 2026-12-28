@@ -111,16 +111,16 @@ async function comecar(preparar?: Parameters<typeof iniciarOperacao>[1]) {
   const mudar = (acao: "RETIRAR" | "DEVOLVER", token = base.tokens.JUIZ_CHEFE, extra: object = {}, alvo = jurado) => hub.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/acessos/${alvo}`, remoteAddress: `10.8.0.${++endereco % 250}`,
     headers: { authorization: `Bearer ${token}` }, payload: { client_mutation_id: v7(), device_id: "painel", acao, motivo: MOTIVO, pin: "333333", ...extra } });
   const listar = async (papel: "PATRAO" | "JUIZ_CHEFE" | "JUIZ" = "JUIZ_CHEFE") => base.get(`rodeios/${RODEIO}/acessos`, papel);
-  const naNuvem = async (caminho: string, corpo: object) => {
-    const resposta = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/equipe/${jurado}/${caminho}`, headers: { authorization: `Bearer ${patrao}` }, payload: { client_mutation_id: v7(), ...corpo } });
+  const naNuvem = async (caminho: string, corpo: object, alvo = jurado) => {
+    const resposta = await cloud.inject({ method: "POST", url: `/api/v1/rodeios/${RODEIO}/equipe/${alvo}/${caminho}`, headers: { authorization: `Bearer ${patrao}` }, payload: { client_mutation_id: v7(), ...corpo } });
     expect(resposta.statusCode, resposta.body).toBe(200);
     return resposta.json().membro;
   };
-  const editarNaNuvem = async (mudanca: object) => {
+  const editarNaNuvem = async (mudanca: object, alvo = jurado) => {
     const { equipe } = equipeRodeioSchema.parse((await cloud.inject({ method: "GET", url: `/api/v1/rodeios/${RODEIO}/equipe`, headers: { authorization: `Bearer ${patrao}` } })).json());
-    const atual = equipe.find(({ id }) => id === jurado);
-    if (!atual) throw new Error("Jurado ausente.");
-    return naNuvem("editar", { membro: { nome: atual.nome, email: atual.email, papel: atual.papel, ativo: atual.ativo, ...mudanca }, versao_esperada: atual.versao, motivo: MOTIVO });
+    const atual = equipe.find(({ id }) => id === alvo);
+    if (!atual) throw new Error("Pessoa ausente.");
+    return naNuvem("editar", { membro: { nome: atual.nome, email: atual.email, papel: atual.papel, ativo: atual.ativo, ...mudanca }, versao_esperada: atual.versao, motivo: MOTIVO }, alvo);
   };
   const ativos = async () => Promise.all([nuvem, local].map(async ({ db }) => (await db.select({ ativo: usuarios.ativo }).from(usuarios).where(eq(usuarios.id, jurado)))[0]?.ativo));
   const dentro = (token: string) => consultar(hub, `canchas/${CANCHA}/estado-jurado`, token);
@@ -292,4 +292,23 @@ it("a equipe só desce quando mudou, e só para o computador que sabe recebê-la
     expect(await receberEntradas(local.db, { cloudApiUrl: `http://127.0.0.1:${endereco.port}`, token: ligacao.hubSyncToken, hubDeviceId: ligacao.hubDeviceId, sinal: new AbortController().signal })).toEqual({ entradas: 0, leituras: 1 });
     expect(await ativos()).toEqual([0, 1]);
   } finally { antiga.closeAllConnections(); antiga.close(); }
+}, 40_000);
+
+it("mudar a função de alguém pela internet não segura o que ele já tinha feito no parque", async () => {
+  const { nuvem, jurado, editarNaNuvem, sortear, chamarPrimeira, ordem, julgar, pendentes, enviar } = await comecar((db) => prepararFinais(db, 3));
+  const volta = await sortear(INDIVIDUAL); await chamarPrimeira();
+  const [primeira] = await ordem(volta), [secretaria] = await nuvem.db.select({ id: usuarios.id }).from(usuarios).where(and(eq(usuarios.tenant_id, TENANT), eq(usuarios.role, "SECRETARIA")));
+  if (!primeira || !secretaria) throw new Error("Cenário incompleto.");
+  await julgar(volta, primeira.inscricao_id, "POSITIVA");
+  const eventos = await pendentes();
+  expect(eventos.map(({ event_type, actor_user_id }) => [event_type, actor_user_id === jurado])).toContainEqual(["JULGAMENTO_REGISTRADO", true]);
+  // Com o parque sem internet, o patrão troca as funções. Vale a que cada um tinha quando o rodeio foi carregado, para os dois lados.
+  await editarNaNuvem({ papel: "NARRADOR" }); await editarNaNuvem({ papel: "TESOUREIRO" }); await editarNaNuvem({ papel: "JUIZ" }, secretaria.id);
+  for (const evento of eventos) {
+    if (evento.event_type === "JULGAMENTO_REGISTRADO") expect((await enviar([{ ...evento, actor_user_id: secretaria.id }])).statusCode).toBe(409);
+    const resposta = await enviar([evento]);
+    expect(resposta.statusCode, `${evento.event_type}: ${resposta.body}`).toBe(200);
+  }
+  expect(await nuvem.db.$count(julgamentos)).toBe(1);
+  expect(await nuvem.db.select({ papel: usuarios.role }).from(usuarios).where(eq(usuarios.id, jurado))).toEqual([{ papel: "TESOUREIRO" }]);
 }, 40_000);
